@@ -39,10 +39,10 @@ enum Spotlight {
     /// Monotonic stamp so rapid updates coalesce in exact order
     private static var nextSequence: UInt64 = 0
 
-    static func show(_ items: [Item], in list: List) {
+    static func showPlaylists(_ items: [Item]) {
         let sequence = nextInOrder()
         Task(priority: .utility) {
-            await SpotlightQueue.shared.enqueue(prepare(items), in: list, sequence: sequence)
+            await SpotlightQueue.shared.enqueue(prepare(items), in: .playlists, sequence: sequence)
         }
     }
 
@@ -52,13 +52,13 @@ enum Spotlight {
     }
 
     @concurrent
-    fileprivate nonisolated static func prepare(_ tracks: [Track]) async -> Listing {
+    fileprivate static func prepare(_ tracks: [Track]) async -> Listing {
         await prepare(tracks.map { Item(link: $0.link, title: $0.title, subtitle: $0.byline) })
     }
 
     /// Sorts and hashes off the main actor so unchanged updates are skipped before touching CoreSpotlight
     @concurrent
-    private nonisolated static func prepare(_ raw: [Item]) async -> Listing {
+    private static func prepare(_ raw: [Item]) async -> Listing {
         // Sorted, as downloads come from a dictionary whose order changes every launch
         let items = raw.sorted { $0.link < $1.link }
         var hash = SHA256()
@@ -74,7 +74,7 @@ enum Spotlight {
 
     /// Written only when it differs from last time, the digest kept as the index's own state so a system reset reindexes
     @concurrent
-    fileprivate nonisolated static func update(_ list: List, to listing: Listing, from last: Written?) async -> Written? {
+    fileprivate static func update(_ list: List, to listing: Listing, from last: Written?) async -> Written? {
         guard CSSearchableIndex.isIndexingAvailable() else { return nil }
         let index = CSSearchableIndex(name: list.rawValue)
         let state = try? await index.fetchLastClientState()
@@ -167,20 +167,14 @@ extension AppModel {
                 card.route?.link.map { Spotlight.Item(link: $0, title: card.title, subtitle: card.subtitle) }
             }
         }
-        Spotlight.show(items, in: .playlists)
+        Spotlight.showPlaylists(items)
     }
 
     /// Keeps downloaded songs in Spotlight for as long as the app runs
     func indexDownloads() async {
-        if !isRestored {
-            for await restored in Observations({ self.isRestored }) where restored { break }
-        }
+        for await restored in Observations({ self.isRestored }) where restored { break }
         // Let launch UI and resume playback settle before checking Spotlight's digest
-        do {
-            try await Task.sleep(for: .seconds(2))
-        } catch {
-            return
-        }
+        guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
         let downloads = player.downloads
         var lastDigest: Data?
         for await tracks in Observations({ downloads.downloadedTracks }) {
@@ -189,11 +183,7 @@ extension AppModel {
             guard listing.digest != lastDigest else { continue }
             lastDigest = listing.digest
             await SpotlightQueue.shared.enqueue(listing, in: .downloads, sequence: Spotlight.nextInOrder())
-            do {
-                try await Task.sleep(for: Spotlight.settle)
-            } catch {
-                return
-            }
+            guard (try? await Task.sleep(for: Spotlight.settle)) != nil else { return }
         }
     }
 }

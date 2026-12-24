@@ -12,8 +12,7 @@ nonisolated enum SignInHosts {
         "accounts.youtube.com", "consent.google.com", "consent.youtube.com", "gds.google.com",
     ]
     /// Google also sets cookies on regional accounts hosts, such as accounts.google.co.uk.
-    private static let accountsPrefix = "accounts."
-    private static let googlePrefix = "google."
+    private static let googleAccountsPrefix = "accounts.google."
     /// What follows `google.` in each of https://www.google.com/supported_domains.
     private static let googleDomains: Set<Substring> = [
         "com", "ad", "ae", "com.af", "com.ag", "al", "am", "co.ao", "com.ar", "as", "at", "com.au", "az", "ba",
@@ -53,7 +52,7 @@ nonisolated enum SignInHosts {
     /// tokens, and YouTube's, which iOS gives to the YouTube apps.
     static func opensInBrowser(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host() else { return false }
-        return !host.hasPrefix(accountsPrefix) && !host.hasSuffix("youtube.com")
+        return !host.hasPrefix("accounts.") && !HostAllowlist.isHost(host, within: "youtube.com")
     }
 
     /// The cookies sent to YouTube Music, once a session is among them.
@@ -69,9 +68,6 @@ nonisolated enum SignInHosts {
     /// `accounts.google.<tld>` for one of Google's own domains, so that
     /// lookalikes such as accounts.google.co.uk.example.com are refused.
     private static func isGoogleAccountsHost(_ host: String) -> Bool {
-        guard host.hasPrefix(accountsPrefix) else { return false }
-        let domain = host.dropFirst(accountsPrefix.count)
-        guard domain.hasPrefix(googlePrefix) else { return false }
-        return googleDomains.contains(domain.dropFirst(googlePrefix.count))
+        host.hasPrefix(googleAccountsPrefix) && googleDomains.contains(host.dropFirst(googleAccountsPrefix.count))
     }
 }

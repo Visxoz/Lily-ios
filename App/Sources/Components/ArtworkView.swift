@@ -38,7 +38,7 @@ struct ArtworkImage: View {
     let edge: CGFloat
     var placeholder = true
     var pixelEdge: Int?
-    /// The width drawn in pixels, where a wide image fills a narrower frame (a banner), so no more of it is held.
+    /// The quantised width drawn in pixels, where a wide image fills a narrower frame (a banner), so no more of it is held.
     var pixelWidth: Int?
     var placeholderIcon: Icon = .note
     var placeholderScale: CGFloat = 0.38
@@ -76,8 +76,8 @@ struct ArtworkImage: View {
     }
 
     var body: some View {
-        let width = resolvedWidth
-        let key = url.map { Key(url: $0, pixels: pixels(width: width), width: width) }
+        let pixels = pixelEdge ?? ImagePipeline.canonicalEdge(for: Int((edge * displayScale).rounded(.up)))
+        let key = url.map { Key(url: $0, pixels: pixels, width: pixelWidth) }
         // Off-page and background views wait for visibility before fetching from disk or network
         let request = LoadKey(key: key, cachedOnly: cachedOnly)
         let deferred = key != nil && !request.satisfied(by: loaded) && (isBackgrounded || offPage)
@@ -98,20 +98,6 @@ struct ArtworkImage: View {
         // A lazy list can keep its rows' state once scrolled past, so a long one would hold every row's art beyond
         // the memory cache's budget; shown again, the cache's copy draws on the first frame.
         .onDisappear { loaded = nil }
-    }
-
-    private var resolvedWidth: Int? {
-        guard let pixelWidth, pixelWidth > 0 else { return nil }
-        return ImagePipeline.quantised(pixelWidth)
-    }
-
-    private func pixels(width: Int?) -> Int {
-        if let pixelEdge {
-            return width == nil ? pixelEdge : ImagePipeline.quantised(pixelEdge)
-        }
-        let raw = Int((edge * displayScale).rounded(.up))
-        guard width != nil else { return ImagePipeline.canonicalEdge(for: raw) }
-        return ImagePipeline.quantised(max(raw, ImagePipeline.smallEdge))
     }
 
     /// Until the load has run, a copy already in memory at any size stands in.

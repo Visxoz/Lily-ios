@@ -27,13 +27,10 @@ extension AppModel {
         let generation = accountGeneration
         showInLibrary(route, model, subscribe: subscribe, id: id, on: on)
         Task { [api] in
-            let failure: (any Error)?
+            var failure: (any Error)?
             do {
                 if subscribe { try await api.setSubscribed(on, channelId: id) } else { try await api.setSaved(on, playlistId: id) }
-                failure = nil
-            } catch {
-                failure = error
-            }
+            } catch { failure = error }
             libraryEdits.remove(id)
             // Signed in or out meanwhile: the pages shown are another account's.
             guard generation == accountGeneration else { return }
@@ -101,13 +98,8 @@ extension AppModel {
         known.library.saved = !wasSaved
         songLibrary = known
         Task { [api] in
-            let failure: (any Error)?
-            do {
-                try await api.setSongLibrary(token: token)
-                failure = nil
-            } catch {
-                failure = error
-            }
+            var failure: (any Error)?
+            do { try await api.setSongLibrary(token: token) } catch { failure = error }
             libraryEdits.remove(track.id)
             guard generation == accountGeneration else { return }
             if songLibrary?.id == track.id {

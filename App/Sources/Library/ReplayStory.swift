@@ -21,16 +21,14 @@ struct ReplayStory: View {
         /// Frozen on open, as Replay updates in the background during live playback
         let story: ReplayYearStory
         let fallbackAccent: RGB
-        let initialSlide: ReplayStorySlide
         let artworkTiers: [String: Int]
         let paletteCache = StoryPaletteCache()
 
         init(story: ReplayYearStory, fallbackAccent: RGB) {
             self.story = story
             self.fallbackAccent = fallbackAccent
-            initialSlide = story.availableSlides.first ?? .finale
             artworkTiers = StoryArtworkPrefetcher.singleTierPlan(for: story)
-            paletteCache.setActiveAnchor(StorySlidePalette.anchorArtworkURL(for: initialSlide, story: story))
+            paletteCache.setActiveAnchor(StorySlidePalette.anchorArtworkURL(for: .cover, story: story))
         }
     }
 
@@ -38,7 +36,7 @@ struct ReplayStory: View {
     private let artworkTiers: [String: Int]
     private let paletteCache: StoryPaletteCache
     private let fallbackAccent: RGB
-    @State private var session: StorySessionState
+    @State private var session = StorySessionState()
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -61,18 +59,16 @@ struct ReplayStory: View {
         artworkTiers = launch.artworkTiers
         paletteCache = launch.paletteCache
         fallbackAccent = launch.fallbackAccent
-        _session = State(initialValue: StorySessionState(initialSlide: launch.initialSlide))
         _isWide = State(initialValue: windowSize.width > windowSize.height)
     }
 
     var body: some View {
-        let slides = story.availableSlides.isEmpty ? [.finale] : story.availableSlides
-        let safePage = min(max(page, 0), slides.count - 1)
-        let activeSlide = slides[safePage]
+        let slides = story.availableSlides
+        let activeSlide = slides[page]
         let palette = paletteCache.palette(for: activeSlide, story: story, fallbackAccent: fallbackAccent)
         let chromeScheme: ColorScheme = palette.isLightChrome ? .light : .dark
         let isSplit = app.hasHinge && Fold.isSplit(sizeClass, isWide: isWide)
-        let column = slideColumn(slides: slides, safePage: safePage, activeSlide: activeSlide, palette: palette, isSplit: isSplit)
+        let column = slideColumn(slides: slides, page: page, activeSlide: activeSlide, palette: palette, isSplit: isSplit)
 
         ZStack {
             StoryBackdrop(palette: palette, showTexture: activeSlide != .cover)
@@ -95,13 +91,13 @@ struct ReplayStory: View {
         // Kept above the split branch so folding Duo mid-export never cancels export or resets timers
         .background {
             StorySessionDriver(
-                session: session, story: story, artworkTiers: artworkTiers, slides: slides, safePage: safePage,
+                session: session, story: story, artworkTiers: artworkTiers, safePage: page,
                 activeSlide: activeSlide, paletteCache: paletteCache, fallbackAccent: fallbackAccent
             ) { expectedPage in
                 guard page == expectedPage else { return }
                 go(to: expectedPage + 1, in: slides, haptic: false)
             }
-            keyboardShortcuts(slides: slides, safePage: safePage, activeSlide: activeSlide)
+            keyboardShortcuts(slides: slides, activeSlide: activeSlide)
         }
         .environment(session)
         .environment(\.theme, palette.theme)
@@ -117,13 +113,12 @@ struct ReplayStory: View {
         .accessibilityAction(.escape) { dismiss() }
         .accessibilityScrollAction { edge in
             if edge == .leading {
-                go(to: safePage - 1, in: slides, haptic: true)
+                go(to: page - 1, in: slides, haptic: true)
                 AccessibilityNotification.ScreenChanged(nil).post()
-            } else if edge == .trailing, activeSlide == .cover {
-                startFromCover(slides: slides, safePage: safePage)
             } else if edge == .trailing {
-                go(to: safePage + 1, in: slides, haptic: true)
-                AccessibilityNotification.ScreenChanged(nil).post()
+                go(to: page + 1, in: slides, haptic: true)
+                // Leaving the cover announces itself
+                if activeSlide != .cover { AccessibilityNotification.ScreenChanged(nil).post() }
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { if app.hasHinge { isWide = $0 } }
@@ -140,26 +135,25 @@ struct ReplayStory: View {
     }
 
     private func slideColumn(
-        slides: [ReplayStorySlide], safePage: Int, activeSlide: ReplayStorySlide, palette: StorySlidePalette, isSplit: Bool
+        slides: [ReplayStorySlide], page: Int, activeSlide: ReplayStorySlide, palette: StorySlidePalette, isSplit: Bool
     ) -> some View {
         let isCover = activeSlide == .cover
         let step = { (index: Int, haptic: Bool) in go(to: index, in: slides, haptic: haptic) }
-        let start = { startFromCover(slides: slides, safePage: safePage) }
         let stageWidth: CGFloat = Fold.isPad && sizeClass == .regular ? 540 : 480
         let transition = StorySlideTransition(
             box: gesture, instant: reduceMotion || app.player.savingPower, isRTL: layoutDirection == .rightToLeft
         )
         let stage = ZStack {
             // Keep vertical safe-area bleed inside each slide identity so leaving Cover never snap-clips
-            StorySlideHost(slide: activeSlide, story: story, palette: palette, alreadyRevealed: revealedPage == safePage) {
-                revealedPage = safePage
+            StorySlideHost(slide: activeSlide, story: story, palette: palette, alreadyRevealed: revealedPage == page) {
+                revealedPage = page
             }
             .frame(maxWidth: isCover ? .infinity : stageWidth, maxHeight: .infinity)
             .padding(.horizontal, isCover ? 0 : 24)
             .padding(.top, isCover ? 0 : 72)
             .padding(.bottom, isCover ? 0 : 16)
             .ignoresSafeArea(edges: isCover ? .vertical : [])
-            .id(safePage)
+            .id(page)
             .transition(transition)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,21 +162,21 @@ struct ReplayStory: View {
         return ZStack {
             if isSplit { stage.ignoresSafeArea(edges: isCover ? .vertical : []).clipped() } else { stage }
             // Leaf gesture layer keeps touches and gesture state updates from invalidating slide bodies
-            StoryStepLayer(safePage: safePage, activeSlide: activeSlide, session: session, gesture: gesture, go: step, start: start) { dismiss() }
+            StoryStepLayer(page: page, session: session, gesture: gesture, go: step) { dismiss() }
                 // VoiceOver's double-tap would land here and step slides; it has the scroll action and controls instead
                 .allowsHitTesting(!voiceOver)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) {
             ReplayStoryTopBar(
-                count: slides.count, page: safePage, slide: activeSlide, year: story.year, palette: palette, go: step, start: start
+                count: slides.count, page: page, slide: activeSlide, year: story.year, palette: palette, go: step
             ) { dismiss() }
         }
         .overlay(alignment: .bottom) { ToastView().padding(.bottom, 8) }
         // Measured inside the bottom inset so stacked finale controls update stage compact mode cleanly
         .onGeometryChange(for: Bool.self) { $0.size.height - 88 < 560 } action: { if compactHeight != $0 { compactHeight = $0 } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ReplayStoryControls(slides: slides, page: safePage, palette: palette, go: step, start: start)
+            ReplayStoryControls(slides: slides, page: page, palette: palette, go: step)
         }
         .onGeometryChange(for: HorizontalSpan.self) { proxy in
             let frame = proxy.frame(in: .global)
@@ -191,51 +185,42 @@ struct ReplayStory: View {
     }
 
     /// Local iPad keyboard handlers absorb Space so the app's global shortcut never desyncs soundtrack playback
-    private func keyboardShortcuts(slides: [ReplayStorySlide], safePage: Int, activeSlide: ReplayStorySlide) -> some View {
+    private func keyboardShortcuts(slides: [ReplayStorySlide], activeSlide: ReplayStorySlide) -> some View {
         let isRTL = layoutDirection == .rightToLeft
         return ZStack {
-            Button { stepKey(slides: slides, safePage: safePage, activeSlide: activeSlide, delta: isRTL ? 1 : -1) } label: { EmptyView() }
+            Button { go(to: isRTL ? page + 1 : page - 1, in: slides, haptic: true) } label: { EmptyView() }
                 .keyboardShortcut(.leftArrow, modifiers: [])
-            Button { stepKey(slides: slides, safePage: safePage, activeSlide: activeSlide, delta: isRTL ? -1 : 1) } label: { EmptyView() }
+            Button { go(to: isRTL ? page - 1 : page + 1, in: slides, haptic: true) } label: { EmptyView() }
                 .keyboardShortcut(.rightArrow, modifiers: [])
             Button { dismiss() } label: { EmptyView() }
                 .keyboardShortcut(.escape, modifiers: [])
-            Button { handleSpaceKey(slides: slides, safePage: safePage, activeSlide: activeSlide) } label: { EmptyView() }
+            Button { handleSpaceKey(slides: slides, activeSlide: activeSlide) } label: { EmptyView() }
                 .keyboardShortcut(.space, modifiers: [])
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func stepKey(slides: [ReplayStorySlide], safePage: Int, activeSlide: ReplayStorySlide, delta: Int) {
-        if delta > 0, activeSlide == .cover { startFromCover(slides: slides, safePage: safePage) } else { go(to: safePage + delta, in: slides, haptic: true) }
-    }
-
-    private func handleSpaceKey(slides: [ReplayStorySlide], safePage: Int, activeSlide: ReplayStorySlide) {
-        if activeSlide == .cover { startFromCover(slides: slides, safePage: safePage) } else if activeSlide != .finale { session.userPaused.toggle() }
-    }
-
-    /// The one way off the cover for taps, keys, VoiceOver and the Start pill
-    private func startFromCover(slides: [ReplayStorySlide], safePage: Int) {
-        guard safePage + 1 < slides.count else { return }
-        session.userPaused = false
-        session.highlightHaptic += 1
-        go(to: safePage + 1, in: slides, haptic: false)
-        AccessibilityNotification.ScreenChanged(nil).post()
+    private func handleSpaceKey(slides: [ReplayStorySlide], activeSlide: ReplayStorySlide) {
+        if activeSlide == .cover { go(to: page + 1, in: slides, haptic: true) } else if activeSlide != .finale { session.userPaused.toggle() }
     }
 
     private func go(to index: Int, in slides: [ReplayStorySlide], haptic: Bool) {
         let clamped = min(max(index, 0), slides.count - 1)
         guard clamped != page else { return }
+        // Leaving the cover starts the story, with its own haptic and a VoiceOver announcement
+        let starting = slides[page] == .cover
+        if starting { session.userPaused = false }
         gesture.direction = clamped >= page ? .forward : .backward
         let targetSlide = slides[clamped]
         paletteCache.setActiveAnchor(StorySlidePalette.anchorArtworkURL(for: targetSlide, story: story))
         session.resetSlide(
             to: targetSlide,
-            running: session.canRun(targetSlide, isLast: clamped >= slides.count - 1, voiceOver: voiceOver, active: scenePhase == .active)
+            running: session.canRun(targetSlide, voiceOver: voiceOver, active: scenePhase == .active)
         )
         withAnimation(StoryMotion.slideChange(instant: reduceMotion || app.player.savingPower)) { page = clamped }
-        if targetSlide == .persona { session.highlightHaptic += 1 } else if haptic { session.stepHaptic += 1 }
+        if starting || targetSlide == .persona { session.highlightHaptic += 1 } else if haptic { session.stepHaptic += 1 }
+        if starting { AccessibilityNotification.ScreenChanged(nil).post() }
     }
 
     /// Featured artwork echoed on iPhone Duo's secondary pane, nil on data-only slides for quiet negative space
@@ -270,12 +255,10 @@ private struct StoryStepLayer: View {
     /// Longer than this is a press-and-hold pause rather than a navigation tap
     private static let tapTime: TimeInterval = 0.25
 
-    let safePage: Int
-    let activeSlide: ReplayStorySlide
+    let page: Int
     let session: StorySessionState
     let gesture: GestureBox
     let go: (_ index: Int, _ haptic: Bool) -> Void
-    let start: () -> Void
     let close: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -329,13 +312,7 @@ private struct StoryStepLayer: View {
                 let width = gesture.width
                 if tapped, abs(move.width) < 10, abs(move.height) < 10, minX...(minX + width) ~= drag.location.x {
                     let isBack = layoutDirection == .rightToLeft ? drag.location.x > minX + width * 0.7 : drag.location.x < minX + width * 0.3
-                    if isBack {
-                        go(safePage - 1, true)
-                    } else if activeSlide == .cover {
-                        start()
-                    } else {
-                        go(safePage + 1, true)
-                    }
+                    go(isBack ? page - 1 : page + 1, true)
                 }
             }
     }
@@ -354,7 +331,6 @@ private final class GestureBox {
     var offsetY: CGFloat = 0
 }
 
-/// Swipe-down offset and shrink for the whole story
 private struct DismissDrag: ViewModifier {
     let box: GestureBox
 
@@ -399,7 +375,7 @@ private struct StoryFoldEcho: View {
         ZStack {
             if let url {
                 StoryRadialGlow(color: palette.glowColour, radius: 170, opacity: 0.32, startRadius: 12)
-                StoryArtworkSlot(url: url, size: 220, cornerRadius: 20, tier: ImagePipeline.cardEdge, shadow: true)
+                StoryArtworkSlot(url: url, size: 220, cornerRadius: 20)
             } else {
                 Color.clear
             }

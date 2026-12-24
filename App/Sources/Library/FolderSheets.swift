@@ -75,17 +75,17 @@ struct FolderMenu: View {
 }
 
 extension View {
-    /// Asks a new folder's or playlist's name, Create and Return doing nothing while it is blank
+    /// Asks a folder's or playlist's name, the confirm button and Return doing nothing while it is blank
     func nameAlert(
         _ title: LocalizedStringKey, field: LocalizedStringKey, isPresented: Binding<Bool>, text: Binding<String>,
-        create: @escaping () -> Void
+        confirm: LocalizedStringKey = "Create", perform: @escaping () -> Void
     ) -> some View {
         alert(title, isPresented: isPresented) {
             let blank = { text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             TextField(field, text: text)
-                .onSubmit { if !blank() { create() } }
+                .onSubmit { if !blank() { perform() } }
             Button("Cancel", role: .cancel) {}
-            Button("Create", action: create)
+            Button(confirm, action: perform)
                 .disabled(blank())
         }
     }

@@ -24,13 +24,11 @@ struct StoryMonthsSlide: View {
     var body: some View {
         // The slide is only offered when there is a busiest month
         let bestIndex = story.busiestMonthIndex ?? 0
-        let bestName = story.monthWideNames.indices.contains(bestIndex) ? story.monthWideNames[bestIndex] : ""
-        let bestMonth = story.months.indices.contains(bestIndex) ? story.months[bestIndex] : nil
-        let bestMinutes = bestMonth?.minutes ?? 0
+        let bestMonth = story.months[bestIndex]
 
         VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 8)
-            topHeader(bestName: bestName, bestMinutes: bestMinutes, topTrack: bestMonth?.topTrack)
+            topHeader(bestName: story.monthWideNames[bestIndex], bestMinutes: bestMonth.minutes, topTrack: bestMonth.topTrack)
                 .storyEntrance(step: 0, shown: shown)
             spectrumCard(bestIndex: bestIndex)
                 .padding(.top, isCompact ? 12 : 18)
@@ -88,13 +86,8 @@ struct StoryMonthsSlide: View {
 
     private func spectrumCard(bestIndex: Int) -> some View {
         let peak = CGFloat(max(story.months.map(\.minutes).max() ?? 0, 1))
-        let ratios: [CGFloat] = (0..<12).map { index in
-            let minutes = story.months.indices.contains(index) ? story.months[index].minutes : 0
-            return minutes > 0 ? CGFloat(minutes) / peak : 0
-        }
-        let active: [Bool] = (0..<12).map { index in
-            story.months.indices.contains(index) && story.months[index].minutes > 0
-        }
+        let ratios = story.months.map { CGFloat($0.minutes) / peak }
+        let active = story.months.map { $0.minutes > 0 }
 
         return VStack(spacing: 7) {
             waveformStage(bestIndex: bestIndex, ratios: ratios, active: active)
@@ -159,9 +152,8 @@ struct StoryMonthsSlide: View {
     private func monthCrestCovers(geometry: MonthsWaveformGeometry, bestIndex: Int, active: [Bool]) -> some View {
         ZStack {
             ForEach(0..<12, id: \.self) { index in
-                if active[index], story.months.indices.contains(index), let topTrack = story.months[index].topTrack,
-                    geometry.columnCentres.indices.contains(index), geometry.coverCentresY.indices.contains(index)
-                {
+                // A zero-size layout pass bakes no centres
+                if active[index], let topTrack = story.months[index].topTrack, geometry.columnCentres.indices.contains(index) {
                     let isPeak = index == bestIndex
                     let size = isPeak ? geometry.peakCoverSize : geometry.miniCoverSize
                     StoryArtworkSlot(
@@ -179,10 +171,9 @@ struct StoryMonthsSlide: View {
     private func monthLetterRail(bestIndex: Int, active: [Bool]) -> some View {
         HStack(spacing: Self.columnSpacing) {
             ForEach(0..<12, id: \.self) { index in
-                let letter = story.monthNarrowNames.indices.contains(index) ? story.monthNarrowNames[index] : ""
                 let isPeak = index == bestIndex && active[index]
                 let colour = isPeak ? palette.accent : (active[index] ? palette.textSecondary : palette.textSecondary.opacity(0.42))
-                Text(verbatim: letter)
+                Text(verbatim: story.monthNarrowNames[index])
                     .storyTelemetry(11, weight: isPeak ? .bold : .semibold).foregroundStyle(colour)
                     .lineLimit(1).minimumScaleFactor(0.62)
                     .frame(minWidth: 0, maxWidth: .infinity)
@@ -198,8 +189,8 @@ struct StoryMonthsSlide: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(palette.barTrack.opacity(0.45)).frame(height: 5)
                 ForEach(story.eras) { era in
-                    let start = min(max(era.startMonth - 1, 0), 11)
-                    let end = min(max(era.endMonth - 1, start), 11)
+                    let start = era.startMonth - 1
+                    let end = era.endMonth - 1
                     let spanWidth = max(6, CGFloat(end - start + 1) * colWidth + CGFloat(end - start) * Self.columnSpacing)
                     Capsule().fill(palette.chapterTint(index: era.id))
                         .frame(width: spanWidth, height: 5)
@@ -211,16 +202,16 @@ struct StoryMonthsSlide: View {
         .frame(height: 6)
     }
 
-    /// Eras arrive already ordered by start month from YTMCore so we lay out at most two static rows
+    /// Eras arrive ordered by start month and capped at four by YTMCore, so this is at most two static rows
     private var chaptersGrid: some View {
-        StoryPairGrid(items: Array(story.eras.prefix(4)), spacing: 8) { _, era in chapterPill(era) }
+        StoryPairGrid(items: story.eras, spacing: 8) { _, era in chapterPill(era) }
     }
 
     /// Spoken month-by-month minutes standing in for the visual spectrum
     private var monthsSummary: String {
         story.months.indices.compactMap { index in
             let minutes = story.months[index].minutes
-            guard minutes > 0, story.monthWideNames.indices.contains(index) else { return nil }
+            guard minutes > 0 else { return nil }
             return [story.monthWideNames[index], StoryFormatting.minutes(minutes)].joined(separator: " ")
         }
         .joined(separator: ", ")
@@ -247,13 +238,11 @@ struct StoryMonthsSlide: View {
     private func chapterSpan(_ era: ReplayYearStory.ListeningEra) -> String {
         let start = shortMonth(era.startMonth)
         let end = shortMonth(era.endMonth)
-        return era.startMonth == era.endMonth || end.isEmpty ? start : "\(start)–\(end)"
+        return era.startMonth == era.endMonth ? start : "\(start)–\(end)"
     }
 
     private func shortMonth(_ month: Int) -> String {
-        let index = month - 1
-        guard story.monthShortNames.indices.contains(index) else { return "" }
-        return story.monthShortNames[index].localizedUppercase
+        story.monthShortNames[month - 1].localizedUppercase
     }
 
     private func chapterTitle(_ era: ReplayYearStory.ListeningEra) -> String {
@@ -269,13 +258,11 @@ struct StoryMonthsSlide: View {
     /// Reads wide month names alongside the chapter title for crisp VoiceOver phrasing
     private func chapterAccessibilityLabel(for era: ReplayYearStory.ListeningEra) -> String {
         let title = chapterTitle(era)
-        let startIndex = era.startMonth - 1
-        let endIndex = era.endMonth - 1
-        let startName = story.monthWideNames.indices.contains(startIndex) ? story.monthWideNames[startIndex] : ""
-        let endName = story.monthWideNames.indices.contains(endIndex) ? story.monthWideNames[endIndex] : ""
-        if startIndex == endIndex || endName.isEmpty {
-            return startName.isEmpty ? title : String(localized: "\(title), \(startName)")
+        let startName = story.monthWideNames[era.startMonth - 1]
+        if era.startMonth == era.endMonth {
+            return String(localized: "\(title), \(startName)")
         }
+        let endName = story.monthWideNames[era.endMonth - 1]
         return String(localized: "\(title), \(startName) to \(endName)")
     }
 }
@@ -290,32 +277,27 @@ private struct MonthsWaveformKey: Equatable {
 
 /// Static pre-baked spectrum paths and floating cover anchor coordinates built once per size
 private struct MonthsWaveformGeometry {
-    let baselineY: CGFloat
-    let baselineFraction: CGFloat
-    let topCrestY: CGFloat
-    let miniCoverSize: CGFloat
-    let peakCoverSize: CGFloat
-    let columnCentres: [CGFloat]
-    let coverCentresY: [CGFloat]
-    let guideLines, baseline, quietTicks, activeBars, activeReflections: Path
-    let peakBar, peakReflection, peakGlow, playheadLine, playheadDots: Path
+    private(set) var baselineY: CGFloat = 0
+    private(set) var baselineFraction: CGFloat = 0.85
+    private(set) var topCrestY: CGFloat = 0
+    private(set) var miniCoverSize: CGFloat = 22
+    private(set) var peakCoverSize: CGFloat = 26
+    private(set) var columnCentres: [CGFloat] = []
+    private(set) var coverCentresY: [CGFloat] = []
+    private(set) var guideLines = Path(), baseline = Path(), quietTicks = Path(), activeBars = Path(), activeReflections = Path()
+    private(set) var peakBar = Path(), peakReflection = Path(), peakGlow = Path(), playheadLine = Path(), playheadDots = Path()
 
     init(_ key: MonthsWaveformKey, columnSpacing: CGFloat) {
         let (size, ratios, active, bestIndex) = (key.size, key.ratios, key.active, key.bestIndex)
-        var (guideLines, baseline, quietTicks, activeBars, activeReflections) = (Path(), Path(), Path(), Path(), Path())
-        var (peakBar, peakReflection, peakGlow, playheadLine, playheadDots) = (Path(), Path(), Path(), Path(), Path())
-        var (baselineY, baselineFraction, topCrestY): (CGFloat, CGFloat, CGFloat) = (0, 0.85, 0)
-        var (miniCover, peakCover): (CGFloat, CGFloat) = (22, 26)
-        var (centres, coversY): ([CGFloat], [CGFloat]) = ([], [])
 
         if size.width > 0, size.height > 0 {
             let colWidth = max(0, (size.width - columnSpacing * 11) / 12)
-            miniCover = min(24, max(20, floor(colWidth)))
-            peakCover = min(26, miniCover + 4)
+            miniCoverSize = min(24, max(20, floor(colWidth)))
+            peakCoverSize = min(26, miniCoverSize + 4)
             let reflectRoom: CGFloat = 18
-            baselineY = max(peakCover + 24, size.height - reflectRoom)
+            baselineY = max(peakCoverSize + 24, size.height - reflectRoom)
             baselineFraction = baselineY / size.height
-            let maxBarHeight = max(baselineY - (peakCover + 8), 24)
+            let maxBarHeight = max(baselineY - (peakCoverSize + 8), 24)
             topCrestY = baselineY - maxBarHeight
             let barWidth = min(13, max(6, colWidth * 0.56))
             let tickWidth = max(3, barWidth * 0.48)
@@ -328,28 +310,26 @@ private struct MonthsWaveformGeometry {
                 guideLines.move(to: CGPoint(x: 0, y: y))
                 guideLines.addLine(to: CGPoint(x: size.width, y: y))
             }
-            centres.reserveCapacity(12)
-            coversY.reserveCapacity(12)
+            columnCentres.reserveCapacity(12)
+            coverCentresY.reserveCapacity(12)
 
             for index in 0..<12 {
                 let centreX = CGFloat(index) * (colWidth + columnSpacing) + colWidth / 2
-                let isActive = active.indices.contains(index) && active[index]
-                let ratio = ratios.indices.contains(index) ? min(max(ratios[index], 0), 1) : 0
-                centres.append(centreX)
-                guard isActive else {
-                    coversY.append(baselineY - miniCover / 2 - 6)
+                columnCentres.append(centreX)
+                guard active[index] else {
+                    coverCentresY.append(baselineY - miniCoverSize / 2 - 6)
                     let tickRect = CGRect(x: centreX - tickWidth / 2, y: baselineY - tickHeight / 2, width: tickWidth, height: tickHeight)
                     quietTicks.addClampedRoundedRect(tickRect, cornerRadius: tickHeight / 2)
                     continue
                 }
-                let barHeight = max(barWidth * 1.4, ratio * maxBarHeight)
+                let barHeight = max(barWidth * 1.4, ratios[index] * maxBarHeight)
                 let crestY = baselineY - barHeight
                 let barRect = CGRect(x: centreX - barWidth / 2, y: crestY, width: barWidth, height: barHeight)
                 let reflectHeight = min(reflectRoom - 2, max(4, barHeight * 0.18))
                 let reflectRect = CGRect(x: centreX - barWidth / 2, y: baselineY + 2, width: barWidth, height: reflectHeight)
-                let coverSize = index == bestIndex ? peakCover : miniCover
+                let coverSize = index == bestIndex ? peakCoverSize : miniCoverSize
                 let coverCentreY = max(coverSize / 2 + 2, crestY - coverSize / 2 - 5)
-                coversY.append(coverCentreY)
+                coverCentresY.append(coverCentreY)
 
                 if index == bestIndex {
                     peakBar.addClampedRoundedRect(barRect, cornerRadius: barWidth / 2)
@@ -369,10 +349,5 @@ private struct MonthsWaveformGeometry {
                 }
             }
         }
-
-        (self.baselineY, self.baselineFraction, self.topCrestY, self.miniCoverSize, self.peakCoverSize) = (baselineY, baselineFraction, topCrestY, miniCover, peakCover)
-        (self.columnCentres, self.coverCentresY) = (centres, coversY)
-        (self.guideLines, self.baseline, self.quietTicks, self.activeBars, self.activeReflections) = (guideLines, baseline, quietTicks, activeBars, activeReflections)
-        (self.peakBar, self.peakReflection, self.peakGlow, self.playheadLine, self.playheadDots) = (peakBar, peakReflection, peakGlow, playheadLine, playheadDots)
     }
 }

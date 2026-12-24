@@ -53,7 +53,6 @@ enum LyricVideo {
                     // Send a still stretch in one go so the encoder needn't wake the main actor for every frame
                     var end = frame + 1
                     while end < count {
-                        try Task.checkCancellation()
                         let next = timestamp(end)
                         if card.shared.lines.contains(where: { $0.changes(from: time, to: next) }) { break }
                         end += 1
@@ -83,7 +82,7 @@ enum LyricVideo {
     }
 
     @concurrent
-    private nonisolated static func encode(
+    private static func encode(
         url: URL, width: Int, height: Int, background: CGImage,
         frames: AsyncStream<Frame>, releaseSlot: AsyncStream<Void>.Continuation
     ) async throws {
@@ -118,7 +117,6 @@ enum LyricVideo {
             var canvas = try Canvas(background: background, width: width, height: height)
             for await frame in frames {
                 defer { releaseSlot.yield() }
-                try Task.checkCancellation()
                 let picture = try canvas.draw(frame.lit, in: pool)
                 // Between words the encoder can read the same picture at each new timestamp
                 for index in frame.indices {

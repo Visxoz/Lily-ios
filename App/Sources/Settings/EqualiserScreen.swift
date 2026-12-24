@@ -25,7 +25,6 @@ struct EqualiserScreen: View {
         let gains = draftGains ?? settings.value.equaliserGains
         let own = settings.value.equaliserPresets
         let presets = Self.builtIn + own
-        // Scrolling only where ten bands outgrow the screen, as on iPhone Duo's inner display held landscape.
         SettingScreen(title: "Equaliser") {
             SettingRow(label: "Preset", detail: "A starting point; the bands below fine-tune it.") {
                 HStack(spacing: 12) {
@@ -59,7 +58,7 @@ struct EqualiserScreen: View {
                 ForEach(EqualiserBands.frequencies.indices, id: \.self) { band in
                     BandRow(
                         label: Self.labels[band],
-                        gain: gains.indices.contains(band) ? gains[band] : 0,
+                        gain: gains[band],
                         enabled: settings.value.equaliserEnabled,
                         changed: { preview(band, to: $0) },
                         committed: { commit(band, to: $0) }
@@ -99,20 +98,15 @@ struct EqualiserScreen: View {
     private func preview(_ band: Int, to fraction: Double) {
         let gain = Self.quantised(fraction)
         var next = draftGains ?? app.settings.value.equaliserGains
-        guard next.indices.contains(band), next[band] != gain else { return }
+        guard next[band] != gain else { return }
         next[band] = gain
         draftGains = next
         applyAudio(next)
     }
 
     private func commit(_ band: Int, to fraction: Double) {
-        let gain = Self.quantised(fraction)
-        var next = draftGains ?? app.settings.value.equaliserGains
-        if next.indices.contains(band) { next[band] = gain }
-        let previous = draftGains
-        draftGains = nil
-        if previous != next { applyAudio(next) }
-        if app.settings.value.equaliserGains != next { app.settings.value.equaliserGains = next }
+        preview(band, to: fraction)
+        flushDraft()
     }
 
     /// Combines the dragged bands with any active AutoEq headphone profile for the current output

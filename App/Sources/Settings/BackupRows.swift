@@ -91,7 +91,11 @@ struct BackupRows: View {
         do {
             // Settings alone are a few KB, Replay's stats can run to megabytes
             restoring = try await offMain { [settings = app.settings.value] in
-                try SettingsBackup.read(PickedFile.data(at: picked.get(), limit: 50_000_000) ?? Data(), over: settings, with: BackupData.self)
+                let url = try picked.get()
+                guard let data = try PickedFile.data(at: url, limit: 50_000_000) else {
+                    throw YTMError(.refused, String(localized: "\u{201C}\(url.lastPathComponent)\u{201D} is too big to read."))
+                }
+                return try SettingsBackup.read(data, over: settings, with: BackupData.self)
             }
         } catch {
             app.showToast("\(sentence(for: error))")

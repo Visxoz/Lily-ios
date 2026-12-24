@@ -1,7 +1,6 @@
 import SwiftUI
 import YTMCore
 
-/// Shareable collector's sleeve finale pairing a lit bento album showcase with frosted liner-notes credits
 struct StoryWrapSlide: View {
     private static let heroEdge: CGFloat = 148
     private static let smallEdge: CGFloat = 70
@@ -70,17 +69,10 @@ struct StoryWrapSlide: View {
     /// Pairs finale cover URLs with matching song or album titles for offline monogram fallbacks
     private var sleeveItems: [SleeveItem] {
         var titlesByKey: [String: String] = [:]
-        for song in story.topSongs {
-            if let url = song.thumbnail {
-                let key = ImagePipeline.canonicalKey(url)
-                if titlesByKey[key] == nil { titlesByKey[key] = song.track.title }
-            }
-        }
-        for album in story.topAlbums {
-            if let url = album.thumbnail {
-                let key = ImagePipeline.canonicalKey(url)
-                if titlesByKey[key] == nil { titlesByKey[key] = album.name }
-            }
+        let titled = story.topSongs.map { ($0.thumbnail, $0.track.title) } + story.topAlbums.map { ($0.thumbnail, $0.name) }
+        for case (let url?, let title) in titled {
+            let key = ImagePipeline.canonicalKey(url)
+            if titlesByKey[key] == nil { titlesByKey[key] = title }
         }
         return story.finaleThumbnails.prefix(5).map { url in
             SleeveItem(url: url, title: titlesByKey[ImagePipeline.canonicalKey(url)] ?? "")
@@ -129,7 +121,6 @@ struct StoryWrapSlide: View {
         )
     }
 
-    /// Quiet pressing stamp tile filling an odd fourth bento corner without visual holes
     private func editionTile(size: CGFloat) -> some View {
         VStack(spacing: 4) {
             IconView(icon: .album, size: 20, colour: palette.accent)
@@ -246,7 +237,7 @@ struct StoryWrapSlide: View {
                         )
                     }
                     if topSong != nil, topArtist != nil {
-                        StoryHairline(axis: .vertical, palette: palette)
+                        StoryHairline(colour: palette.hairline, axis: .vertical)
                     }
                     if let topArtist {
                         creditCell(
@@ -260,7 +251,7 @@ struct StoryWrapSlide: View {
                 .fixedSize(horizontal: false, vertical: true)
 
                 if !metrics.isEmpty {
-                    StoryHairline(palette: palette)
+                    StoryHairline(colour: palette.hairline)
                 }
             }
 
@@ -298,7 +289,6 @@ struct StoryWrapSlide: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Small uppercase label shared by the credit and telemetry cells
     private func caption(_ label: LocalizedStringResource) -> some View {
         Text(plain: label)
             .scaledFont(11, weight: .bold)
@@ -313,7 +303,7 @@ struct StoryWrapSlide: View {
         HStack(spacing: 0) {
             ForEach(Array(metrics.enumerated()), id: \.element.id) { index, metric in
                 if index > 0 {
-                    StoryHairline(axis: .vertical, palette: palette)
+                    StoryHairline(colour: palette.hairline, axis: .vertical)
                 }
                 if index == 0 {
                     telemetryCell(value: metric.value, label: metric.label, style: palette.accentGradient)

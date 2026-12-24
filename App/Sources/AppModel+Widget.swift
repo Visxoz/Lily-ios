@@ -46,27 +46,7 @@ extension AppModel {
 
     /// Current playback time in seconds, holding a recent seek briefly until the engine's clock catches up
     func currentPlaybackTime() -> Double {
-        let time = player.currentTime
-        let hold = seekHold(at: time)
-        (widgetSeek, widgetSeeks, widgetSong) = (hold.held, hold.seeks, hold.song)
-        return hold.held?.to ?? time
-    }
-
-    /// Playback time without mutating seek tracking, for previews that only read it
-    func peekPlaybackTime() -> Double {
-        let time = player.currentTime
-        return seekHold(at: time).held?.to ?? time
-    }
-
-    /// The seek still held over `time`, with the seek count and song it was judged against
-    private func seekHold(at time: Double) -> (held: (to: Double, at: ContinuousClock.Instant)?, seeks: Int, song: Int) {
-        let (seek, shown) = (player.lastSeek, player.presentations)
-        var held = widgetSeek
-        // A new song's place is held until it sounds, and a seek seen with it may be the last one's
-        if shown != widgetSong { held = nil } else if seek.count != widgetSeeks { held = (seek.to, .now) }
-        // The engine seeks on its own queue, so its clock may lag a moment
-        if let pending = held, abs(time - pending.to) < 0.5 || ContinuousClock.now - pending.at > .seconds(1) { held = nil }
-        return (held, seek.count, shown)
+        seekHold.time(for: player)
     }
 
     /// Refreshes whether any Now Playing widget is installed after returning to the foreground
@@ -115,7 +95,7 @@ private actor WidgetFeed {
     /// Only a yes is kept, until the next foreground, as a first widget can be added while Lily plays in the background
     private var hasWidgets: Bool?
     private var widgetGeneration: UInt64 = 0
-    private var widgetCheck: (generation: UInt64, task: Task<Bool, Never>)?
+    private var widgetCheck: Task<Bool, Never>?
     /// One fetch, for the artwork the newest song wants
     private var fetch: (name: String, task: Task<Void, Never>)?
     /// What the play control last showed, nil so a run's first write sets it, as a run cut short leaves it playing
@@ -212,7 +192,7 @@ private actor WidgetFeed {
             let image: CGImage?
             if let local {
                 image = local
-            } else if shouldFetchFromNetwork(for: name) {
+            } else if shown?.artwork == name, shownFetchArtwork {
                 image = await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.playerEdge)
             } else {
                 image = nil
@@ -220,10 +200,6 @@ private actor WidgetFeed {
             guard !Task.isCancelled else { return }
             finishArtworkLoad(named: name, image: image, folder: folder, file: file)
         })
-    }
-
-    private func shouldFetchFromNetwork(for name: String) -> Bool {
-        shown?.artwork == name && shownFetchArtwork
     }
 
     private func finishArtworkLoad(named name: String, image: CGImage?, folder: URL, file: URL) {
@@ -236,8 +212,8 @@ private actor WidgetFeed {
         if let hasWidgets { return hasWidgets }
         let generation = widgetGeneration
         let task: Task<Bool, Never>
-        if let existing = widgetCheck, existing.generation == generation {
-            task = existing.task
+        if let widgetCheck {
+            task = widgetCheck
         } else {
             let started = Task<Bool, Never> {
                 await withCheckedContinuation { continuation in
@@ -252,13 +228,13 @@ private actor WidgetFeed {
                     }
                 }
             }
-            widgetCheck = (generation, started)
+            widgetCheck = started
             task = started
         }
         let installed = await task.value
         if widgetGeneration == generation {
             hasWidgets = installed ? true : nil
-            if widgetCheck?.generation == generation { widgetCheck = nil }
+            widgetCheck = nil
         }
         return installed
     }

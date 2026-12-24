@@ -43,8 +43,7 @@ struct ImportSheet<Content: View>: View {
         .interactiveDismissDisabled(matches.songs == nil || matches.hasChosen)
         .sheet(item: $choosing) { row in
             SongPickerSheet(track: track(row.id)) { matches.choose($0, at: row.id) }
-                .preferredColorScheme(app.theme.colorScheme)
-                .cappedTypeSize()
+                .sheetTheme(app.theme)
         }
         .task(id: matches.attempt) { await matches.search(rows(), api: app.api) }
     }
@@ -100,10 +99,8 @@ struct MatchRow: View {
     /// Nil for one never searched
     let row: ImportRow?
     let matches: Matches
-    /// Why one never searched wasn't
-    var unsearched = RowState.noMatch
     /// True for picked files, where only one file keeps each matched song
-    var deduplicate = false
+    let deduplicate: Bool
     /// Opens a search to pick its song by hand, once searching ends
     var choose: (() -> Void)?
 
@@ -122,10 +119,9 @@ struct MatchRow: View {
         self.track = track
         self.row = row
         self.matches = matches
-        self.unsearched = unsearched
         self.deduplicate = deduplicate
         self.choose = choose
-        let initial = matches.initialState(at: index, row: row, unsearched: unsearched, deduplicate: deduplicate)
+        let initial = matches.resolve(at: index, row: row, unsearched: unsearched, deduplicate: deduplicate)
         _slot = State(initialValue: MatchRowSlot(song: initial.song, state: initial.state, unsearched: unsearched, deduplicate: deduplicate))
     }
 
@@ -189,6 +185,7 @@ enum RowState: Equatable {
 final class MatchRowSlot {
     var song: Track?
     var state: RowState
+    /// Why one never searched wasn't
     @ObservationIgnored let unsearched: RowState
     @ObservationIgnored let deduplicate: Bool
 
@@ -289,17 +286,11 @@ final class Matches {
         chosen[index] = song
         if !hasChosen { hasChosen = true }
         // Out of Retry and its count once every row sharing it is picked by hand
-        if rows.indices.contains(index), let row = rows[index],
-           !(indicesByRow[row] ?? []).contains(where: { chosen[$0] == nil })
-        {
+        if let row = rows[index], indicesByRow[row]?.contains(where: { chosen[$0] == nil }) == false {
             failed.remove(row)
             failedCount = failed.count
         }
         settle()
-    }
-
-    func initialState(at index: Int, row: ImportRow?, unsearched: RowState, deduplicate: Bool) -> (song: Track?, state: RowState) {
-        resolve(at: index, row: row, unsearched: unsearched, deduplicate: deduplicate)
     }
 
     func attach(_ slot: MatchRowSlot, at index: Int, row: ImportRow?) {
@@ -350,7 +341,7 @@ final class Matches {
         if slot.state != resolved.state { slot.state = resolved.state }
     }
 
-    private func resolve(at index: Int, row: ImportRow?, unsearched: RowState, deduplicate: Bool) -> (song: Track?, state: RowState) {
+    func resolve(at index: Int, row: ImportRow?, unsearched: RowState, deduplicate: Bool) -> (song: Track?, state: RowState) {
         let match = song(at: index, row)
         // Keepers are seeded once search begins, so pre-matched rows never flash already added on frame 1
         let repeated = deduplicate && !rows.isEmpty && match.map { keepers[$0.id] != index } == true

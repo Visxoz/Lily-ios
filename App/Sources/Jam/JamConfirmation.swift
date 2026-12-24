@@ -24,11 +24,8 @@ struct JamConfirmation: View {
                 .accessibilityHidden(true)
             VStack(spacing: 18) {
                 VStack(spacing: 6) {
-                    Text(plain: title)
-                        .font(.title3.bold())
-                        .tracking(-0.42)
+                    JamHeading(title: title)
                         .lineLimit(3)
-                        .accessibilityAddTraits(.isHeader)
                     Text(plain: note)
                         .font(.subheadline)
                         .foregroundStyle(theme.textSecondary)

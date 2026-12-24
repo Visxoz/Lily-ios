@@ -21,12 +21,9 @@ enum StoryShareEngine {
                 story: story,
                 plan: plan,
                 paletteCache: paletteCache,
-                online: app.player.downloads.online != false,
-                fallbackAccent: fallbackAccent
-            ) else {
-                if !Task.isCancelled { app.showToast("\(sentence(for: LyricExport.failed))") }
-                return
-            }
+                fallbackAccent: fallbackAccent,
+                app: app
+            ) else { return }
             try await LyricExport.add(image: cgImage)
             guard !Task.isCancelled else { return }
             app.showToast("Saved to Photos")
@@ -51,25 +48,23 @@ enum StoryShareEngine {
             story: story,
             plan: plan,
             paletteCache: paletteCache,
-            online: app.player.downloads.online != false,
-            fallbackAccent: fallbackAccent
-        ) else {
-            if !Task.isCancelled { app.showToast("\(sentence(for: LyricExport.failed))") }
-            return
-        }
+            fallbackAccent: fallbackAccent,
+            app: app
+        ) else { return }
         let image = UIImage(cgImage: cgImage, scale: LyricCard.exportScale, orientation: .up)
         app.share(image, title: String(localized: "Lily Replay \(String(story.year))"))
     }
 
-    /// Scopes source artwork bitmaps so they drop before off-main JPEG encoding runs, nil once cancelled
+    /// Scopes source artwork bitmaps so they drop before off-main JPEG encoding runs, nil once cancelled or after a failure toast
     private static func renderCGImage(
         slide: ReplayStorySlide,
         story: ReplayYearStory,
         plan: [String: Int],
         paletteCache: StoryPaletteCache,
-        online: Bool,
-        fallbackAccent: RGB
+        fallbackAccent: RGB,
+        app: AppModel
     ) async -> CGImage? {
+        let online = app.player.downloads.online != false
         let images = await StoryArtworkPrefetcher.resolveExportImages(for: slide, story: story, plan: plan, online: online)
         guard !Task.isCancelled else { return nil }
         let anchor = StorySlidePalette.anchorArtworkURL(for: slide, story: story)
@@ -83,9 +78,11 @@ enum StoryShareEngine {
             online: online
         )
         guard !Task.isCancelled else { return nil }
-        return LyricExport.renderCGImage(
+        let image = LyricExport.renderCGImage(
             StoryExportCanvas(slide: slide, story: story, palette: palette, images: images, plan: plan)
         )
+        if image == nil, !Task.isCancelled { app.showToast("\(sentence(for: LyricExport.failed))") }
+        return image
     }
 }
 
@@ -123,7 +120,6 @@ private struct StoryExportCanvas: View {
         .environment(\.storyExportImages, images)
         .environment(\.storyStaticExport, true)
         .environment(\.storyCompactHeight, true)
-        .environment(\.storyOnline, false)
     }
 }
 

@@ -1,7 +1,6 @@
 import SwiftUI
 import YTMCore
 
-/// Electric Cobalt studio telemetry slide with sculpted hero minutes, equaliser VU meter and frosted metric cards
 struct StoryTotalsSlide: View {
     private struct TelemetryMetric: Identifiable {
         let id: String
@@ -84,7 +83,7 @@ struct StoryTotalsSlide: View {
 
     /// Logarithmic studio curve so quiet and heavy listening years both read expressively on the meter
     private var meterLevel: Double {
-        min(1, max(0.28, log10(Double(max(story.totalMinutes, 10))) / log10(50_000)))
+        min(1, max(0.28, log10(Double(story.totalMinutes)) / log10(50_000)))
     }
 
     /// Builds only non-zero telemetry cells so sparse histories never display empty cards
@@ -128,12 +127,12 @@ struct StoryTotalsSlide: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func yoyPill(_ yoy: ReplayYearStory.YearOverYear) -> some View {
-        let delta = ReplayExtras.formatYearOverYear(yoy.change)
+    private func yoyPill(_ yoy: Double) -> some View {
+        let delta = ReplayExtras.formatYearOverYear(yoy)
         let previousYear = String(story.year - 1)
         return HStack(spacing: 7) {
             IconView(icon: .trendingUp, size: 14, colour: palette.accent)
-                .scaleEffect(y: yoy.change < 0 ? -1 : 1)
+                .scaleEffect(y: yoy < 0 ? -1 : 1)
             Text("\(delta) vs \(previousYear)")
                 .scaledFont(13, weight: .semibold)
                 .monospacedDigit()
@@ -148,19 +147,15 @@ struct StoryTotalsSlide: View {
     }
 }
 
-/// What the baked VU geometry depends on, so the cache rebuilds only when one changes
 private struct VUMeterKey: Equatable {
     let size: CGSize
     let litCount: Int
     let barHeight: CGFloat
 }
 
-/// Static 28-segment studio equaliser and VU meter baked once per layout size with bright peak-hold caps
 private struct StudioVUMeter: View {
-    private static let segments = 28
-    private static let segmentSpacing: CGFloat = 3
-    private static let cornerRadius: CGFloat = 2.5
-    private static let capBand: CGFloat = 6
+    static let segments = 28
+    static let capBand: CGFloat = 6
     private static let tickBand: CGFloat = 6
 
     let level: Double
@@ -176,7 +171,7 @@ private struct StudioVUMeter: View {
 
     var body: some View {
         let revealed = shown || instant
-        let litCount = level > 0 ? max(1, min(Self.segments, Int((level * Double(Self.segments)).rounded()))) : 0
+        let litCount = Int((level * Double(Self.segments)).rounded())
         let height = canvasHeight
         let bars = barHeight
 
@@ -185,35 +180,29 @@ private struct StudioVUMeter: View {
                 let fullWidth = proxy.size.width
                 ZStack(alignment: .leading) {
                     Canvas { context, size in
-                        let paths = bakedPaths(VUMeterKey(size: size, litCount: litCount, barHeight: bars))
-                        if !paths.track.isEmpty {
-                            context.fill(paths.track, with: .color(palette.barTrack))
-                        }
-                        if !paths.scaleTicks.isEmpty {
-                            context.stroke(paths.scaleTicks, with: .color(palette.hairline), lineWidth: 0.75)
-                        }
+                        let key = VUMeterKey(size: size, litCount: litCount, barHeight: bars)
+                        let paths = cache.resolve(key) { BakedVUMeterPaths.build($0) }
+                        context.fill(paths.track, with: .color(palette.barTrack))
+                        context.stroke(paths.scaleTicks, with: .color(palette.hairline), lineWidth: 0.75)
                     }
                     Canvas { context, size in
-                        let paths = bakedPaths(VUMeterKey(size: size, litCount: litCount, barHeight: bars))
-                        if !paths.lit.isEmpty {
-                            let litGradient = Gradient(stops: [
-                                .init(color: palette.secondaryAccent.opacity(0.68), location: 0),
-                                .init(color: palette.accent, location: 0.76),
-                                .init(color: palette.theme.onColour.opacity(0.95), location: 1),
-                            ])
-                            context.fill(
-                                paths.lit,
-                                with: .linearGradient(
-                                    litGradient,
-                                    startPoint: CGPoint(x: 0, y: size.height / 2),
-                                    endPoint: CGPoint(x: max(paths.litEndX, 1), y: size.height / 2)
-                                )
+                        let key = VUMeterKey(size: size, litCount: litCount, barHeight: bars)
+                        let paths = cache.resolve(key) { BakedVUMeterPaths.build($0) }
+                        let litGradient = Gradient(stops: [
+                            .init(color: palette.secondaryAccent.opacity(0.68), location: 0),
+                            .init(color: palette.accent, location: 0.76),
+                            .init(color: palette.theme.onColour.opacity(0.95), location: 1),
+                        ])
+                        context.fill(
+                            paths.lit,
+                            with: .linearGradient(
+                                litGradient,
+                                startPoint: CGPoint(x: 0, y: size.height / 2),
+                                endPoint: CGPoint(x: max(paths.litEndX, 1), y: size.height / 2)
                             )
-                        }
-                        if !paths.peakCaps.isEmpty {
-                            context.stroke(paths.peakCaps, with: .color(palette.accent.opacity(0.65)), lineWidth: 2)
-                            context.fill(paths.peakCaps, with: .color(palette.theme.onColour.opacity(0.96)))
-                        }
+                        )
+                        context.stroke(paths.peakCaps, with: .color(palette.accent.opacity(0.65)), lineWidth: 2)
+                        context.fill(paths.peakCaps, with: .color(palette.theme.onColour.opacity(0.96)))
                     }
                     .frame(width: fullWidth, height: height)
                     .frame(width: revealed ? fullWidth : 0, alignment: .leading)
@@ -235,24 +224,11 @@ private struct StudioVUMeter: View {
         // Keep dB scale labels aligned with the left-to-right Canvas bars in RTL locales
         .environment(\.layoutDirection, .leftToRight)
     }
-
-    private func bakedPaths(_ key: VUMeterKey) -> BakedVUMeterPaths {
-        cache.resolve(key) {
-            BakedVUMeterPaths.build(
-                segments: Self.segments,
-                litCount: $0.litCount,
-                spacing: Self.segmentSpacing,
-                maxCornerRadius: Self.cornerRadius,
-                barHeight: $0.barHeight,
-                capBand: Self.capBand,
-                size: $0.size
-            )
-        }
-    }
 }
 
-/// Pre-baked equaliser geometry collapsing track, lit bars, peak-hold caps and scale ticks into static paths
 private struct BakedVUMeterPaths {
+    private static let segmentSpacing: CGFloat = 3
+    private static let cornerRadius: CGFloat = 2.5
     private static let empty = BakedVUMeterPaths(track: Path(), lit: Path(), peakCaps: Path(), scaleTicks: Path(), litEndX: 0)
 
     let track: Path
@@ -261,24 +237,17 @@ private struct BakedVUMeterPaths {
     let scaleTicks: Path
     let litEndX: CGFloat
 
-    static func build(
-        segments: Int,
-        litCount: Int,
-        spacing: CGFloat,
-        maxCornerRadius: CGFloat,
-        barHeight: CGFloat,
-        capBand: CGFloat,
-        size: CGSize
-    ) -> BakedVUMeterPaths {
-        guard size.width > 0, size.height > 0, segments > 0 else { return empty }
-        let totalSpacing = spacing * CGFloat(segments - 1)
+    static func build(_ key: VUMeterKey) -> BakedVUMeterPaths {
+        let (size, litCount, barHeight) = (key.size, key.litCount, key.barHeight)
+        let segments = StudioVUMeter.segments
+        guard size.width > 0, size.height > 0 else { return empty }
+        let totalSpacing = segmentSpacing * CGFloat(segments - 1)
         let segmentWidth = (size.width - totalSpacing) / CGFloat(segments)
         guard segmentWidth > 1 else { return empty }
 
-        let clampedLit = max(0, min(segments, litCount))
-        let peakStart = max(0, clampedLit - 3)
-        let step = segmentWidth + spacing
-        let baselineY = capBand + barHeight
+        let peakStart = litCount - 3
+        let step = segmentWidth + segmentSpacing
+        let baselineY = StudioVUMeter.capBand + barHeight
         let capHeight: CGFloat = 2.5
         let capGap: CGFloat = 2.5
 
@@ -287,19 +256,18 @@ private struct BakedVUMeterPaths {
         var peakCaps = Path()
 
         for index in 0..<segments {
-            let progress = segments > 1 ? Double(index) / Double(segments - 1) : 1
+            let progress = Double(index) / Double(segments - 1)
             let contour = 0.52 + 0.44 * progress + 0.12 * sin(progress * .pi * 3.5) * (1 - progress * 0.35)
-            let height = max(6, min(barHeight, barHeight * CGFloat(contour)))
+            let height = barHeight * CGFloat(contour)
             let x = CGFloat(index) * step
             let y = baselineY - height
             let rect = CGRect(x: x, y: y, width: segmentWidth, height: height)
 
-            track.addClampedRoundedRect(rect, cornerRadius: maxCornerRadius)
-            if index < clampedLit {
-                lit.addClampedRoundedRect(rect, cornerRadius: maxCornerRadius)
+            track.addClampedRoundedRect(rect, cornerRadius: cornerRadius)
+            if index < litCount {
+                lit.addClampedRoundedRect(rect, cornerRadius: cornerRadius)
                 if index >= peakStart {
-                    let capY = max(0, y - capGap - capHeight)
-                    let capRect = CGRect(x: x, y: capY, width: segmentWidth, height: capHeight)
+                    let capRect = CGRect(x: x, y: y - capGap - capHeight, width: segmentWidth, height: capHeight)
                     peakCaps.addClampedRoundedRect(capRect, cornerRadius: 1.25)
                 }
             }
@@ -313,17 +281,15 @@ private struct BakedVUMeterPaths {
             let x = max(0.5, min(size.width - 0.5, size.width * CGFloat(mark) / 4))
             let tickHeight: CGFloat = mark.isMultiple(of: 2) ? 3.5 : 2
             scaleTicks.move(to: CGPoint(x: x, y: railY))
-            scaleTicks.addLine(to: CGPoint(x: x, y: min(size.height, railY + tickHeight)))
+            scaleTicks.addLine(to: CGPoint(x: x, y: railY + tickHeight))
         }
-
-        let litEndX = clampedLit > 0 ? CGFloat(clampedLit - 1) * step + segmentWidth : 0
 
         return BakedVUMeterPaths(
             track: track,
             lit: lit,
             peakCaps: peakCaps,
             scaleTicks: scaleTicks,
-            litEndX: litEndX
+            litEndX: CGFloat(litCount - 1) * step + segmentWidth
         )
     }
 }

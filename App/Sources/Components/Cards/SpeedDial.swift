@@ -89,7 +89,6 @@ private struct SpeedDialPages: View, Equatable {
                     }
                 }
                 .frame(width: pageWidth, height: pageHeight, alignment: .topLeading)
-                .id(index)
             }
         }
     }

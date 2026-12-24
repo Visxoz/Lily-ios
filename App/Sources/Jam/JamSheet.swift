@@ -81,10 +81,6 @@ private struct JamSetup: View {
                 .padding(16).background(theme.accent.opacity(0.14), in: Circle())
             Text(plain: invite == nil ? "Listen together" : "Join Jam")
                 .scaledFont(24, weight: .bold)
-            if !JamConfiguration.enabled {
-                Text("Jam is unavailable in this build.")
-                    .foregroundStyle(theme.textSecondary)
-            }
         }
         .frame(maxWidth: .infinity)
         .multilineTextAlignment(.center)
@@ -124,7 +120,7 @@ private struct JamSetup: View {
         let joining = invite != nil || !pasted.isEmpty
         JamActions(
             secondary: "Cancel", primary: joining ? "Join Jam" : "Start a Jam",
-            enabled: JamConfiguration.enabled && (!joining || target != nil)
+            enabled: !joining || target != nil
         ) {
             dismiss()
         } perform: {

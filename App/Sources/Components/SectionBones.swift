@@ -110,8 +110,8 @@ struct GridBones: View {
 private struct SpeedDialBones: View {
     var body: some View {
         VStack(spacing: 16) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: SpeedDial.gap), count: 3), spacing: SpeedDial.gap) {
-                ForEach(0..<9, id: \.self) { _ in
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: SpeedDial.gap), count: SpeedDial.columns), spacing: SpeedDial.gap) {
+                ForEach(0..<SpeedDial.perPage, id: \.self) { _ in
                     Bone(radius: SpeedDial.radius)
                         .aspectRatio(1, contentMode: .fit)
                 }

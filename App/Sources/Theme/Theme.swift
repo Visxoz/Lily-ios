@@ -17,7 +17,6 @@ nonisolated struct Theme: Equatable, Sendable {
     /// The icon's orchid-to-violet gradient, as its artwork runs it.
     static let lilyGradient = iconGradient(Color(rgb: RGB(hex: 0xf472d0)), Color(rgb: RGB(hex: 0x9b5cff)))
 
-    /// Run as the icon's artwork runs it
     private static func iconGradient(_ from: Color, _ to: Color) -> LinearGradient {
         LinearGradient(
             stops: [.init(color: from, location: 0.2), .init(color: to, location: 0.8)],
@@ -102,7 +101,9 @@ nonisolated struct Theme: Equatable, Sendable {
         self.accent = Color(rgb: accent)
         accentRGB = accent
         // Capped, as blue turns to a cyan too bright for white
-        accentShadeRGB = ArtworkPalette.readable(Self.shadedAccent(accent), look: .light)
+        accentShadeRGB = ArtworkPalette.readable(
+            ArtworkPalette.turned(accent, by: -50).mixed(with: .black, weight: 0.88), look: .light
+        )
         accentShade = Color(rgb: accentShadeRGB)
         panel = pick(0xffffff, 0x000000, 0x121212)
         elevated = pick(0xf0f0f0, 0x141414, 0x1f1f1f)
@@ -121,41 +122,6 @@ nonisolated struct Theme: Equatable, Sendable {
         greetingAccent = Color(rgb: accent.mixed(with: textRGB, weight: 0.55))
     }
 
-    /// Rotates hue by -50° and scales brightness by 0.88 without allocating `UIColor`
-    private static func shadedAccent(_ rgb: RGB) -> RGB {
-        let cMax = max(rgb.r, rgb.g, rgb.b)
-        let cMin = min(rgb.r, rgb.g, rgb.b)
-        let delta = cMax - cMin
-        let saturation = cMax > 0 ? delta / cMax : 0
-        var hue = 0.0
-        if delta > 0 {
-            if cMax == rgb.r {
-                hue = ((rgb.g - rgb.b) / delta).truncatingRemainder(dividingBy: 6) / 6
-                if hue < 0 { hue += 1 }
-            } else if cMax == rgb.g {
-                hue = ((rgb.b - rgb.r) / delta + 2) / 6
-            } else {
-                hue = ((rgb.r - rgb.g) / delta + 4) / 6
-            }
-        }
-        let shifted = (hue + 1 - 50.0 / 360).truncatingRemainder(dividingBy: 1)
-        let value = cMax * 0.88
-        let sector = shifted * 6
-        let index = Int(sector.rounded(.down)) % 6
-        let frac = sector - sector.rounded(.down)
-        let p = value * (1 - saturation)
-        let q = value * (1 - saturation * frac)
-        let t = value * (1 - saturation * (1 - frac))
-        switch index {
-        case 0: return RGB(r: value, g: t, b: p)
-        case 1: return RGB(r: q, g: value, b: p)
-        case 2: return RGB(r: p, g: value, b: t)
-        case 3: return RGB(r: p, g: q, b: value)
-        case 4: return RGB(r: t, g: p, b: value)
-        default: return RGB(r: value, g: p, b: q)
-        }
-    }
-
     /// `artworkAccent` is the playing artwork's vivid colour, for the accent that follows it, `system` is the phone's
     /// appearance, for the System look
     init(look settingLook: Look, accent settingAccent: Accent, artworkAccent: RGB?, system: ColorScheme) {
@@ -163,10 +129,6 @@ nonisolated struct Theme: Equatable, Sendable {
         let look = followsSystem ? (system == .light ? .light : .black) : settingLook
         let accent = settingAccent.rgb.map(RGB.init(hex:)) ?? artworkAccent ?? Self.lily
         self.init(look: look, accent: ArtworkPalette.readable(accent, look: look), followsSystem: followsSystem)
-    }
-
-    init(settings: Settings, artworkAccent: RGB?, system: ColorScheme) {
-        self.init(look: settings.look, accent: settings.accent, artworkAccent: artworkAccent, system: system)
     }
 
     var isLight: Bool { look == .light }

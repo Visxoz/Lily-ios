@@ -20,7 +20,6 @@ struct DeleteUploadItem: View {
     }
 }
 
-/// Asks before deleting an upload
 struct UploadDialog: ViewModifier {
     let model: PageModel?
 

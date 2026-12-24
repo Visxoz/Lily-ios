@@ -1,6 +1,5 @@
 import Foundation
 import LinkPresentation
-import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import YTMCore
@@ -30,14 +29,14 @@ extension AppModel {
     /// A playlist opened while it's still joining the queue can start where the queue got to
     func play(_ card: Card) {
         let generation = pageGeneration
-        Task { [weak self] in
-            guard let self, generation == pageGeneration else { return }
+        Task {
+            guard generation == pageGeneration else { return }
             guard let route = card.route, let load = cardPage(card) else { return await player.play(card) }
             let edits = pageEdits[route]
             var read: PlayerController.PlaylistStep?
-            await player.play(card, page: { [weak self] in
+            await player.play(card, page: { [self] in
                 let page = try await load()
-                guard let self, generation == pageGeneration else { throw CancellationError() }
+                guard generation == pageGeneration else { throw CancellationError() }
                 if let page, case .tracks? = page.more {
                     // A refresh or edit may have replaced the page while we waited
                     let kept = pageCache[route]
@@ -63,8 +62,8 @@ extension AppModel {
         let generation = pageGeneration
         let publicArtist = card.kind == .artist && !route.isUpload
         let readsDisk = publicArtist || (card.kind == .album && !route.isUpload)
-        return { [weak self] in
-            guard let self, generation == pageGeneration else { throw CancellationError() }
+        return { [self] in
+            guard generation == pageGeneration else { throw CancellationError() }
             if readsDisk, pageCache[route] == nil, pageLoads[route] == nil {
                 await seedSaved(route)
             }
@@ -135,18 +134,6 @@ extension AppModel {
 
     func addToPlaylist(_ tracks: [Track]) {
         present(.addToPlaylist(tracks))
-    }
-
-    func showCredits(of track: Track) {
-        present(.credits(track))
-    }
-
-    func showVersions(of track: Track) {
-        present(.versions(track))
-    }
-
-    func pickSleepTime() {
-        present(.sleepTimer)
     }
 
     /// From Now Playing it stacks on it

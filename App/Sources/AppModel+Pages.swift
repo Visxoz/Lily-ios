@@ -16,24 +16,18 @@ struct CachedPage {
     /// The page as last sorted, so a long list opened again needn't be
     var arranged: PageModel.Arranged?
 
-    func isFresh(for route: Route, now: Date = .now) -> Bool {
+    func isFresh(for route: Route) -> Bool {
         let ttl = AppModel.freshFor(route)
         guard ttl > 0 else { return false }
-        let age = now.timeIntervalSince(fetchedAt)
+        let age = Date.now.timeIntervalSince(fetchedAt)
         return age >= 0 && age < ttl
     }
-}
-
-private nonisolated struct SavedHomeLocale: Decodable, Sendable {
-    var contentLanguage: String?
-    var contentRegion: String?
 }
 
 extension AppModel {
     static let pageCacheSize = 36
     /// Earlier builds' Home key, now for every saved page, so Home saved by them in the same locale still serves
     private nonisolated static let savedPagesLocaleKey = "Lily.homeCacheLocale"
-    private nonisolated static let savedPagesPrefsSetKey = "Lily.homeCachePrefsSet"
     private nonisolated static let savedPagesLangKey = "Lily.homeCacheLang"
     private nonisolated static let savedPagesRegionKey = "Lily.homeCacheRegion"
     static let pageLog = Logger(subsystem: "Lily", category: "pages")
@@ -173,17 +167,12 @@ extension AppModel {
     func sortsLocally(_ route: Route, page: Page) -> Bool {
         switch route {
         case .podcast(let show):
-            let shows = settings.isLoaded ? settings.value.oldestFirstShows : oldestFirstShows
-            return shows.contains(show) && page.sortsOldestFirst
+            return settings.value.oldestFirstShows.contains(show) && page.sortsOldestFirst
         case .librarySongs:
-            let sorts = settings.isLoaded ? settings.value.librarySorts : librarySorts
-            let reversed = settings.isLoaded ? settings.value.libraryReversed : libraryReversed
-            let sort = sorts[.songs, default: .added]
-            return reversed.contains(.songs) || sort != .added && !LibraryList.songs.sortedByYouTube(sort)
-        case _ where route.listID != nil:
-            return listSort(on: route) != nil
+            let sort = settings.value.librarySorts[.songs, default: .added]
+            return settings.value.libraryReversed.contains(.songs) || sort != .added && !LibraryList.songs.sortedByYouTube(sort)
         default:
-            return false
+            return listSort(on: route) != nil
         }
     }
 
@@ -405,18 +394,12 @@ extension AppModel {
 
     /// Returns disk-cached Home when within its TTL and matching the current locale, avoiding a launch network request
     @concurrent
-    private nonisolated static func freshSavedHome() async -> (page: Page, fetchedAt: Date)? {
+    private static func freshSavedHome() async -> (page: Page, fetchedAt: Date)? {
         guard let modified = FileStore.shared.modifiedAt(.home) else { return nil }
         let age = Date.now.timeIntervalSince(modified)
         guard age >= 0, age < freshFor(.home) else { return nil }
         let defaults = UserDefaults.standard
-        let current: String
-        if defaults.bool(forKey: savedPagesPrefsSetKey) {
-            current = pagesLocale(language: defaults.string(forKey: savedPagesLangKey), region: defaults.string(forKey: savedPagesRegionKey))
-        } else {
-            let locale = FileStore.shared.load(SavedHomeLocale.self, from: .settings)
-            current = pagesLocale(language: locale?.contentLanguage, region: locale?.contentRegion)
-        }
+        let current = pagesLocale(language: defaults.string(forKey: savedPagesLangKey), region: defaults.string(forKey: savedPagesRegionKey))
         guard defaults.string(forKey: savedPagesLocaleKey) == current else { return nil }
         guard let saved = FileStore.shared.load(Page.self, from: .home), !saved.sections.isEmpty, saved.more == nil else { return nil }
         return (saved, modified)
@@ -428,12 +411,10 @@ extension AppModel {
         let defaults = UserDefaults.standard
         let current = Self.pagesLocale(language: language, region: region)
         let saved = defaults.string(forKey: Self.savedPagesLocaleKey)
-        if !defaults.bool(forKey: Self.savedPagesPrefsSetKey)
-            || defaults.string(forKey: Self.savedPagesLangKey) != language
+        if defaults.string(forKey: Self.savedPagesLangKey) != language
             || defaults.string(forKey: Self.savedPagesRegionKey) != region {
             defaults.set(language, forKey: Self.savedPagesLangKey)
             defaults.set(region, forKey: Self.savedPagesRegionKey)
-            defaults.set(true, forKey: Self.savedPagesPrefsSetKey)
         }
         guard saved != current else { return false }
         if saved != nil { api.forgetSavedContentPages() }

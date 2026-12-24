@@ -57,9 +57,7 @@ struct ChaptersPanel: View {
             .padding(.vertical, 8)
         }
         .scrollPosition($position, anchor: .center)
-        .onScrollPhaseChange { old, new, context in
-            if pulledPastTop(old, new, context.geometry) { close() }
-        }
+        .closesPulledPastTop(close)
         .mask(SidePanel.fade)
         .background {
             MarkerClock(rows: .chapters(chapters), seekHold: seekHold) { index in

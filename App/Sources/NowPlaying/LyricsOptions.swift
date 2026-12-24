@@ -35,8 +35,7 @@ struct LyricsOptions: View {
                 choosingSource = false
                 app.player.pickLyrics(result, for: song.id)
             }
-            .preferredColorScheme(app.theme.colorScheme)
-            .cappedTypeSize()
+            .sheetTheme(app.theme)
         }
     }
 

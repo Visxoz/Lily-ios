@@ -39,7 +39,6 @@ struct JamSharing: View {
                         guard available else { return }
                         app.copyLink(invite.shareLink)
                     } perform: {
-                        guard available else { return }
                         app.share(invite)
                     }
                 }

@@ -327,7 +327,7 @@ struct PageContent: View {
                     }
                     .skeleton()
                     .task(id: model?.visibleStep(in: app)) {
-                        guard route.pagesOnScroll, let model, !model.loadsWhole(in: app) else { return }
+                        guard let model, !model.loadsWhole(in: app) else { return }
                         // A step that pushes these off screen cancels this before it asks for the next.
                         await Task.yield()
                         guard !Task.isCancelled, model.visibleStep(in: app) != nil else { return }
@@ -437,11 +437,11 @@ struct PageContent: View {
     /// Off the main actor, as reading 5,000 rows in Latin takes a while the first time
     private func search(_ sections: [YTMCore.Section]) async {
         guard !Task.isCancelled else { return }
-        let text = query
-        guard !sections.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !sections.isEmpty else {
             if matches != nil { matches = nil }
             return
         }
+        let text = query
         let typed = await offMain { RowQuery(text) }
         guard let typed, !Task.isCancelled else {
             if !Task.isCancelled, matches != nil { matches = nil }
@@ -481,7 +481,7 @@ struct PageContent: View {
 
     /// Prefetches only first-viewport cards on unmetered power-normal Wi-Fi, skipping search and scroll-paged lists
     private func prefetchArt() async {
-        guard !route.pagesOnScroll, !route.isSearch, !app.skipsPrefetch else { return }
+        guard !route.pagesOnScroll, !app.skipsPrefetch else { return }
         // The first screen's own loads go first, so none is asked for twice.
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled, !app.skipsPrefetch else { return }

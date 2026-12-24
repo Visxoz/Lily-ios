@@ -104,8 +104,13 @@ private struct LyricsOptionsButton: View {
     }
 }
 
-/// Whether letting go of a list pulled well past its top closes the panel, the list and page share the swipe's
-/// direction so it would only bounce
-func pulledPastTop(_ old: ScrollPhase, _ new: ScrollPhase, _ geometry: ScrollGeometry) -> Bool {
-    old == .interacting && new != .interacting && geometry.contentOffset.y + geometry.contentInsets.top < -60
+extension View {
+    /// Closes the panel on letting go of its list pulled well past the top, the list and page share the swipe's
+    /// direction so it would only bounce
+    func closesPulledPastTop(_ close: @escaping () -> Void) -> some View {
+        onScrollPhaseChange { old, new, context in
+            let geometry = context.geometry
+            if old == .interacting, new != .interacting, geometry.contentOffset.y + geometry.contentInsets.top < -60 { close() }
+        }
+    }
 }

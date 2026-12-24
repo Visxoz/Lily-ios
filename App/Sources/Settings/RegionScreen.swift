@@ -7,13 +7,11 @@ struct RegionScreen: View {
     @State private var query = ""
 
     private static let regions: [(code: String, name: String)] = YouTubeLocale.contentRegions
-        .map { ($0, Locale.current.localizedString(forRegionCode: $0) ?? $0) }
+        .map { ($0, name(for: $0)) }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
-    private static let names = Dictionary(uniqueKeysWithValues: regions)
-
     static func name(for code: String) -> String {
-        names[code] ?? Locale.current.localizedString(forRegionCode: code) ?? code
+        Locale.current.localizedString(forRegionCode: code) ?? code
     }
 
     var body: some View {

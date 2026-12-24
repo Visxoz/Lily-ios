@@ -1,28 +1,25 @@
 import SwiftUI
 import YTMCore
 
-/// Precomputed chart data, built off the main actor
 private nonisolated struct ReplayChartData: Equatable, Sendable {
     let minutes: [Int]
     let best: Int
     let bestMinutes: Int
     let peakTitle: String
+    /// A space for none, so every bar sits on one line
     let labels: [String]
 }
 
-/// Precomputed month grid data, built off the main actor
 private nonisolated struct ReplayCalendarData: Equatable, Sendable {
     let count: Int
     let blanks: Int
     let minutes: [Int]
     let bestMinutes: Int
-    let peak: Double
     let peakTitle: String
     let weekdays: [String]
     let dayLabels: [String]
 }
 
-/// Preformatted milestone card data, built off the main actor
 nonisolated struct MilestoneTile: Equatable, Sendable {
     let value: String
     let label: String
@@ -84,14 +81,13 @@ nonisolated struct ReplayExtras: Equatable, Sendable {
                 let count = first.flatMap { calendar.range(of: .day, in: .month, for: $0)?.count } ?? dayMinutes.count
                 let blanks = first.map { (calendar.component(.weekday, from: $0) - calendar.firstWeekday + 7) % 7 } ?? 0
                 let best = Self.bestIndex(in: dayMinutes)
-                let peak = Double(max(dayMinutes[best], 1))
                 let bestDay = calendar.date(from: DateComponents(year: month.year, month: month.month, day: best + 1))
                 let peakTitle = bestDay?.formatted(Self.peakDayStyle) ?? ""
                 let weekdayHeaders = shortSymbols.indices.map { calendar.weekday($0, of: shortSymbols) }
-                let dayLabels = (1...max(count, 1)).map { $0.formatted() }
+                let dayLabels = (1...count).map { $0.formatted() }
                 days = ReplayCalendarData(
                     count: count, blanks: blanks, minutes: dayMinutes, bestMinutes: dayMinutes[best],
-                    peak: peak, peakTitle: peakTitle, weekdays: weekdayHeaders, dayLabels: dayLabels
+                    peakTitle: peakTitle, weekdays: weekdayHeaders, dayLabels: dayLabels
                 )
             } else {
                 days = nil
@@ -131,7 +127,7 @@ nonisolated struct ReplayExtras: Equatable, Sendable {
 
     /// In GMT, so a clock change day never skips an hour
     static func formatHour(_ hour: Int) -> String {
-        Date(timeIntervalSinceReferenceDate: Double(((hour % 24) + 24) % 24) * 3600).formatted(hourStyle)
+        Date(timeIntervalSinceReferenceDate: Double(hour) * 3600).formatted(hourStyle)
     }
 
     /// Signed whole-percent change shared across Replay summaries and Story slides
@@ -167,26 +163,24 @@ struct ReplayExtrasView: View, Equatable {
     }
 }
 
-/// Bars to scale, `best` in the accent, a label under each
+/// Bars to scale, the best in the accent, a label under each
 private struct ReplayBars: View {
-    let minutes: [Int]
-    let best: Int
-    let height: CGFloat
+    private static let height: CGFloat = 100
+
+    let data: ReplayChartData
     let spacing: CGFloat
-    /// A space for none, so every bar sits on one line
-    let label: (Int) -> String
 
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let peak = CGFloat(max(minutes.max() ?? 0, 1))
+        let peak = CGFloat(data.bestMinutes)
         HStack(alignment: .bottom, spacing: spacing) {
-            ForEach(minutes.indices, id: \.self) { index in
+            ForEach(data.minutes.indices, id: \.self) { index in
                 VStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(index == best ? theme.accent : theme.ink.opacity(0.3))
-                        .frame(height: max(4, height * CGFloat(minutes[index]) / peak))
-                    Text(label(index))
+                        .fill(index == data.best ? theme.accent : theme.ink.opacity(0.3))
+                        .frame(height: max(4, Self.height * CGFloat(data.minutes[index]) / peak))
+                    Text(data.labels[index])
                         .scaledFont(11, weight: .semibold)
                         .foregroundStyle(theme.textSecondary)
                         .fixedSize()
@@ -218,15 +212,13 @@ private struct PeakLine: View {
 
 /// The most listened over its bars
 private struct ReplayChart: View, Equatable {
-    private static let height: CGFloat = 100
-
     let data: ReplayChartData
     let spacing: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             PeakLine(title: data.peakTitle, minutes: data.bestMinutes)
-            ReplayBars(minutes: data.minutes, best: data.best, height: Self.height, spacing: spacing) { data.labels[$0] }
+            ReplayBars(data: data, spacing: spacing)
                 // The busiest is read above
                 .accessibilityHidden(true)
         }
@@ -252,6 +244,7 @@ private struct ReplayCalendar: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
+        let peak = Double(data.bestMinutes)
         VStack(alignment: .leading, spacing: 16) {
             PeakLine(title: data.peakTitle, minutes: data.bestMinutes)
             VStack(spacing: 4) {
@@ -269,7 +262,7 @@ private struct ReplayCalendar: View {
                     ForEach(-data.blanks..<data.count, id: \.self) { index in
                         let heard = data.minutes.indices.contains(index) ? data.minutes[index] : 0
                         RoundedRectangle(cornerRadius: 4)
-                            .fill(heard > 0 ? theme.accent.opacity(0.25 + 0.75 * Double(heard) / data.peak) : theme.ink.opacity(index < 0 ? 0 : 0.08))
+                            .fill(heard > 0 ? theme.accent.opacity(0.25 + 0.75 * Double(heard) / peak) : theme.ink.opacity(index < 0 ? 0 : 0.08))
                             .aspectRatio(1, contentMode: .fit)
                             .overlay {
                                 if index >= 0 {

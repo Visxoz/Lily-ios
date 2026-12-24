@@ -24,11 +24,9 @@ struct SungText {
         text.textRenderer(SungFill(time: time.map { min($0, end) }))
     }
 
-    /// Whether any word's fill differs between `previous` and `current`
+    /// Whether any word's fill differs between `previous` and a later `current`
     func changes(from previous: Double, to current: Double) -> Bool {
-        let a = min(previous, end), b = min(current, end)
-        guard a != b else { return false }
-        let low = min(a, b), high = max(a, b)
+        let low = min(previous, end), high = min(current, end)
         return words.contains { word in
             if word.end > word.start {
                 high > word.start && low < word.end

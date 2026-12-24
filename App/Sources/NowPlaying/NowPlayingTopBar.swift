@@ -18,7 +18,7 @@ struct NowPlayingTopBar: View {
             IconButton(icon: .close, size: 40, iconSize: 22, colour: colour) { dismiss() }
                 .accessibilityLabel("Close")
             Spacer()
-            if JamConfiguration.enabled { jamButton(colour: colour) }
+            jamButton(colour: colour)
             if let track { menu(for: track, colour: colour) }
         }
         .padding(.horizontal, NowPlayingScreen.padding - 8)
@@ -56,9 +56,7 @@ struct NowPlayingTopBar: View {
                 EpisodeSpeedPicker()
             }
         } label: {
-            IconView(icon: .more, size: 22, colour: colour)
-                .frame(width: 40, height: 40)
-                .contentShape(Circle())
+            IconLabel(icon: .more, size: 40, iconSize: 22, colour: colour)
         }
         .accessibilityLabel("More options")
     }

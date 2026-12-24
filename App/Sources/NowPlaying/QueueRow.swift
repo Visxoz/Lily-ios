@@ -28,7 +28,7 @@ struct QueueRow: View {
     init(entry: JamEntry, thumbnail: String?, current: Bool, cachedOnly: Bool = false) {
         title = entry.displayTitle
         artist = entry.artist
-        duration = entry.durationS == 0 ? nil : Int(exactly: entry.durationS)
+        duration = entry.durationS == 0 ? nil : Int(entry.durationS)
         self.thumbnail = thumbnail
         self.current = current
         recommended = false

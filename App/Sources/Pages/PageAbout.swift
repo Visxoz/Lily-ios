@@ -29,8 +29,7 @@ struct PageAbout: View {
         }
         .sheet(isPresented: $opened) {
             AboutSheet(text: text)
-                .preferredColorScheme(theme.colorScheme)
-                .cappedTypeSize()
+                .sheetTheme(theme)
         }
     }
 

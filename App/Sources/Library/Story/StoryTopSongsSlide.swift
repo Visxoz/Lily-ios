@@ -3,13 +3,6 @@ import YTMCore
 
 /// Ultraviolet heavy rotation tracklist pairing an elevated spotlight card with luminous play-share bars
 struct StoryTopSongsSlide: View {
-    private static let heroArt: CGFloat = 104
-    private static let compactHeroArt: CGFloat = 82
-    private static let rowArt: CGFloat = 42
-    private static let compactRowArt: CGFloat = 34
-    private static let barHeight: CGFloat = 3.5
-    private static let compactBarHeight: CGFloat = 3
-
     let tracks: [ReplayYearStory.RankedTrack]
     let palette: StorySlidePalette
     let shown: Bool
@@ -20,9 +13,9 @@ struct StoryTopSongsSlide: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     private var isRTL: Bool { layoutDirection == .rightToLeft }
-    private var heroArtSize: CGFloat { compactLayout ? Self.compactHeroArt : Self.heroArt }
-    private var rowArtSize: CGFloat { compactLayout ? Self.compactRowArt : Self.rowArt }
-    private var shareBarHeight: CGFloat { compactLayout ? Self.compactBarHeight : Self.barHeight }
+    private var heroArtSize: CGFloat { compactLayout ? 82 : 104 }
+    private var rowArtSize: CGFloat { compactLayout ? 34 : 42 }
+    private var shareBarHeight: CGFloat { compactLayout ? 3 : 3.5 }
 
     var body: some View {
         let hero = tracks.first
@@ -62,7 +55,7 @@ struct StoryTopSongsSlide: View {
 
         return HStack(alignment: .center, spacing: compactLayout ? 12 : 14) {
             VStack(alignment: .leading, spacing: compactLayout ? 3.5 : 5) {
-                StoryRankBadge(rank: 1, palette: palette, size: compactLayout ? 21 : 23)
+                StoryRankBadge(palette: palette, size: compactLayout ? 21 : 23)
 
                 Text(track.track.title)
                     .scaledFont(compactLayout ? 19 : 22, weight: .bold)
@@ -93,8 +86,6 @@ struct StoryTopSongsSlide: View {
                 url: track.thumbnail,
                 title: track.track.title,
                 size: heroArtSize,
-                cornerRadius: 12,
-                tier: ImagePipeline.cardEdge,
                 glow: palette.glowColour,
                 borderColour: palette.accent.opacity(0.48),
                 borderWidth: 0.75
@@ -126,7 +117,7 @@ struct StoryTopSongsSlide: View {
         topPlays: Int,
         rowOffset: Int
     ) -> some View {
-        let share = max(0.08, min(1, CGFloat(track.plays) / CGFloat(topPlays)))
+        let share = max(0.08, CGFloat(track.plays) / CGFloat(topPlays))
         let barVisible = instant || shown
         let rowShape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         let barStart: UnitPoint = isRTL ? .trailing : .leading
@@ -201,20 +192,10 @@ struct StoryTopSongsSlide: View {
         .padding(.vertical, compactLayout ? 5.5 : 7.5)
         .background {
             rowShape
-                .fill(
-                    LinearGradient(
-                        colors: [palette.cardSurface, palette.cardSurface.opacity(0.45)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(LinearGradient.diagonal(palette.cardSurface, palette.cardSurface.opacity(0.45)))
                 .overlay {
                     rowShape.strokeBorder(
-                        LinearGradient(
-                            colors: [palette.text.opacity(0.20), palette.hairline.opacity(0.45)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
+                        LinearGradient.diagonal(palette.text.opacity(0.20), palette.hairline.opacity(0.45)),
                         lineWidth: 0.5
                     )
                 }

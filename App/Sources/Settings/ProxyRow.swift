@@ -72,7 +72,7 @@ struct ProxyRow: View {
         saveQueue.task = Task {
             await previous?.value
             guard generation == saveQueue.generation else { return }
-            let result = await Self.persist(choice)
+            let result = await Result { try await Proxy.save(choice) }
             guard generation == saveQueue.generation else { return }
             switch result {
             case .success(let value):
@@ -80,17 +80,9 @@ struct ProxyRow: View {
                 failure = ""
                 finish(true)
             case .failure(let error):
-                failure = error.message
+                failure = sentence(for: error)
                 finish(false)
             }
-        }
-    }
-
-    private static func persist(_ choice: Proxy.Choice) async -> Result<(choice: Proxy.Choice, pending: Bool), YTMError> {
-        do {
-            return .success(try await Proxy.save(choice))
-        } catch {
-            return .failure(error)
         }
     }
 

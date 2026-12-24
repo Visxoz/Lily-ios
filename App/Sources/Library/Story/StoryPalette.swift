@@ -12,14 +12,11 @@ nonisolated enum StoryMotifStyle: Equatable, Sendable {
 /// Curated jewel-tone and iridescent light-mode colour worlds for Replay story slides
 nonisolated struct StorySlidePalette: Equatable, Sendable {
     /// Deep charcoal-indigo ink shared across light-mode Replay chrome and Listener Profile
-    private static let lightInkRGB = RGB(r: 0.11, g: 0.08, b: 0.20)
-    static let lightInk = Color(rgb: lightInkRGB)
+    private static let lightInk = Color(rgb: RGB(r: 0.11, g: 0.08, b: 0.20))
     static let darkInk = Color(rgb: .white)
-    static let darkEmblemSurface = Color(rgb: RGB(r: 0.12, g: 0.10, b: 0.20))
     static let lightEmblemSurface = Color(rgb: RGB(r: 0.99, g: 0.97, b: 1.00))
-    private static let lightSecondaryRGB = RGB(r: 0.30, g: 0.25, b: 0.42)
+    private static let lightSecondary = Color(rgb: RGB(r: 0.30, g: 0.25, b: 0.42))
 
-    /// Default vivid four-hue harmonic ramp used for chapters and dayparts
     private static let defaultChapterRamp: [RGB] = [
         RGB(r: 0.36, g: 0.95, b: 0.80), RGB(r: 1.00, g: 0.50, b: 0.58),
         RGB(r: 1.00, g: 0.80, b: 0.36), RGB(r: 0.54, g: 0.74, b: 1.00),
@@ -35,24 +32,20 @@ nonisolated struct StorySlidePalette: Equatable, Sendable {
     private let secondaryAccentRGB: RGB
     private let glowRGB: RGB
     private let chapterRamp: [RGB]
-    private let textRGB: RGB?
-    private let textSecondaryRGB: RGB?
 
     var accent: Color { theme.accent }
     var secondaryAccent: Color { Color(rgb: secondaryAccentRGB) }
 
-    /// Vivid two-tone diagonal gradient pairing primary and secondary slide accents
     var accentGradient: LinearGradient {
         LinearGradient(stops: [.init(color: accent, location: 0.08), .init(color: secondaryAccent, location: 0.92)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
-    /// Horizontal display headline gradient fading from primary ink into the slide accent
     var headlineGradient: LinearGradient {
         LinearGradient(stops: [.init(color: text, location: 0), .init(color: text, location: 0.42), .init(color: accent, location: 1)], startPoint: .leading, endPoint: .trailing)
     }
 
-    var text: Color { textRGB.map(Color.init(rgb:)) ?? theme.text }
-    var textSecondary: Color { textSecondaryRGB.map(Color.init(rgb:)) ?? theme.ink.opacity(isLightChrome ? 0.68 : 0.76) }
+    var text: Color { isLightChrome ? Self.lightInk : theme.text }
+    var textSecondary: Color { isLightChrome ? Self.lightSecondary : theme.ink.opacity(0.76) }
     var hairline: Color { isLightChrome ? text.opacity(0.14) : theme.ink.opacity(0.18) }
     var cardSurface: Color { isLightChrome ? Color(rgb: .white).opacity(0.72) : Color(rgb: .white).opacity(0.09) }
     var barTrack: Color { isLightChrome ? text.opacity(0.12) : theme.ink.opacity(0.16) }
@@ -60,8 +53,7 @@ nonisolated struct StorySlidePalette: Equatable, Sendable {
 
     /// Vivid four-hue harmonic tint for listening chapters, dayparts and trait badges
     func chapterTint(index: Int) -> Color {
-        let ramp = chapterRamp.isEmpty ? Self.defaultChapterRamp : chapterRamp
-        return Color(rgb: ramp[abs(index) % ramp.count])
+        Color(rgb: chapterRamp[index % chapterRamp.count])
     }
 
     /// Resolves the curated jewel-tone or pearl world with a subtle artwork accent infusion
@@ -75,8 +67,7 @@ nonisolated struct StorySlidePalette: Equatable, Sendable {
             isLightChrome: world.isLightChrome, theme: Theme(look: look, accent: infuseAccent(world.accent, with: artworkHint, light: world.isLightChrome)),
             mesh: infuseMesh(world.mesh, with: vividArtwork, light: world.isLightChrome), motifStyle: world.motifStyle,
             secondaryAccentRGB: infuseAccent(world.secondaryAccent, with: artworkHint, light: world.isLightChrome, weight: 0.14),
-            glowRGB: infuseGlow(world.glow, with: vividArtwork, light: world.isLightChrome), chapterRamp: world.chapterRamp,
-            textRGB: world.isLightChrome ? lightInkRGB : nil, textSecondaryRGB: world.isLightChrome ? lightSecondaryRGB : nil
+            glowRGB: infuseGlow(world.glow, with: vividArtwork, light: world.isLightChrome), chapterRamp: world.chapterRamp
         )
     }
 
@@ -98,8 +89,7 @@ nonisolated struct StorySlidePalette: Equatable, Sendable {
     }
 
     private static func busiestMonthAnchor(in story: ReplayYearStory) -> String? {
-        guard let index = story.busiestMonthIndex, story.months.indices.contains(index) else { return nil }
-        return story.months[index].topTrack?.thumbnail
+        story.busiestMonthIndex.flatMap { story.months[$0].topTrack?.thumbnail }
     }
 
     /// Blends up to eighteen percent of vibrant cover colour into the accent while guarding contrast
@@ -131,7 +121,6 @@ nonisolated struct StorySlidePalette: Equatable, Sendable {
         }
     }
 
-    /// Hand-tuned sixteen-stop jewel and iridescent pearl worlds per slide
     private struct World {
         let isLightChrome: Bool
         let motifStyle: StoryMotifStyle
@@ -207,97 +196,48 @@ nonisolated struct StorySlidePalette: Equatable, Sendable {
     }
 }
 
-/// Bounded off-main artwork palette cache providing instant Frame 0 fallbacks without lookahead invalidation
+/// Off-main artwork palette cache providing instant Frame 0 fallbacks without lookahead invalidation
 @Observable
 final class StoryPaletteCache {
-    private static let maxEntries = 12
-
-    private struct InFlight {
-        let token: UInt64
-        let allowsNetwork: Bool
-        let task: Task<Void, Never>
-        var waiters: [UInt64: CheckedContinuation<ArtworkColours?, Never>] = [:]
-    }
-
     private var activeVersion = 0
     @ObservationIgnored private var activeAnchorKey: String?
     @ObservationIgnored private var entries: [String: ArtworkColours] = [:]
-    @ObservationIgnored private var order: [String] = []
-    @ObservationIgnored private var inFlight: [String: InFlight] = [:]
     @ObservationIgnored private var generation: UInt64 = 0
-    @ObservationIgnored private var nextToken: UInt64 = 0
 
     /// Marks which canonical cover URL drives the active slide so lookahead warming never invalidates the stage
     func setActiveAnchor(_ url: String?) {
         activeAnchorKey = url.flatMap { $0.isEmpty ? nil : ImagePipeline.canonicalKey($0) }
     }
 
-    /// Synchronous palette lookup keyed by canonical artwork URL
     func colours(for url: String?) -> ArtworkColours? {
         guard let url, !url.isEmpty else { return nil }
         return entries[ImagePipeline.canonicalKey(url)]
     }
 
     /// Returns extracted slide colours if warm, else a deterministic fallback so Frame 0 never stalls
-    func palette(for slide: ReplayStorySlide, story: ReplayYearStory, fallbackAccent: RGB = Theme.lily) -> StorySlidePalette {
+    func palette(for slide: ReplayStorySlide, story: ReplayYearStory, fallbackAccent: RGB) -> StorySlidePalette {
         _ = activeVersion
         let anchor = StorySlidePalette.anchorArtworkURL(for: slide, story: story)
         return StorySlidePalette.resolved(for: slide, artwork: colours(for: anchor), fallbackAccent: fallbackAccent)
     }
 
-    /// Extracts colours off-main, aborting cancelled waiters immediately while keeping shared fetches alive
-    @discardableResult
-    private func warm(url: String, preferredEdge: Int, image: CGImage?, online: Bool) async -> ArtworkColours? {
-        guard !url.isEmpty, !Task.isCancelled else { return nil }
+    /// Extracts colours off-main, from the caller's bitmap when it already decoded one
+    private func warm(url: String, preferredEdge: Int, image: CGImage?, online: Bool) async {
         let key = ImagePipeline.canonicalKey(url)
-        if let existing = entries[key] {
-            touch(key)
-            return existing
+        guard !url.isEmpty, entries[key] == nil, !Task.isCancelled else { return }
+        let currentGeneration = generation
+        let edge = min(ImagePipeline.canonicalEdge(for: preferredEdge), ImagePipeline.cardEdge)
+        // Sampling needs only a sixteen-pixel grid, so any size in memory will do
+        var cover = image ?? ImagePipeline.shared.cachedImage(for: url, atLeast: edge, orSmaller: true)
+        if cover == nil {
+            cover = await StoryArtworkPrefetcher.resolveSingleBitmap(url: url, pixelEdge: edge, online: online)
         }
-        // Extract directly when the caller already decoded the bitmap, bypassing any offline in-flight probe
-        if let image {
-            let currentGeneration = generation
-            let extracted = await ArtworkColours.of(image)
-            guard !Task.isCancelled, generation == currentGeneration else { return nil }
-            store(extracted, for: key)
-            if let stale = inFlight.removeValue(forKey: key) { resolveEntry(stale, returning: extracted) }
-            return extracted
-        }
-
-        let entryToken: UInt64
-        if let existing = inFlight[key], existing.allowsNetwork || !online {
-            entryToken = existing.token
-        } else {
-            if let previous = inFlight.removeValue(forKey: key) { resolveEntry(previous, returning: nil) }
-            let edge = min(ImagePipeline.canonicalEdge(for: preferredEdge), ImagePipeline.cardEdge)
-            nextToken &+= 1
-            let token = nextToken
-            let currentGeneration = generation
-            let task = Task<Void, Never> { [weak self] in
-                let bitmap = await Self.resolvePaletteBitmap(url: url, edge: edge, online: online)
-                let colours: ArtworkColours? = if !Task.isCancelled, let bitmap { await ArtworkColours.of(bitmap) } else { nil }
-                self?.finishInFlight(key: key, token: token, generation: currentGeneration, result: colours)
-            }
-            inFlight[key] = InFlight(token: token, allowsNetwork: online, task: task)
-            entryToken = token
-        }
-
-        nextToken &+= 1
-        let waiterID = nextToken
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled {
-                    continuation.resume(returning: nil)
-                    dropWaiter(waiterID, token: entryToken, key: key)
-                } else if inFlight[key]?.token == entryToken {
-                    inFlight[key]?.waiters[waiterID] = continuation
-                } else {
-                    continuation.resume(returning: entries[key])
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.dropWaiter(waiterID, token: entryToken, key: key) }
-        }
+        guard let bitmap = cover, !Task.isCancelled else { return }
+        let colours = await ArtworkColours.of(bitmap)
+        // First result wins, so another tier finishing later never shifts the tint
+        guard !Task.isCancelled, generation == currentGeneration, entries[key] == nil else { return }
+        entries[key] = colours
+        if key == activeAnchorKey { activeVersion &+= 1 }
     }
 
     /// Warms a slide's anchor cover using its single-tier story budget and returns the resolved palette
@@ -313,60 +253,11 @@ final class StoryPaletteCache {
         return palette(for: slide, story: story, fallbackAccent: fallbackAccent)
     }
 
-    /// Drops cached colours and cancels pending extractions when the story closes
+    /// Drops cached colours and any extraction still pending when the story closes
     func clear() {
         generation &+= 1
-        let pending = inFlight.values
-        inFlight.removeAll()
-        for entry in pending { resolveEntry(entry, returning: nil) }
         entries.removeAll()
-        order.removeAll()
         activeAnchorKey = nil
         activeVersion &+= 1
-    }
-
-    private func finishInFlight(key: String, token: UInt64, generation expectedGeneration: UInt64, result: ArtworkColours?) {
-        guard inFlight[key]?.token == token, let active = inFlight.removeValue(forKey: key) else { return }
-        let finalResult = generation == expectedGeneration ? result : nil
-        if let finalResult { store(finalResult, for: key) }
-        for continuation in active.waiters.values { continuation.resume(returning: finalResult) }
-    }
-
-    private func resolveEntry(_ entry: InFlight, returning result: ArtworkColours?) {
-        entry.task.cancel()
-        for continuation in entry.waiters.values { continuation.resume(returning: result) }
-    }
-
-    private func dropWaiter(_ waiterID: UInt64, token: UInt64, key: String) {
-        guard var active = inFlight[key], active.token == token else { return }
-        if let continuation = active.waiters.removeValue(forKey: waiterID) { continuation.resume(returning: nil) }
-        guard active.waiters.isEmpty else { inFlight[key] = active; return }
-        active.task.cancel()
-        inFlight.removeValue(forKey: key)
-    }
-
-    private func store(_ colours: ArtworkColours, for key: String) {
-        let changed = entries[key] != colours
-        entries[key] = colours
-        touch(key)
-        while order.count > Self.maxEntries { entries.removeValue(forKey: order.removeFirst()) }
-        if changed, key == activeAnchorKey { activeVersion &+= 1 }
-    }
-
-    private func touch(_ key: String) {
-        if let index = order.firstIndex(of: key) { order.remove(at: index) }
-        order.append(key)
-    }
-
-    /// Checks memory first, then uses ImagePipeline online or stale disk including small tier offline
-    private nonisolated static func resolvePaletteBitmap(url: String, edge: Int, online: Bool) async -> CGImage? {
-        let pipeline = ImagePipeline.shared
-        // Sampling needs only a sixteen-pixel grid, so any size in memory will do
-        if let cached = pipeline.cachedImage(for: url, atLeast: edge, orSmaller: true) { return cached }
-        guard !Task.isCancelled else { return nil }
-        if online { return await pipeline.image(for: url, pixelEdge: edge) }
-        if let disk = await pipeline.cachedOnDisk(for: url, pixelEdge: edge, allowStale: true) { return disk }
-        guard edge != ImagePipeline.smallEdge, !Task.isCancelled else { return nil }
-        return await pipeline.cachedOnDisk(for: url, pixelEdge: ImagePipeline.smallEdge, allowStale: true)
     }
 }

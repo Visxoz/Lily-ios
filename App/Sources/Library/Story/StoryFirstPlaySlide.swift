@@ -54,17 +54,15 @@ struct StoryFirstPlaySlide: View {
             .padding(.vertical, 6)
             .storyPillSurface(palette: palette, style: .accent)
             Spacer(minLength: 4)
-            if !dateStamp.isEmpty {
-                Text(verbatim: dateStamp)
-                    .storyTelemetry(11.5, weight: .bold)
-                    .foregroundStyle(palette.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .storyPillSurface(palette: palette, style: .translucent)
-                    .accessibilityLabel(dateAccessibilityLabel)
-            }
+            Text(verbatim: dateStamp)
+                .storyTelemetry(11.5, weight: .bold)
+                .foregroundStyle(palette.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .storyPillSurface(palette: palette, style: .translucent)
+                .accessibilityLabel(dateAccessibilityLabel)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -95,8 +93,6 @@ struct StoryFirstPlaySlide: View {
                 title: opening.track.title,
                 size: sleeveSize,
                 cornerRadius: 16,
-                tier: ImagePipeline.cardEdge,
-                shadow: true,
                 borderColour: palette.accent.opacity(0.32),
                 borderWidth: 0.75
             )
@@ -129,7 +125,7 @@ struct StoryFirstPlaySlide: View {
                     .foregroundStyle(palette.textSecondary)
                     .lineLimit(1)
             }
-            StoryHairline(palette: palette)
+            StoryHairline(colour: palette.hairline)
                 .padding(.top, compactLayout ? 2 : 4)
             HStack(spacing: 7) {
                 IconView(icon: .sparkle, size: 13, colour: palette.accent)
@@ -151,7 +147,7 @@ struct StoryFirstPlaySlide: View {
 
     /// Monospaced short date when exact day is known, otherwise the opening month name
     private var dateStamp: String {
-        if let date = opening.date, opening.precision != .firstActiveMonthTop {
+        if let date = opening.date {
             return StoryFormatting.shortDate(date)
         }
         return monthName.localizedUppercase
@@ -159,7 +155,7 @@ struct StoryFirstPlaySlide: View {
 
     /// Wide natural-case date for VoiceOver so the stamp reads cleanly instead of all-caps abbreviations
     private var dateAccessibilityLabel: String {
-        if let date = opening.date, opening.precision != .firstActiveMonthTop {
+        if let date = opening.date {
             return StoryFormatting.wideDate(date)
         }
         return monthName

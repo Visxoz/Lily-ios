@@ -2,7 +2,6 @@ import CoreGraphics
 
 /// Sized for a 6.3" portrait screen, wider ones like iPhone Duo's inner display fit more columns rather than larger cards
 nonisolated enum Metrics {
-    /// A 393 pt screen can't spare the desktop's 24 on both sides.
     static let pagePadding: CGFloat = 16
     /// Space under a page's last row, clear of the tab bar's edge.
     static let pageBottom: CGFloat = 24
@@ -20,7 +19,7 @@ nonisolated enum Metrics {
     static let columnsHeight: CGFloat = 44
 
     // On a phone there is no hover background, so the artwork takes the card's whole width and the gap spaces them.
-    /// The desktop's 188 would fit a single grid column on a phone.
+    /// Also the least a grid cell can be, small enough that a phone fits two columns
     static let cardWidth: CGFloat = 156
     static let cardGap: CGFloat = 12
     static let cardArtRadius: CGFloat = 6

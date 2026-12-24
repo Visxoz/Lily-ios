@@ -105,10 +105,6 @@ final class PageModel {
         let listSort: ListSort?
         let librarySorts: [LibraryList: LibrarySort]
         let libraryReversed: Set<LibraryList>
-        let listsPlaylists: Bool
-        let listsNewReleases: Bool
-        let sortsLibrary: Bool
-        let isPodcast: Bool
     }
 
     private nonisolated struct Transformed: Sendable {
@@ -159,8 +155,7 @@ final class PageModel {
         if shownFor == app.pageGeneration {
             rearrange(in: app)
             let newer = app.keptPage(route).map { $0.version != shownVersion } ?? false
-            let historyFresh = route == .history && app.cachedHistory() != nil
-            if route != .history || historyFresh, !showsSaved, !newer, !isStale(in: app, returning: returning) {
+            if !showsSaved, !newer, !isStale(in: app, returning: returning) {
                 drainIfNeeded(in: app)
                 return
             }
@@ -191,7 +186,7 @@ final class PageModel {
     func rest(in app: AppModel) -> Remainder? {
         guard shownFor == app.pageGeneration, let source, case .tracks? = source.more,
               !app.sortsLocally(route, page: source) else { return nil }
-        let hidden = if case .podcast = route { app.hidesListened } else { false }
+        let hidden = route.isPodcast && app.hidesListened
         return Remainder(page: source, hidesListened: hidden, read: app.playlistStep(for: route, firstVersion: firstVersion))
     }
 
@@ -254,11 +249,10 @@ final class PageModel {
         )
     }
 
-    /// Shows an edit where the reader is, `cachedVersion` and `cachedAt` matching the cache's copy, edited alike, so it is
-    /// no newer to adopt on a return. `removes` says `change` only takes songs out, leaving a sorted list in order.
+    /// Shows an edit where the reader is, `cached` being the cache's copy, edited alike, so it is no newer to adopt on a
+    /// return. `removes` says `change` only takes songs out, leaving a sorted list in order.
     func edit<R>(
-        in app: AppModel, cachedVersion: UInt64? = nil, cachedAt: Date? = nil, removes: Bool = false,
-        _ change: (inout Page) -> R?
+        in app: AppModel, cached: CachedPage? = nil, removes: Bool = false, _ change: (inout Page) -> R?
     ) -> R? {
         guard var page = source, let result = change(&page) else { return nil }
         cancelRearrange()
@@ -272,11 +266,7 @@ final class PageModel {
         source = page
         sourceVersion &+= 1
         phase = .loaded(onScreen(page, in: app))
-        if let cachedVersion {
-            shownVersion = cachedVersion
-            firstVersion = app.pageCache[route]?.firstVersion
-        }
-        if let cachedAt { shownAt = cachedAt }
+        if let cached { stamp(from: cached) }
         return result
     }
 
@@ -331,9 +321,7 @@ final class PageModel {
                 // Where the reader has got to stays.
                 await showAsync(fresh, for: app, generation: generation, pageGeneration: pageGeneration)
             } else if let entry = app.pageCache[route] {
-                shownVersion = entry.version
-                firstVersion = entry.firstVersion
-                shownAt = entry.fetchedAt
+                stamp(from: entry)
             }
             return
         }
@@ -426,7 +414,7 @@ final class PageModel {
         guard key != rearrangingKey else { return }
         cancelRearrange()
         guard key != lastScreenKey else { return }
-        if Self.wantsOffMain(source, key: key), cachedArranged(for: key) == nil {
+        if Self.wantsOffMain(source, route: route, key: key), cachedArranged(for: key) == nil {
             let route = route
             let version = sourceVersion
             rearrangingKey = key
@@ -461,18 +449,10 @@ final class PageModel {
     }
 
     private func screenKey(for version: UInt64, in app: AppModel) -> ScreenKey {
-        let isPodcast: Bool
-        let oldestFirst: Bool
-        if case .podcast(let show) = route {
-            isPodcast = true
-            oldestFirst = app.oldestFirstShows.contains(show)
-        } else {
-            isPodcast = false
-            oldestFirst = false
-        }
+        let oldestFirst = if case .podcast(let show) = route { app.oldestFirstShows.contains(show) } else { false }
         let hidesPodcasts = route.losesPodcasts && app.hidesPodcasts
         let hidesExplicit = app.hidesExplicit
-        let hidesListened = isPodcast && app.hidesListened
+        let hidesListened = route.isPodcast && app.hidesListened
         let libraryListened = route == .libraryPodcasts ? app.player.listenedEpisodes : []
         let podcastListened = hidesListened ? app.player.listenedEpisodes : []
         let started = route == .libraryPodcasts ? app.startedEpisodes : []
@@ -506,31 +486,27 @@ final class PageModel {
             podcastListened: podcastListened,
             listSort: app.listSort(on: route),
             librarySorts: route.sortsLibrary ? app.librarySorts : [:],
-            libraryReversed: route.sortsLibrary ? app.libraryReversed : [],
-            listsPlaylists: route.listsPlaylists,
-            listsNewReleases: route.listsNewReleases,
-            sortsLibrary: route.sortsLibrary,
-            isPodcast: isPodcast
+            libraryReversed: route.sortsLibrary ? app.libraryReversed : []
         )
     }
 
     private func cachedArranged(for key: ScreenKey) -> Page? {
         guard let arranged, arranged.version == key.sourceVersion, arranged.filter == key.filter,
-              let sortKey = Self.sortKey(for: key), arranged.by == sortKey
+              let sortKey = Self.sortKey(for: key, route: route), arranged.by == sortKey
         else { return nil }
         return arranged.page
     }
 
-    private nonisolated static func sortKey(for key: ScreenKey) -> ArrangeKey? {
-        if key.listsNewReleases { return .releases(key.yourReleases) }
-        if key.isPodcast { return .podcast(key.oldestFirst) }
+    private nonisolated static func sortKey(for key: ScreenKey, route: Route) -> ArrangeKey? {
+        if route.listsNewReleases { return .releases(key.yourReleases) }
+        if route.isPodcast { return .podcast(key.oldestFirst) }
         if let sort = key.listSort { return .list(sort) }
-        if key.sortsLibrary { return .library(key.librarySorts, key.libraryReversed) }
+        if route.sortsLibrary { return .library(key.librarySorts, key.libraryReversed) }
         return nil
     }
 
-    private nonisolated static func wantsOffMain(_ page: Page, key: ScreenKey) -> Bool {
-        guard sortKey(for: key) != nil else { return false }
+    private nonisolated static func wantsOffMain(_ page: Page, route: Route, key: ScreenKey) -> Bool {
+        guard sortKey(for: key, route: route) != nil else { return false }
         var count = 0
         for section in page.sections {
             count += section.itemCount
@@ -550,17 +526,17 @@ final class PageModel {
                 ownOrder: nil, pinned: pinned, arrangedPage: nil
             )
         }
-        if key.listsNewReleases {
+        if route.listsNewReleases {
             let shown = cached ?? page.releases(keepingTo: key.yourReleases)
             return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: shown)
         }
-        if key.isPodcast {
+        if route.isPodcast {
             // Sorted before listened go, so the cap counts every row loaded
             let sorted = cached ?? page.episodes(oldestFirst: key.oldestFirst)
             let shown = key.hidesListened ? sorted.leavingOut(listened: Set(key.podcastListened)) : sorted
             return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: sorted)
         }
-        if key.listsPlaylists { page = page.leavingOut(filed: key.filter.filed) }
+        if route.listsPlaylists { page = page.leavingOut(filed: key.filter.filed) }
         if route == .libraryPodcasts {
             page = page.withEpisodes(started: key.filter.started, listened: Set(key.filter.listened))
         }
@@ -568,7 +544,7 @@ final class PageModel {
             let shown = cached ?? page.sorted(sort)
             return Transformed(page: shown, ownOrder: page, pinned: pinned, arrangedPage: shown)
         }
-        guard key.sortsLibrary else {
+        guard route.sortsLibrary else {
             return Transformed(page: page, ownOrder: nil, pinned: pinned, arrangedPage: nil)
         }
         let shown = cached ?? page.sorted(key.librarySorts, reversed: key.libraryReversed, on: route)
@@ -578,7 +554,7 @@ final class PageModel {
     private func applyMetadata(_ result: Transformed, key: ScreenKey, in app: AppModel) {
         if route == .library, result.pinned != pinned { pinned = result.pinned }
         ownOrder = result.ownOrder
-        if let source, let sortKey = Self.sortKey(for: key), let arrangedPage = result.arrangedPage {
+        if let source, let sortKey = Self.sortKey(for: key, route: route), let arrangedPage = result.arrangedPage {
             let kept = Arranged(version: key.sourceVersion, source: source, filter: key.filter, by: sortKey, page: arrangedPage)
             arranged = kept
             app.pageCache[route]?.arranged = kept
@@ -591,7 +567,7 @@ final class PageModel {
         if result.page != shown { phase = .loaded(result.page) }
     }
 
-    private func show(_ page: Page, for app: AppModel, saved: Bool = false) {
+    private func show(_ page: Page, for app: AppModel) {
         cancelRearrange()
         source = page
         sourceVersion &+= 1
@@ -601,7 +577,7 @@ final class PageModel {
             arranged = kept
         }
         phase = .loaded(onScreen(page, in: app))
-        finishShow(for: app, entry: app.pageCache[route], saved: saved)
+        finishShow(for: app, entry: app.pageCache[route], saved: false)
     }
 
     /// Offloads large local sorts off the main actor while keeping small pages synchronous
@@ -615,7 +591,7 @@ final class PageModel {
         let nextVersion = startingVersion &+ 1
         let key = screenKey(for: nextVersion, in: app)
         let result: Transformed
-        if Self.wantsOffMain(page, key: key) {
+        if Self.wantsOffMain(page, route: route, key: key) {
             let route = route
             result = await offMain { Self.transform(page, route: route, key: key, cached: nil) }
             guard isCurrent(generation, pageGeneration, in: app) else { return }
@@ -638,25 +614,27 @@ final class PageModel {
 
     private func finishShow(for app: AppModel, entry: CachedPage?, saved: Bool) {
         shownFor = app.pageGeneration
-        if let entry {
-            shownVersion = entry.version
-            firstVersion = entry.firstVersion
-            shownAt = entry.fetchedAt
-        } else {
-            shownVersion = nil
-            firstVersion = nil
-            shownAt = .now
-        }
+        stamp(from: entry)
         showsSaved = saved
         step += 1
+    }
+
+    /// Dates the page shown as the cache's copy, or as just fetched without one
+    private func stamp(from entry: CachedPage?) {
+        shownVersion = entry?.version
+        firstVersion = entry?.firstVersion
+        shownAt = entry?.fetchedAt ?? .now
     }
 }
 
 extension Route {
-    var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
+    nonisolated var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
     /// The Library list whose order this page follows, uploaded albums going with Albums
-    var librarySortList: LibraryList? { LibraryList(self) ?? (self == .libraryUploadedAlbums ? .albums : nil) }
-    var sortsLibrary: Bool { self == .library || librarySortList != nil }
+    nonisolated var librarySortList: LibraryList? { LibraryList(self) ?? (self == .libraryUploadedAlbums ? .albums : nil) }
+    nonisolated var sortsLibrary: Bool { self == .library || librarySortList != nil }
+    nonisolated var isPodcast: Bool {
+        if case .podcast = self { true } else { false }
+    }
     /// Pages whose order is kept by ID, fixed names for local ones so they never clash with YouTube's
     var listID: String? {
         switch self {

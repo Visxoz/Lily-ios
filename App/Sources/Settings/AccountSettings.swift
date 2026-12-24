@@ -109,8 +109,7 @@ private struct VersionRow: View {
         .sheet(isPresented: $showsNotes) {
             if let notes {
                 WhatsNewSheet(version: notes.version, notes: notes.text)
-                    .preferredColorScheme(theme.colorScheme)
-                    .cappedTypeSize()
+                    .sheetTheme(theme)
             }
         }
     }

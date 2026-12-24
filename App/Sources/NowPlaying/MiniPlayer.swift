@@ -48,9 +48,9 @@ struct MiniPlayer: View {
 
     @ViewBuilder
     private func bar(compact: Bool, firstTabCentre: CGFloat?) -> some View {
+        let height = compact ? TabBar.compactSize : Self.height
+        let artSize = compact ? Self.compactArt : Self.art
         if let track = app.player.current {
-            let height = compact ? TabBar.compactSize : Self.height
-            let artSize = compact ? Self.compactArt : Self.art
             let artInset = (firstTabCentre ?? height / 2) - artSize / 2
             let progressInset = compact ? TabBar.compactSize / 2 : TabBar.height / 2
             let content = HStack(spacing: 12) {
@@ -82,7 +82,7 @@ struct MiniPlayer: View {
                     .padding(.trailing, docked ? 0 : progressInset)
                     .padding(.bottom, docked ? 0 : compact ? 3 : 4)
             }
-            chrome(content, docked: docked)
+            chrome(content)
                 // Shaped as the capsule, so Now Playing shrinks into its rounded ends rather than a rectangle they replace
                 // on the last frame.
                 .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: docked ? 0 : height / 2)) }
@@ -107,7 +107,7 @@ struct MiniPlayer: View {
                 } label: {
                     HStack(spacing: 12) {
                         if let paused {
-                            ArtworkView(url: jam.thumbnail(for: paused), size: compact ? Self.compactArt : Self.art, radius: compact ? 6 : 8)
+                            ArtworkView(url: jam.thumbnail(for: paused), size: artSize, radius: compact ? 6 : 8)
                                 .accessibilityHidden(true)
                             MiniTitle(title: paused.displayTitle, artist: paused.artist, drag: .constant(0))
                         } else {
@@ -131,14 +131,14 @@ struct MiniPlayer: View {
             .padding(.leading, 16)
             .padding(.trailing, paused == nil ? 16 : 8)
             .dynamicTypeSize(...(compact ? DynamicTypeSize.xLarge : .xxxLarge))
-            .frame(height: compact ? TabBar.compactSize : Self.height)
-            chrome(content, docked: docked)
+            .frame(height: height)
+            chrome(content)
         }
     }
 
     /// Concrete shapes rather than AnyShape so the floating glass capsule clips and morphs smoothly
     @ViewBuilder
-    private func chrome<Content: View>(_ content: Content, docked: Bool) -> some View {
+    private func chrome<Content: View>(_ content: Content) -> some View {
         if docked {
             content
                 .background { theme.panel.ignoresSafeArea(edges: .bottom) }
@@ -218,11 +218,17 @@ extension EnvironmentValues {
 
 /// Holds a seek target for up to a second after the seek so async engine lag never snaps lyrics or playheads backwards
 final class SeekHold {
+    /// How near in seconds the clock must come to count as caught up
+    private let tolerance: Double
     private var seenCount: Int?
     private var seenPresentation: Int?
     private var held: (to: Double, at: ContinuousClock.Instant)?
 
-    /// Records a seek right as it starts so views mounted on the same frame see the target
+    init(tolerance: Double = 0.25) {
+        self.tolerance = tolerance
+    }
+
+    /// Takes a seek nothing has read yet, so a page shown just after it starts at the target
     func record(seek: Seek, presentation: Int) {
         seenPresentation = presentation
         seenCount = seek.count
@@ -238,23 +244,14 @@ final class SeekHold {
     func time(for player: PlayerController) -> Double {
         let now = player.currentTime
         let (seek, presentation) = (player.lastSeek, player.presentations)
-        if seenPresentation == nil {
-            seenPresentation = presentation
-            seenCount = seek.count
-            return now
-        }
+        // A seek first seen with a new song may be the last one's
         if presentation != seenPresentation {
-            seenPresentation = presentation
-            seenCount = seek.count
-            held = nil
+            reset(for: player)
             return now
         }
-        if seek.count != seenCount {
-            seenCount = seek.count
-            held = (seek.to, seek.at)
-        }
+        if seek.count != seenCount { record(seek: seek, presentation: presentation) }
         guard let pending = held else { return now }
-        if abs(now - pending.to) < 0.25 || ContinuousClock.now - pending.at > .seconds(1) {
+        if abs(now - pending.to) < tolerance || ContinuousClock.now - pending.at > .seconds(1) {
             held = nil
             return now
         }
@@ -279,14 +276,11 @@ struct Playhead<Content: View>: View {
     var body: some View {
         let player = app.player
         let hold = seekHold ?? ownHold
+        // Read here to redraw a paused playhead after a seek or a new song
+        let _ = (player.lastSeek, player.presentations)
         let paused = offPage || isBackgrounded || held || !player.isPlaying || (!showsBuffer && player.isBuffering && player.casting == nil)
         TimelineView(.animation(minimumInterval: interval, paused: paused)) { _ in
             content(hold.time(for: player))
         }
-        // Reading `lastSeek` here is also what redraws a paused playhead after a seek
-        .onChange(of: player.lastSeek) { _, seek in
-            hold.record(seek: seek, presentation: player.presentations)
-        }
-        .onChange(of: player.presentations) { hold.reset(for: player) }
     }
 }

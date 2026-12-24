@@ -5,18 +5,12 @@ import YTMCore
 struct TabRoot<Content: View>: View {
     let tab: AppTab
     let transition: Namespace.ID
-    let content: Content
+    @ViewBuilder let content: Content
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// Home's room where a display has no status bar above, kept clamped so other tabs never redraw
     @State private var topRoom: CGFloat = 0
-
-    init(tab: AppTab, transition: Namespace.ID, @ViewBuilder content: () -> Content) {
-        self.tab = tab
-        self.transition = transition
-        self.content = content()
-    }
 
     var body: some View {
         let navigation = app.navigation(for: tab)
@@ -51,7 +45,7 @@ struct TabRoot<Content: View>: View {
                     if home, !rail {
                         AccountButton(inline: true)
                             .padding(.trailing, Metrics.pagePadding)
-                            // Read first, as the toolbar's was
+                            // Read before the page, as a toolbar's is
                             .accessibilitySortPriority(1)
                     }
                 }

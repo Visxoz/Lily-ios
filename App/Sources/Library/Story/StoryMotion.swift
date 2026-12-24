@@ -11,14 +11,9 @@ nonisolated enum StoryMotion {
     private static let chartDuration: TimeInterval = 0.65
     static let pageDuration: TimeInterval = 7
 
-    /// True whenever motion should skip straight to its settled frame
-    static func isInstant(staticExport: Bool, reduceMotion: Bool, savingPower: Bool) -> Bool {
-        staticExport || reduceMotion || savingPower
-    }
-
     /// One-shot entrance spring, nil when motion should settle immediately
-    static func entrance(step: Int = 0, instant: Bool) -> Animation? {
-        instant ? nil : .spring(duration: entranceDuration, bounce: entranceBounce).delay(Double(max(step, 0)) * stepDelay)
+    static func entrance(step: Int, instant: Bool) -> Animation? {
+        instant ? nil : .spring(duration: entranceDuration, bounce: entranceBounce).delay(Double(step) * stepDelay)
     }
 
     /// Slide transition curve, gentle crossfade under reduced motion or power saving
@@ -39,49 +34,17 @@ final class StoryPhaseClock {
 
     private var accumulated: TimeInterval = 0
     private var lastUptime: TimeInterval?
-    private var isRunning = false
 
-    func pause(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard isRunning else { return }
-        advance(to: uptime)
-        isRunning = false
-        lastUptime = nil
-    }
-
-    func resume(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard !isRunning else { return }
-        isRunning = true
-        lastUptime = uptime
-    }
-
-    func elapsed(running: Bool, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
-        if !running {
-            if isRunning { pause(at: uptime) }
-            return accumulated
-        }
-        if !isRunning {
-            resume(at: uptime)
-            return accumulated
-        }
-        advance(to: uptime)
+    func elapsed(running: Bool) -> TimeInterval {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if let lastUptime { accumulated += min(uptime - lastUptime, Self.maxFrameDelta) }
+        lastUptime = running ? uptime : nil
         return accumulated
     }
 
     func reset() {
         accumulated = 0
         lastUptime = nil
-        isRunning = false
-    }
-
-    private func advance(to uptime: TimeInterval) {
-        guard let previous = lastUptime else {
-            lastUptime = uptime
-            return
-        }
-        let delta = uptime - previous
-        lastUptime = uptime
-        guard delta > 0 else { return }
-        accumulated += min(delta, Self.maxFrameDelta)
     }
 }
 
@@ -95,16 +58,13 @@ nonisolated enum StoryArtworkPrefetcher {
 
     private static let prefetchConcurrency = 4
     private static let exportConcurrency = 4
-    private static let coverWallLimit = 16
 
-    /// Story-wide single tier per canonical URL, capped at cardEdge so zero duplicate cross-tier fetches happen
+    /// Story-wide single tier per canonical URL so zero duplicate cross-tier fetches happen
     static func singleTierPlan(for story: ReplayYearStory) -> [String: Int] {
         var tiers: [String: Int] = [:]
         for slide in story.availableSlides {
             for item in story.artworks(for: slide) {
-                let capped = min(ImagePipeline.canonicalEdge(for: item.pixelEdge), ImagePipeline.cardEdge)
-                if let existing = tiers[item.canonicalKey], existing >= capped { continue }
-                tiers[item.canonicalKey] = capped
+                tiers[item.canonicalKey] = max(tiers[item.canonicalKey] ?? 0, item.pixelEdge)
             }
         }
         return tiers
@@ -117,7 +77,7 @@ nonisolated enum StoryArtworkPrefetcher {
         paletteCache: StoryPaletteCache
     ) async {
         let slides = story.availableSlides
-        let nextIndex = max(0, index) + 1
+        let nextIndex = index + 1
         guard nextIndex < slides.count else { return }
         let nextSlide = slides[nextIndex]
 
@@ -156,7 +116,7 @@ nonisolated enum StoryArtworkPrefetcher {
         return images
     }
 
-    /// Streams up to sixteen unique card-tier covers progressively as each resolves, bounded to four concurrent tasks
+    /// Streams card-tier covers progressively as each resolves, bounded to four concurrent tasks
     static func loadCoverWallImages(
         urls: [String], online: Bool, onImage: @Sendable (String, CGImage) async -> Void
     ) async {
@@ -196,16 +156,7 @@ nonisolated enum StoryArtworkPrefetcher {
     }
 
     private static func coverWallRequests(_ urls: [String]) -> [Request] {
-        var seen = Set<String>()
-        var result: [Request] = []
-        result.reserveCapacity(min(urls.count, coverWallLimit))
-        for url in urls {
-            let key = ImagePipeline.canonicalKey(url)
-            guard seen.insert(key).inserted else { continue }
-            result.append(Request(url: url, canonicalKey: key, pixelEdge: ImagePipeline.cardEdge))
-            if result.count >= coverWallLimit { break }
-        }
-        return result
+        urls.map { Request(url: $0, canonicalKey: ImagePipeline.canonicalKey($0), pixelEdge: ImagePipeline.cardEdge) }
     }
 
     private static func streamRequests(
@@ -245,7 +196,8 @@ nonisolated enum StoryArtworkPrefetcher {
         }
     }
 
-    private static func resolveSingleBitmap(url: String, pixelEdge: Int, online: Bool) async -> CGImage? {
+    /// ImagePipeline online, else stale disk including small tier
+    static func resolveSingleBitmap(url: String, pixelEdge: Int, online: Bool) async -> CGImage? {
         guard !Task.isCancelled else { return nil }
         let pipeline = ImagePipeline.shared
         if online {

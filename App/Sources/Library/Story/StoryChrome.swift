@@ -1,26 +1,23 @@
 import SwiftUI
 import YTMCore
 
-/// Native SF Pro Lily Replay masthead adapting ink cleanly across dark jewel and light pearl slides
 struct StoryMasthead: View {
     let year: Int
-    var showSubtitle = true
-    let isLight: Bool
+    let showSubtitle: Bool
+    let palette: StorySlidePalette
 
     var body: some View {
-        let primaryInk = isLight ? StorySlidePalette.lightInk : StorySlidePalette.darkInk
-        let secondaryInk = primaryInk.opacity(isLight ? 0.66 : 0.76)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: "LILY")
                 .scaledFont(12, weight: .heavy)
                 .tracking(1.4)
-                .foregroundStyle(primaryInk)
+                .foregroundStyle(palette.text)
                 .fixedSize(horizontal: true, vertical: false)
             if showSubtitle {
                 Text("Replay \(String(year))")
                     .scaledFont(14, weight: .semibold)
                     .monospacedDigit()
-                    .foregroundStyle(secondaryInk)
+                    .foregroundStyle(palette.text.opacity(palette.isLightChrome ? 0.66 : 0.76))
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
             }
@@ -29,33 +26,31 @@ struct StoryMasthead: View {
     }
 }
 
-/// Native iOS 26 Liquid Glass action capsule adapting to dark and light slides with optional accent tint
 struct StoryGlassPill: View {
     let icon: Icon
     let title: LocalizedStringResource
     var busy = false
-    var tint: Color? = nil
-    let isLight: Bool
+    var tint: Color?
+    let ink: Color
     var feedback: SensoryFeedback? = .skip
     var prominent = false
     let action: () -> Void
 
     var body: some View {
-        let foreground = isLight ? StorySlidePalette.lightInk : StorySlidePalette.darkInk
         let iconSize: CGFloat = prominent ? 17 : 16
         FeedbackButton(feedback: feedback, action: action) {
             HStack(spacing: prominent ? 8 : 7) {
                 if busy {
                     ProgressView()
-                        .tint(foreground)
+                        .tint(ink)
                         .controlSize(.small)
                         .frame(width: iconSize, height: iconSize)
                 } else {
-                    IconView(icon: icon, size: iconSize, colour: foreground)
+                    IconView(icon: icon, size: iconSize, colour: ink)
                 }
                 Text(plain: title)
                     .scaledFont(prominent ? 15 : 14, weight: prominent ? .bold : .semibold)
-                    .foregroundStyle(foreground)
+                    .foregroundStyle(ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -67,19 +62,17 @@ struct StoryGlassPill: View {
     }
 }
 
-/// Native iOS 26 Liquid Glass 44pt circular button
 struct StoryGlassCircle: View {
     let icon: Icon
     let accessibilityLabel: LocalizedStringResource
-    var iconSize: CGFloat = 19
-    let isLight: Bool
-    var feedback: SensoryFeedback? = .skip
+    let iconSize: CGFloat
+    let ink: Color
+    let feedback: SensoryFeedback?
     let action: () -> Void
 
     var body: some View {
-        let foreground = isLight ? StorySlidePalette.lightInk : StorySlidePalette.darkInk
         FeedbackButton(feedback: feedback, action: action) {
-            IconView(icon: icon, size: iconSize, colour: foreground)
+            IconView(icon: icon, size: iconSize, colour: ink)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
@@ -90,7 +83,6 @@ struct StoryGlassCircle: View {
 }
 
 extension View {
-    /// Shared native Liquid Glass capsule framing for interactive pills and Menu labels
     func storyGlassCapsule(tint: Color? = nil) -> some View {
         modifier(StoryGlassCapsuleModifier(tint: tint))
     }
@@ -121,8 +113,8 @@ struct StoryArtworkSlot: View {
     var circular = false
     var tier: Int = ImagePipeline.cardEdge
     var shadow = true
-    var glow: Color? = nil
-    var borderColour: Color? = nil
+    var glow: Color?
+    var borderColour: Color?
     var borderWidth: CGFloat = 0.5
 
     @Environment(\.theme) private var theme
@@ -153,7 +145,7 @@ struct StoryArtworkSlot: View {
         .frame(width: size, height: size)
         .clipShape(shape)
         .overlay { shape.strokeBorder(borderColour ?? theme.ink.opacity(0.16), lineWidth: borderWidth) }
-        .background { backingShadow(shape: shape, spec: shadowSpec) }
+        .background { backingShadow(shape: shape) }
         .task(id: offlineKey) { await loadOfflineCover(effectiveTier: effectiveTier, key: offlineKey) }
         .onDisappear { offlineLoaded = nil }
         .accessibilityHidden(true)
@@ -199,21 +191,16 @@ struct StoryArtworkSlot: View {
         offlineLoaded = (key: key, image: decoded)
     }
 
-    private var shadowSpec: (colour: Color, radius: CGFloat, y: CGFloat)? {
-        guard shadow else { return nil }
-        return (theme.shadowSoft, min(14, size * 0.1), min(8, size * 0.06))
-    }
-
     @ViewBuilder
-    private func backingShadow(shape: RoundedRectangle, spec: (colour: Color, radius: CGFloat, y: CGFloat)?) -> some View {
+    private func backingShadow(shape: RoundedRectangle) -> some View {
         ZStack {
             if let glow {
                 StoryRadialGlow(color: glow, radius: size * 0.72, opacity: 0.30)
             }
-            if let spec {
+            if shadow {
                 shape
                     .fill(theme.elevated)
-                    .shadow(color: spec.colour, radius: spec.radius, y: spec.y)
+                    .shadow(color: theme.shadowSoft, radius: min(14, size * 0.1), y: min(8, size * 0.06))
                     // The glow is wider than the cover, and the shape would otherwise grow to match it
                     .frame(width: size, height: size)
             }
@@ -221,11 +208,7 @@ struct StoryArtworkSlot: View {
     }
 
     private var monogram: some View {
-        let gradient = LinearGradient(
-            colors: [theme.accent.opacity(0.65), theme.elevated],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        let gradient = LinearGradient.diagonal(theme.accent.opacity(0.65), theme.elevated)
         return ZStack {
             gradient
             if let initial = fallbackInitial {
@@ -244,12 +227,11 @@ struct StoryArtworkSlot: View {
     }
 }
 
-/// Accent-gradient catalogue rank pill shared by hero spotlights across Top Songs, Artists and Albums
+/// Accent-gradient number one pill shared by hero spotlights across Top Songs, Artists and Albums
 struct StoryRankBadge: View {
-    let rank: Int
     let palette: StorySlidePalette
-    var size: CGFloat = 24
-    var icon: Icon? = nil
+    let size: CGFloat
+    var icon: Icon?
 
     var body: some View {
         let fontSize = max(10, size * 0.46)
@@ -257,7 +239,7 @@ struct StoryRankBadge: View {
             if let icon {
                 IconView(icon: icon, size: max(9, fontSize - 1), colour: palette.theme.textInverse)
             }
-            Text(verbatim: StoryFormatting.rank(rank))
+            Text(verbatim: StoryFormatting.rank(1))
                 .storyTelemetry(fontSize, weight: .bold)
                 .foregroundStyle(palette.theme.textInverse)
         }
@@ -271,7 +253,7 @@ struct StoryRankBadge: View {
                     Capsule().strokeBorder(palette.text.opacity(0.32), lineWidth: 0.5)
                 }
         }
-        .storyRankAccessibility(rank)
+        .storyRankAccessibility(1)
     }
 }
 
@@ -280,10 +262,10 @@ struct StoryEchoSleeve: View {
     let size: CGFloat
     let cornerRadius: CGFloat
     let palette: StorySlidePalette
-    var offsetX: CGFloat = 10
-    var offsetY: CGFloat = 10
-    var rotation: Double = 4.5
-    var shown = true
+    let offsetX: CGFloat
+    let offsetY: CGFloat
+    let rotation: Double
+    let shown: Bool
     var fade = false
 
     @Environment(\.storyInstant) private var instant

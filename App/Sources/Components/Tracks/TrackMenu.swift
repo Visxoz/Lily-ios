@@ -103,7 +103,7 @@ struct TrackLibraryMenu: View {
         // Signed out, to the phone's own playlists
         Button("Save to playlist") { app.addToPlaylist(track) }
         if app.isSignedIn {
-            if app.canPin { PinItem(card: Card(song: track)) }
+            PinItem(card: Card(song: track))
             if let ownPlaylist {
                 Button("Remove from playlist") { app.removeFromPlaylist(track, in: ownPlaylist) }
             }
@@ -191,9 +191,9 @@ struct SongInfoItems: View {
     var body: some View {
         if !track.isEpisode, !track.isUpload {
             if !track.isVideo {
-                Button("View song credits") { app.showCredits(of: track) }
+                Button("View song credits") { app.present(.credits(track)) }
             }
-            Button("Other versions") { app.showVersions(of: track) }
+            Button("Other versions") { app.present(.versions(track)) }
         }
     }
 }

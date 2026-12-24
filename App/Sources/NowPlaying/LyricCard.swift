@@ -47,7 +47,7 @@ struct LyricCard: View {
                 .opacity(still ? 1 : 0)
         }
         .shareCard(size: shape.size) {
-            if still { background }
+            if still { Self.background(style, look: shared.look) }
         }
     }
 
@@ -77,8 +77,6 @@ struct LyricCard: View {
             .lineLimit(1)
         }
     }
-
-    private var background: some View { Self.background(style, look: shared.look) }
 
     /// The card's and the sheet's style swatches, in the card's own look whatever the app's
     static func background(_ style: LyricStyle, look: LyricShare.Look?) -> some View {

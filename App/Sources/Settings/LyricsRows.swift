@@ -1,7 +1,6 @@
 import SwiftUI
 import YTMCore
 
-/// Every song's lyrics timing, and filling in censored words
 struct LyricsRows: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme

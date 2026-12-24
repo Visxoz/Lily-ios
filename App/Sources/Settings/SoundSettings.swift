@@ -20,10 +20,19 @@ struct SoundSettings: View {
             ChoiceMenu(label: "Reverb", choices: Self.reverbChoices, selection: $settings.value.reverb)
         }
         if settings.value.reverb != .off {
-            ReverbMixRow()
+            DraftSliderRow(
+                label: "Reverb mix", setting: \.settings.value.reverbMix, heard: \.audio.reverbMix,
+                text: { Double($0).formatted(.percent.precision(.fractionLength(0))) },
+                position: { Double($0) },
+                // Whole percents, as for the balance
+                quantised: { (Float($0) * 100).rounded() / 100 }
+            )
         }
         SettingSection(title: "Stereo") {
-            BalanceRow()
+            DraftSliderRow(
+                label: "Balance", keywords: "left right pan", setting: \.settings.value.balance, heard: \.audio.balance,
+                text: Self.balanceDetail, position: { Double($0 + 1) / 2 }, quantised: Self.quantisedBalance
+            )
             ToggleRow(
                 label: "Wide stereo", detail: "Spreads the sound further out to each side, keeping the bass centred.",
                 isOn: $settings.value.widen
@@ -39,6 +48,12 @@ struct SoundSettings: View {
         guard balance != 0 else { return String(localized: "Centre") }
         let percent = Double(abs(balance)).formatted(.percent.precision(.fractionLength(0)))
         return balance < 0 ? String(localized: "Left \(percent)") : String(localized: "Right \(percent)")
+    }
+
+    /// Whole percents, snapping to centre near the middle
+    private static func quantisedBalance(_ fraction: Double) -> Float {
+        let balance = ((Float(fraction) * 2 - 1) * 100).rounded() / 100
+        return abs(balance) < 0.05 ? 0 : balance
     }
 
     private static let normaliseChoices = SettingChoices<Normalise>([(.off, "Off"), (.quiet, "Quiet"), (.normal, "Normal")])
@@ -75,86 +90,47 @@ private struct HeadphoneCorrectionRow: View {
 }
 
 /// Own view with a drag draft, so sliding sends straight to audio and saves to Settings once let go
-private struct ReverbMixRow: View {
+private struct DraftSliderRow: View {
+    let label: LocalizedStringResource
+    var keywords: LocalizedStringResource?
+    let setting: ReferenceWritableKeyPath<AppModel, Float>
+    let heard: ReferenceWritableKeyPath<AppModel, Float>
+    let text: (Float) -> String
+    /// Where a value sits on the bar, from 0 to 1
+    let position: (Float) -> Double
+    let quantised: (Double) -> Float
+
     @Environment(AppModel.self) private var app
     @State private var draft: Float?
 
     var body: some View {
-        let value = draft ?? app.settings.value.reverbMix
-        let mix = Double(value).formatted(.percent.precision(.fractionLength(0)))
-        SettingRow(label: "Reverb mix", detail: "\(mix)") {
-            BarSlider(value: Double(value), valueText: mix, changed: preview, committed: commit)
+        let value = draft ?? app[keyPath: setting]
+        let valueText = text(value)
+        SettingRow(label: label, detail: "\(valueText)", keywords: keywords) {
+            BarSlider(value: position(value), valueText: valueText, changed: preview, committed: commit)
                 .frame(width: 160)
-                .accessibilityLabel("Reverb mix")
+                .accessibilityLabel(Text(plain: label))
         }
         .onDisappear { flushDraft() }
     }
 
     private func preview(_ fraction: Double) {
-        let mix = Self.quantised(fraction)
-        guard (draft ?? app.settings.value.reverbMix) != mix else { return }
-        draft = mix
-        app.audio.reverbMix = mix
+        let value = quantised(fraction)
+        guard (draft ?? app[keyPath: setting]) != value else { return }
+        draft = value
+        app[keyPath: heard] = value
     }
 
     private func commit(_ fraction: Double) {
-        let mix = Self.quantised(fraction)
+        let value = quantised(fraction)
         draft = nil
-        app.audio.reverbMix = mix
-        if app.settings.value.reverbMix != mix { app.settings.value.reverbMix = mix }
+        app[keyPath: heard] = value
+        if app[keyPath: setting] != value { app[keyPath: setting] = value }
     }
 
     private func flushDraft() {
         guard let pending = draft else { return }
         draft = nil
-        if app.settings.value.reverbMix != pending { app.settings.value.reverbMix = pending }
-    }
-
-    /// Whole percents, as for the balance
-    private static func quantised(_ fraction: Double) -> Float {
-        (Float(fraction) * 100).rounded() / 100
-    }
-}
-
-/// Own view with a drag draft, so sliding sends straight to audio and saves to Settings once let go
-private struct BalanceRow: View {
-    @Environment(AppModel.self) private var app
-    @State private var draft: Float?
-
-    var body: some View {
-        let value = draft ?? app.settings.value.balance
-        let balance = SoundSettings.balanceDetail(value)
-        SettingRow(label: "Balance", detail: "\(balance)", keywords: "left right pan") {
-            BarSlider(value: Double(value + 1) / 2, valueText: balance, changed: preview, committed: commit)
-                .frame(width: 160)
-                .accessibilityLabel("Balance")
-        }
-        .onDisappear { flushDraft() }
-    }
-
-    private func preview(_ fraction: Double) {
-        let snapped = Self.quantised(fraction)
-        guard (draft ?? app.settings.value.balance) != snapped else { return }
-        draft = snapped
-        app.audio.balance = snapped
-    }
-
-    private func commit(_ fraction: Double) {
-        let snapped = Self.quantised(fraction)
-        draft = nil
-        app.audio.balance = snapped
-        if app.settings.value.balance != snapped { app.settings.value.balance = snapped }
-    }
-
-    private func flushDraft() {
-        guard let pending = draft else { return }
-        draft = nil
-        if app.settings.value.balance != pending { app.settings.value.balance = pending }
-    }
-
-    /// Whole percents, snapping to centre near the middle
-    private static func quantised(_ fraction: Double) -> Float {
-        let balance = ((Float(fraction) * 2 - 1) * 100).rounded() / 100
-        return abs(balance) < 0.05 ? 0 : balance
+        if app[keyPath: setting] != pending { app[keyPath: setting] = pending }
     }
 }

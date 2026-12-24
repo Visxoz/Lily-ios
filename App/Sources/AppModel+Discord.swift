@@ -6,14 +6,7 @@ import YTMCore
 import YTMPlayback
 
 private nonisolated struct DiscordSnapshot: Equatable, Sendable {
-    let trackID: String?
-    let title: String
-    let artists: String
-    let album: String?
-    let thumbnail: String?
-    let trackSeconds: Double
-    let isEpisode: Bool
-    let isUpload: Bool
+    let track: Track?
     let presentations: Int
     let isPlaying: Bool
     let isBuffering: Bool
@@ -22,10 +15,6 @@ private nonisolated struct DiscordSnapshot: Equatable, Sendable {
     let speed: Double
     let isLocal: Bool
     let preferences: DiscordPreferences
-}
-
-private final class DiscordTaskIDBox {
-    var id = UIBackgroundTaskIdentifier.invalid
 }
 
 extension AppModel {
@@ -56,14 +45,7 @@ extension AppModel {
             guard !player.isPlayingStorySoundtrack else { return nil }
             let track = player.current
             return DiscordSnapshot(
-                trackID: track?.id,
-                title: track?.title ?? "",
-                artists: track?.artistNames ?? "",
-                album: track?.album?.name,
-                thumbnail: track?.thumbnail,
-                trackSeconds: track?.seconds ?? 0,
-                isEpisode: track?.isEpisode ?? false,
-                isUpload: track?.isUpload ?? false,
+                track: track,
                 presentations: player.presentations,
                 isPlaying: player.isPlaying,
                 isBuffering: player.isBuffering,
@@ -88,7 +70,7 @@ extension AppModel {
             }
             if snapshot.isPlaying {
                 discordHasPlayed = true
-                endDiscordBackgroundTask()
+                discordBackgroundTask.end()
             }
             let track = currentDiscordTrack()
             await enqueueDiscord { await DiscordPresenceService.shared.update(track: track, preferences: snapshot.preferences) }.value
@@ -124,17 +106,17 @@ extension AppModel {
         }
     }
 
-    /// Snapshot of the current track for Discord presence, advancing the seek clock
+    /// Snapshot of the current track for Discord presence
     private func currentDiscordTrack() -> DiscordTrack? {
         // Don't publish a restored paused track on launch until playback has actually started
         guard !player.isPlayingStorySoundtrack, discordHasPlayed || player.isPlaying, let track = player.current else { return nil }
         return discordTrack(for: track, position: currentPlaybackTime())
     }
 
-    /// Snapshot for the Settings preview card without advancing seek tracking
+    /// Snapshot for the Settings preview card, even before anything has played
     func previewDiscordTrack() -> DiscordTrack? {
         guard !player.isPlayingStorySoundtrack, let track = player.current else { return nil }
-        return discordTrack(for: track, position: peekPlaybackTime())
+        return discordTrack(for: track, position: currentPlaybackTime())
     }
 
     private func discordTrack(for track: Track, position: Double) -> DiscordTrack {
@@ -170,9 +152,8 @@ extension AppModel {
         guard discordUser != nil || hasActiveDiscordConnection || discordListenersAttached else { return }
         if active {
             guard wasBackground else { return }
-            discordSceneTask?.cancel()
-            discordSceneTask = nil
-            endDiscordBackgroundTask()
+            discordSceneTask.take()?.cancel()
+            discordBackgroundTask.end()
             enqueueDiscord { await DiscordPresenceService.shared.sceneDidChange(active: true) }
             return
         }
@@ -181,16 +162,14 @@ extension AppModel {
 
     func endDiscordIfPaused() {
         guard !player.isPlaying, hasActiveDiscordConnection else { return }
-        discordSceneTask?.cancel()
-        discordSceneTask = nil
+        discordSceneTask.take()?.cancel()
         flushAndDisconnectDiscord()
     }
 
     /// Starts clearing presence for app exit, the caller waits on the group with a timeout
     func beginEndingDiscordOnTerminate(in group: DispatchGroup) {
-        discordSceneTask?.cancel()
-        discordSceneTask = nil
-        endDiscordBackgroundTask()
+        discordSceneTask.take()?.cancel()
+        discordBackgroundTask.end()
         guard hasActiveDiscordConnection else { return }
         group.enter()
         Task.detached(priority: .high) {
@@ -201,13 +180,12 @@ extension AppModel {
 
     /// Runs sign-in on the app model so closing Settings never touches a detached view environment
     func startDiscordSignIn() {
-        guard !discordConnecting, discordSignInTask == nil else { return }
+        guard !discordConnecting else { return }
         ensureDiscordListeners()
         discordAuthGeneration &+= 1
         let generation = discordAuthGeneration
         discordConnecting = true
-        discordSignInTask = Task { [weak self] in
-            guard let self else { return }
+        discordSignInTask = Task {
             defer {
                 if discordAuthGeneration == generation {
                     discordConnecting = false
@@ -225,16 +203,14 @@ extension AppModel {
     }
 
     func cancelDiscordSignIn() {
-        discordSignInTask?.cancel()
-        discordSignInTask = nil
+        discordSignInTask.take()?.cancel()
         discordAuthGeneration &+= 1
         discordConnecting = false
         enqueueDiscord { await DiscordPresenceService.shared.cancelSignIn() }
     }
 
     func disconnectDiscord() {
-        guard !discordSigningOut else { return }
-        Task { [weak self] in await self?.signOutDiscord() }
+        Task { await signOutDiscord() }
     }
 
     private func signInDiscord(generation: UInt64) async throws {
@@ -282,15 +258,13 @@ extension AppModel {
         guard !discordSigningOut else { return }
         discordSigningOut = true
         defer { discordSigningOut = false }
-        let wasConnecting = discordConnecting || discordSignInTask != nil
-        discordSignInTask?.cancel()
-        discordSignInTask = nil
+        let wasConnecting = discordConnecting
+        discordSignInTask.take()?.cancel()
         discordAuthGeneration &+= 1
         let generation = discordAuthGeneration
         discordConnecting = false
-        discordSceneTask?.cancel()
-        discordSceneTask = nil
-        endDiscordBackgroundTask()
+        discordSceneTask.take()?.cancel()
+        discordBackgroundTask.end()
         await enqueueDiscord {
             if wasConnecting { await DiscordPresenceService.shared.cancelSignIn() }
             await DiscordPresenceService.shared.signOut()
@@ -301,12 +275,8 @@ extension AppModel {
     }
 
     func retryDiscord() {
-        let track = currentDiscordTrack()
-        let preferences = discordPreferences
-        enqueueDiscord {
-            await DiscordPresenceService.shared.update(track: track, preferences: preferences)
-            await DiscordPresenceService.shared.retry()
-        }
+        syncDiscord()
+        enqueueDiscord { await DiscordPresenceService.shared.retry() }
     }
 
     func setDiscordSettingsVisible(_ visible: Bool) {
@@ -327,20 +297,15 @@ extension AppModel {
     }
 
     private func enterDiscordBackground() {
-        discordSceneTask?.cancel()
-        discordSceneTask = nil
+        discordSceneTask.take()?.cancel()
         guard discordUser != nil || hasActiveDiscordConnection else { return }
         let needsAssertion = !player.isPlaying && discordUser != nil && discordPreferences.enabled && hasActiveDiscordConnection
         let assertion = needsAssertion ? beginDiscordBackgroundTask("DiscordBackgroundFlush") : .invalid
         let priorControl = discordControlTask
-        discordSceneTask = Task { [weak self] in
+        discordSceneTask = Task {
             await priorControl?.value
-            guard let self else {
-                if assertion != .invalid { UIApplication.shared.endBackgroundTask(assertion) }
-                return
-            }
-            defer { if assertion != .invalid { self.endDiscordBackgroundTask(matching: assertion) } }
-            guard !Task.isCancelled, self.discordInBackground else { return }
+            defer { discordBackgroundTask.end(matching: assertion) }
+            guard !Task.isCancelled, discordInBackground else { return }
             let remaining = UIApplication.shared.backgroundTimeRemaining
             let maxWait: Duration? = if remaining.isFinite, remaining < 3_600 {
                 .seconds(max(0, remaining - 3.0))
@@ -354,47 +319,30 @@ extension AppModel {
     private func flushAndDisconnectDiscord() {
         let assertion = beginDiscordBackgroundTask("DiscordDisconnect")
         let task = enqueueDiscord { await DiscordPresenceService.shared.clearAndDisconnect() }
-        Task { [weak self] in
+        Task {
             await task.value
-            self?.endDiscordBackgroundTask(matching: assertion)
+            discordBackgroundTask.end(matching: assertion)
         }
     }
 
     private func beginDiscordBackgroundTask(_ name: String) -> UIBackgroundTaskIdentifier {
-        endDiscordBackgroundTask()
-        let box = DiscordTaskIDBox()
-        let id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            let expired = box.id
-            guard let self else {
-                if expired != .invalid { UIApplication.shared.endBackgroundTask(expired) }
-                return
-            }
-            self.expireDiscordBackgroundTask(id: expired)
-        }
-        box.id = id
+        discordBackgroundTask.end()
+        let id = UIApplication.shared.beginBackgroundTask(withName: name) { self.expireDiscordBackgroundTask() }
         discordBackgroundTask = id
         return id
     }
 
-    private func expireDiscordBackgroundTask(id: UIBackgroundTaskIdentifier) {
-        guard id != .invalid, discordBackgroundTask == id else { return }
-        discordSceneTask?.cancel()
-        discordSceneTask = nil
+    private func expireDiscordBackgroundTask() {
+        guard discordBackgroundTask != .invalid else { return }
+        discordSceneTask.take()?.cancel()
         // End the assertion without blocking the main actor and kick off a best-effort async clear if still paused
         if discordInBackground, !player.isPlaying, hasActiveDiscordConnection {
-            enqueueDiscord { [weak self] in
-                let shouldClear = await MainActor.run { self.map { $0.discordInBackground && !$0.player.isPlaying } ?? false }
+            enqueueDiscord {
+                let shouldClear = await MainActor.run { self.discordInBackground && !self.player.isPlaying }
                 guard shouldClear else { return }
                 await DiscordPresenceService.shared.clearAndDisconnect()
             }
         }
-        endDiscordBackgroundTask(matching: id)
-    }
-
-    private func endDiscordBackgroundTask(matching expected: UIBackgroundTaskIdentifier? = nil) {
-        let current = discordBackgroundTask
-        guard current != .invalid, expected == nil || current == expected else { return }
-        UIApplication.shared.endBackgroundTask(current)
-        discordBackgroundTask = .invalid
+        discordBackgroundTask.end()
     }
 }

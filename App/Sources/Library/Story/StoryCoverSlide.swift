@@ -10,8 +10,8 @@ struct StoryCoverSlide: View {
     @Environment(\.storyCompact) private var compactLayout
 
     private var regularPad: Bool { !staticExport && Fold.isPad && horizontalSizeClass == .regular }
-    private var deepVelvet: Color { palette.mesh.last.map(Color.init(rgb:)) ?? palette.theme.panel }
-    private var twilightMid: Color { palette.mesh.indices.contains(9) ? Color(rgb: palette.mesh[9]) : palette.glowColour }
+    private var deepVelvet: Color { Color(rgb: palette.mesh[15]) }
+    private var twilightMid: Color { Color(rgb: palette.mesh[9]) }
 
     var body: some View {
         let items = Array(story.artworks(for: .cover).prefix(16))
@@ -73,17 +73,17 @@ private nonisolated struct CrateGridMetrics: Sendable {
     init(width: CGFloat) {
         let count = width >= Self.wideColumnThreshold ? 5 : 3
         let side = (width - Self.horizontalInset * 2 - Self.tileGap * CGFloat(count - 1)) / CGFloat(count)
-        (columns, tileSize, stride, cornerRadius) = (count, side, side + Self.tileGap, min(side * Self.cornerRatio, side / 2))
+        (columns, tileSize, stride, cornerRadius) = (count, side, side + Self.tileGap, side * Self.cornerRatio)
     }
 
     /// Rounds displayed tile pixel edge up to thirty-two pixel steps so minor resizes avoid re-baking
     func quantisedPixelEdge(scale: CGFloat) -> Int {
         guard tileSize > 8 else { return 0 }
-        return min(max(((Int(ceil(tileSize * max(scale, 1))) + 31) / 32) * 32, 32), ImagePipeline.cardEdge)
+        return min(((Int(ceil(tileSize * max(scale, 1))) + 31) / 32) * 32, ImagePipeline.cardEdge)
     }
 
     static func makeContext(edge: Int) -> CGContext? {
-        guard edge > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         return CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: info)
     }
@@ -96,7 +96,7 @@ private struct EmptyCrateStage: View {
     var body: some View {
         let sleeveSize: CGFloat = compactLayout ? 136 : (regularPad ? 182 : 158)
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let fill = LinearGradient(colors: [palette.secondaryAccent.opacity(0.30), palette.theme.panel.opacity(0.92)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let fill = LinearGradient.diagonal(palette.secondaryAccent.opacity(0.30), palette.theme.panel.opacity(0.92))
         ZStack {
             Canvas { graphics, size in drawEmptyStage(in: &graphics, size: size) }.ignoresSafeArea()
             RadialGradient(
@@ -226,7 +226,6 @@ private struct CoverCrateCanvas: View {
         .onGeometryChange(for: Int.self) { CrateGridMetrics(width: $0.size.width).quantisedPixelEdge(scale: scale) } action: { newEdge in
             if newEdge > 0, newEdge != targetPixelEdge { targetPixelEdge = newEdge }
         }
-        .onChange(of: marqueePaused) { _, isPaused in if isPaused { clock.pause() } else { clock.resume() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 clearedForBackground = true
@@ -241,9 +240,8 @@ private struct CoverCrateCanvas: View {
     private func loadCovers() async {
         guard canLoad, !urls.isEmpty, targetPixelEdge > 0 else { return }
         let (bake, scale) = (self.bake, displayScale)
-        if store.keys != keys || !store.seeded || (store.baked != nil && store.baked != bake) {
-            store.seeded = false; store.ensureSeeded(urls: urls, keys: keys)
-        }
+        if store.baked != nil, store.baked != bake { store.seeded = false }
+        store.ensureSeeded(urls: urls, keys: keys)
         // Pre-round Frame 0 memory hits concurrently and commit them in one batched redraw
         var (toRound, missingUrls) = ([(Int, CGImage)](), [String]())
         for index in urls.indices {
@@ -286,7 +284,7 @@ private struct CoverCrateCanvas: View {
         let lastColumn = Int(ceil((size.width + padX - CrateGridMetrics.horizontalInset) / metrics.stride)) - 1
         guard firstColumn <= lastColumn else { return }
         let resolved = slots.map { $0.image.map { graphics.resolve(Image(decorative: $0, scale: displayScale)) } }
-        let placeholderFill = palette.mesh.indices.contains(4) ? Color(rgb: palette.mesh[4]) : palette.theme.elevated
+        let placeholderFill = Color(rgb: palette.mesh[4])
         // Baked covers carry their own rim, so only placeholders and not-yet-baked tiles stroke one here
         let rimWidth = max(0.65, 1 / max(displayScale, 1)), rimInset = rimWidth / 2
 
@@ -318,8 +316,7 @@ private struct CoverCrateCanvas: View {
                     var clipped = rotated
                     clipped.clip(to: Path(roundedRect: tileRect, cornerRadius: metrics.cornerRadius))
                     clipped.draw(art, in: Self.aspectFillRect(imageSize: art.size, in: tileRect))
-                    let sheenWidth = max(0, tileRect.width - metrics.cornerRadius * 2)
-                    if sheenWidth > 0 { unroundedSheenPath.addRect(CGRect(x: tileRect.minX + metrics.cornerRadius, y: tileRect.minY + 0.5, width: sheenWidth, height: 1)) }
+                    unroundedSheenPath.addRect(CGRect(x: tileRect.minX + metrics.cornerRadius, y: tileRect.minY + 0.5, width: tileRect.width - metrics.cornerRadius * 2, height: 1))
                 } else {
                     placeholderPath.addClampedRoundedRect(tileRect, cornerRadius: metrics.cornerRadius)
                     let iconEdge = metrics.tileSize * 0.28
@@ -328,14 +325,14 @@ private struct CoverCrateCanvas: View {
                 rimPath.addClampedRoundedRect(tileRect.insetBy(dx: rimInset, dy: rimInset), cornerRadius: metrics.cornerRadius - rimInset)
             }
         }
-        if !rimPath.isEmpty { rotated.stroke(rimPath, with: .color(Color(rgb: palette.theme.accentBlend(1)).opacity(0.30)), lineWidth: rimWidth) }
+        if !rimPath.isEmpty { rotated.stroke(rimPath, with: .color(palette.accent.opacity(0.30)), lineWidth: rimWidth) }
         if !placeholderPath.isEmpty { rotated.fill(placeholderPath, with: .color(placeholderFill.opacity(0.85))) }
         if !notePath.isEmpty { rotated.fill(notePath, with: .color(palette.accent.opacity(0.55))) }
         if !unroundedSheenPath.isEmpty { rotated.fill(unroundedSheenPath, with: .color(palette.theme.onColour.opacity(0.18))) }
     }
 
     /// Smallest row step at or above columns that is coprime to count so every cover appears across columns
-    private nonisolated static func coprimeRowStep(for count: Int, columns: Int) -> Int {
+    private static func coprimeRowStep(for count: Int, columns: Int) -> Int {
         guard count > 1 else { return 1 }
         var step = columns
         while true {
@@ -351,24 +348,19 @@ private struct CoverCrateCanvas: View {
     private static func preRound(_ image: CGImage, bake: CoverBake, displayScale: CGFloat) async -> CGImage {
         let (sourceWidth, sourceHeight) = (image.width, image.height)
         guard sourceWidth > 0, sourceHeight > 0 else { return image }
-        let targetEdge = max(1, min(bake.edge, ImagePipeline.cardEdge))
-        let edge = min(min(sourceWidth, sourceHeight), targetEdge)
+        let edge = min(sourceWidth, sourceHeight, bake.edge)
         guard let context = CrateGridMetrics.makeContext(edge: edge) else { return image }
         let target = CGRect(x: 0, y: 0, width: edge, height: edge)
-        let radius = min(CGFloat(edge) * CrateGridMetrics.cornerRatio, CGFloat(edge) / 2)
+        let radius = CGFloat(edge) * CrateGridMetrics.cornerRatio
         context.addPath(CGPath(roundedRect: target, cornerWidth: radius, cornerHeight: radius, transform: nil))
         context.clip()
         context.interpolationQuality = sourceWidth == edge && sourceHeight == edge ? .none : .medium
         context.draw(image, in: aspectFillRect(imageSize: CGSize(width: sourceWidth, height: sourceHeight), in: target))
         let scale = max(displayScale, 1)
-        let sheenWidth = max(0, CGFloat(edge) - radius * 2)
-        if sheenWidth > 0 {
-            let sheenHeight = max(1, scale)
-            context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.18))
-            context.fill(CGRect(x: radius, y: CGFloat(edge) - 0.5 * scale - sheenHeight, width: sheenWidth, height: sheenHeight))
-        }
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.18))
+        context.fill(CGRect(x: radius, y: CGFloat(edge) - 1.5 * scale, width: CGFloat(edge) - radius * 2, height: scale))
         // Scaled by edge over target so a small source drawn up to tile size keeps a hairline rim
-        let lineWidth = max(1, 0.65 * scale * CGFloat(edge) / CGFloat(targetEdge)), inset = lineWidth / 2
+        let lineWidth = max(1, 0.65 * scale * CGFloat(edge) / CGFloat(bake.edge)), inset = lineWidth / 2
         let rim = target.insetBy(dx: inset, dy: inset)
         if rim.width > 0 {
             let rimRadius = max(0, min(radius - inset, rim.width / 2))

@@ -11,7 +11,6 @@ extension AppModel {
         if format == .video, let clip = card.shared.clip {
             let url = try await LyricVideo.write(card, clip: clip)
             defer { LyricVideo.discard(url) }
-            try Task.checkCancellation()
             try await LyricExport.add(video: url)
         } else {
             guard let image = LyricExport.image(card)?.cgImage else { throw LyricExport.failed }
@@ -23,11 +22,6 @@ extension AppModel {
     func share(_ card: LyricCard, as format: LyricFormat, closed: @escaping @MainActor () -> Void) async throws {
         if format == .video, let clip = card.shared.clip {
             let url = try await LyricVideo.write(card, clip: clip)
-            // The sheet closed as the last frames went in
-            guard !Task.isCancelled else {
-                LyricVideo.discard(url)
-                throw CancellationError()
-            }
             let preview = LyricExport.image(card, scale: 1)
             share(file: url, preview: preview, title: card.shared.title, closed: closed)
             return

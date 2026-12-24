@@ -29,8 +29,7 @@ struct PlaybackSettings: View {
         }
         .sheet(item: $losslessSheet) { mode in
             LosslessSheet(turnOn: mode == .details ? nil : { settings.value.lossless = true })
-                .preferredColorScheme(app.theme.colorScheme)
-                .cappedTypeSize()
+                .sheetTheme(app.theme)
         }
         SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true, keywords: "tempo rate") {
             ChoicePills(choices: Self.speedChoices, selection: $settings.value.speed)
@@ -166,14 +165,10 @@ struct PlaybackSettings: View {
     }
 
     private static let speedChoices = SettingChoices(Settings.speeds.map { ($0, LocalizedStringResource("\($0.formatted() + "×")")) })
-    private static let crossfadeLengthChoices: [(value: Double, title: LocalizedStringResource)] = Settings.crossfadeLengths.map { ($0, length($0)) }
+    private static let crossfadeLengthChoices: [(value: Double, title: LocalizedStringResource)] = Settings.crossfadeLengths.map { ($0, "\($0.formatted()) s") }
     private static let crossfadeCurveChoices: [(value: CrossfadeCurve, title: LocalizedStringResource)] = CrossfadeCurve.allCases.map { ($0, "\($0.name)") }
     private static let radioLengthChoices: [(value: Int, title: LocalizedStringResource)] = Settings.radioLengths.map { ($0, minutes($0)) }
     private static let explicitChoices = SettingChoices<ExplicitFilter>([(.off, "Off"), (.skip, "Skip"), (.hide, "Hide")])
-
-    private static func length(_ seconds: Double) -> LocalizedStringResource {
-        "\(seconds.formatted()) s"
-    }
 
     private static func minutes(_ minutes: Int) -> LocalizedStringResource {
         minutes == 0 ? "No limit" : "\(minutes) min"

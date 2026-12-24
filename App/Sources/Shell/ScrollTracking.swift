@@ -6,16 +6,12 @@ extension EnvironmentValues {
 }
 
 extension TabNavigation {
-    /// Keeps the snappy collapse while scrolling, then opens back up with a fluid spring once you stop
-    static func compactAnimation(compacting: Bool, reduceMotion: Bool = false) -> Animation {
-        if compacting || reduceMotion { return Theme.normal }
-        return .spring(duration: 0.44, bounce: 0.12)
-    }
-
     /// Always drives an explicit animated transaction so scroll phase callbacks can't mute the restore morph
-    func setCompact(_ value: Bool, reduceMotion: Bool = false) {
+    func setCompact(_ value: Bool, reduceMotion: Bool) {
         guard compact != value else { return }
-        var transaction = Transaction(animation: Self.compactAnimation(compacting: value, reduceMotion: reduceMotion))
+        // Keeps the snappy collapse while scrolling, then opens back up with a fluid spring once you stop
+        let animation: Animation = value || reduceMotion ? Theme.normal : .spring(duration: 0.44, bounce: 0.12)
+        var transaction = Transaction(animation: animation)
         transaction.disablesAnimations = false
         withTransaction(transaction) { compact = value }
     }

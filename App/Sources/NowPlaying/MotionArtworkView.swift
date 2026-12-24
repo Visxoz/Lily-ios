@@ -151,9 +151,9 @@ struct LoopingVideo: UIViewRepresentable {
             // Sendable, as the layer reports from a decoding thread; `.initial` catches a frame drawn first.
             observation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { @Sendable [weak self] _, change in
                 guard change.newValue == true else { return }
-                Task { @MainActor [weak self] in
+                Task { @MainActor in
                     // Only the first frame fades in, later loops need no trip back to SwiftUI
-                    guard let self, let first = observation.take() else { return }
+                    guard let self, let first = self.observation.take() else { return }
                     first.invalidate()
                     ready()
                 }

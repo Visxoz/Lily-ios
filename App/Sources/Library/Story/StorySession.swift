@@ -13,10 +13,8 @@ final class StorySessionState {
     var since: TimeInterval = ProcessInfo.processInfo.systemUptime
     /// Running flag synced alongside `shown` and `since` so no frame mixes stale timestamps
     var ticking = false
-    /// Bumped on every slide change or resume so the Core Animation progress bar restarts cleanly
-    var runToken = 0
     var exporting: ReplayStoryControls.Export?
-    private var activeSlide: ReplayStorySlide
+    private var activeSlide: ReplayStorySlide = .cover
     /// Guards one-time soundtrack start across Duo fold rebuilds
     @ObservationIgnored var soundtrackStarted = false
     var stepHaptic = 0
@@ -25,13 +23,9 @@ final class StorySessionState {
     /// True whenever Slide 1's kinetic cover wall should freeze immediately, ignoring the pause the cover can't show
     var marqueePaused: Bool { held || exporting != nil || activeSlide != .cover }
 
-    init(initialSlide: ReplayStorySlide) {
-        activeSlide = initialSlide
-    }
-
     /// The one rule for whether `slide`'s timer runs, shared by stepping and the driver
-    func canRun(_ slide: ReplayStorySlide, isLast: Bool, voiceOver: Bool, active: Bool) -> Bool {
-        slide != .cover && slide != .finale && !isLast && !held && !userPaused && exporting == nil && !voiceOver && active
+    func canRun(_ slide: ReplayStorySlide, voiceOver: Bool, active: Bool) -> Bool {
+        slide != .cover && slide != .finale && !held && !userPaused && exporting == nil && !voiceOver && active
     }
 
     /// Folds elapsed monotonic time into `shown` on pause and stamps a fresh start on resume
@@ -40,7 +34,6 @@ final class StorySessionState {
         let now = ProcessInfo.processInfo.systemUptime
         if running {
             since = now
-            runToken += 1
         } else {
             shown += max(0, now - since)
         }
@@ -53,7 +46,6 @@ final class StorySessionState {
         shown = 0
         since = ProcessInfo.processInfo.systemUptime
         ticking = running
-        runToken += 1
     }
 }
 
@@ -80,7 +72,6 @@ struct StorySessionDriver: View {
     let session: StorySessionState
     let story: ReplayYearStory
     let artworkTiers: [String: Int]
-    let slides: [ReplayStorySlide]
     let safePage: Int
     let activeSlide: ReplayStorySlide
     let paletteCache: StoryPaletteCache
@@ -95,7 +86,7 @@ struct StorySessionDriver: View {
     var body: some View {
         let busy = session.exporting != nil
         let isOnline = app.player.downloads.online != false
-        let running = session.canRun(activeSlide, isLast: safePage >= slides.count - 1, voiceOver: voiceOver, active: scenePhase == .active)
+        let running = session.canRun(activeSlide, voiceOver: voiceOver, active: scenePhase == .active)
         let paletteActive = scenePhase != .background
         let prefetchActive = scenePhase == .active && !session.userPaused && !session.held && !busy
         let skipsPrefetch = app.skipsPrefetch
@@ -105,7 +96,7 @@ struct StorySessionDriver: View {
             .onAppear {
                 guard !session.soundtrackStarted else { return }
                 session.soundtrackStarted = true
-                app.player.beginStorySoundtrack(Self.soundtrackTracks(from: story))
+                app.player.beginStorySoundtrack(story.topSongs.map(\.track))
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background {
@@ -159,15 +150,5 @@ struct StorySessionDriver: View {
                 )
                 session.exporting = nil
             }
-    }
-
-    private static func soundtrackTracks(from story: ReplayYearStory) -> [Track] {
-        let top = story.topSongs.prefix(5).map(\.track)
-        if !top.isEmpty { return top }
-        var seen = Set<String>()
-        return [story.openingTrack?.track, story.biggestDay?.topTrack?.track].compactMap { track in
-            guard let track, seen.insert(track.id).inserted else { return nil }
-            return track
-        }
     }
 }

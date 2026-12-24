@@ -25,8 +25,6 @@ struct SpotifyImportSheet: View {
     /// Its songs read while set
     @State private var chosen: Selection?
 
-    private static let rowHeight: CGFloat = 48
-
     var body: some View {
         NavigationStack {
             content
@@ -95,7 +93,7 @@ struct SpotifyImportSheet: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(height: Self.rowHeight)
+            .frame(height: PickerRow.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPress())
@@ -131,7 +129,7 @@ struct SpotifyImportSheet: View {
                 return
             }
             app.sheet = .importPlaylist(PlaylistFile(name: playlist.name, rows: rows, cut: cut))
-        } catch let error where !Task.isCancelled {
+        } catch where !Task.isCancelled {
             app.showToast("\(sentence(for: error))")
             chosen = nil
         } catch {

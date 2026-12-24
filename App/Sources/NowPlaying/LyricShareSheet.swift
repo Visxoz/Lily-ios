@@ -43,7 +43,7 @@ struct LyricShareSheet: View {
                 if shared.clip != nil || shared.look != nil { row {
                     // Unsynced lyrics have no timing to light
                     if shared.clip != nil {
-                        ChoicePills(choices: LyricFormat.allCases.map { ($0, $0.title) }, selection: $choice.format)
+                        ChoicePills(choices: SettingChoices(LyricFormat.allCases.map { ($0, $0.title) }), selection: $choice.format)
                     }
                 } trailing: {
                     // No artwork leaves nothing to style, and Frost only where the blur was made
@@ -54,7 +54,7 @@ struct LyricShareSheet: View {
                     }
                 } }
                 row {
-                    ChoicePills(choices: LyricShape.allCases.map { ($0, $0.title) }, selection: $choice.shape)
+                    ChoicePills(choices: SettingChoices(LyricShape.allCases.map { ($0, $0.title) }), selection: $choice.shape)
                 } trailing: {
                     Toggle(isOn: $choice.showsName) {
                         Text("Show Lily name")

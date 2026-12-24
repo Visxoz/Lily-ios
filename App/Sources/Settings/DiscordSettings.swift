@@ -150,13 +150,10 @@ private struct DiscordAccountSection: View {
             if let user = app.discordUser {
                 DiscordConnectedRow(user: user)
             } else {
-                // An if expression, since a ternary's second string is never extracted for translation
-                let detail: LocalizedStringResource =
-                    if app.discordConnecting {
-                        "Finish signing in to Discord."
-                    } else {
-                        "Sign in to show what you're listening to on your Discord profile."
-                    }
+                // Typed, an optional ternary extracts only its first string
+                let detail: LocalizedStringResource = app.discordConnecting
+                    ? "Finish signing in to Discord."
+                    : "Sign in to show what you're listening to on your Discord profile."
                 SettingRow(label: "Discord account", detail: detail) {
                     if app.discordConnecting {
                         PillButton(title: "Cancel", small: true) { app.cancelDiscordSignIn() }
@@ -197,7 +194,7 @@ private struct DiscordConnectedRow: View {
         HStack(spacing: 12) {
             // Settings search's hidden copy loads no avatar
             if indexing == nil {
-                DiscordAvatar(url: user.avatarURL?.absoluteString, size: 44)
+                DiscordAvatar(url: user.avatarURL?.absoluteString)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -233,19 +230,20 @@ private struct DiscordConnectedRow: View {
 
 private struct DiscordAvatar: View {
     let url: String?
-    let size: CGFloat
 
     @Environment(\.theme) private var theme
+
+    private static let size: CGFloat = 44
 
     var body: some View {
         ArtworkImage(
             url: url,
-            edge: size,
+            edge: Self.size,
             placeholderIcon: .account,
             placeholderScale: 0.64,
             placeholderColour: theme.textSecondary
         )
-        .frame(width: size, height: size)
+        .frame(width: Self.size, height: Self.size)
         .background(theme.highlight)
         .clipShape(Circle())
         .overlay(alignment: .bottomTrailing) {

@@ -63,9 +63,7 @@ struct RelatedPanel: View, Equatable {
             .padding(.vertical, 8)
         }
         .id(id)
-        .onScrollPhaseChange { old, new, context in
-            if pulledPastTop(old, new, context.geometry) { close() }
-        }
+        .closesPulledPastTop(close)
         .mask(SidePanel.fade)
     }
 

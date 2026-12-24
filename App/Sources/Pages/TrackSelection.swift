@@ -76,7 +76,6 @@ extension EnvironmentValues {
     @Entry var trackSelection: TrackSelection?
 }
 
-/// Starts picking from this song
 struct SelectItem: View {
     let track: Track
 

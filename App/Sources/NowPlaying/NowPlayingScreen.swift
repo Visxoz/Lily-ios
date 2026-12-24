@@ -112,7 +112,6 @@ struct NowPlayingScreen: View {
         return sizeClass == .regular && shape.isStood ? .stand : .pager
     }
 
-    /// A regular width only once measured, as it may yet turn out side by side or stood
     private var isPager: Bool {
         layout == .pager && (shape.measured || sizeClass == .compact)
     }
@@ -121,8 +120,7 @@ struct NowPlayingScreen: View {
         isPager && !reduceMotion
     }
 
-    /// The player's, from its first frame, so the screen opens laid out for it, on a regular width only once measured,
-    /// or the pager guessed at first would start it only to fade it out
+    /// Only once measured on a regular width, or the pager guessed at first would start it only to fade it out
     private var tallClip: MotionClip? {
         showsTallMotion ? app.player.motionClip : nil
     }
@@ -387,8 +385,7 @@ private struct NowPlayingSheets: ViewModifier {
             }
             .sheet(item: $app.lyricShare) {
                 LyricShareSheet(shared: $0)
-                    .preferredColorScheme(app.theme.colorScheme)
-                    .cappedTypeSize()
+                    .sheetTheme(app.theme)
                     .environment(\.sheetCovered, false)
             }
     }

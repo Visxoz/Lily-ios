@@ -18,9 +18,8 @@ extension AppModel {
     /// The queue can stop reading as soon as it's replaced
     func playlistStep(for route: Route, firstVersion: UInt64?) -> PlayerController.PlaylistStep {
         let generation = pageGeneration
-        return { [weak self] page in
-            guard let self else { throw CancellationError() }
-            return try await self.advance(page, for: route, firstVersion: firstVersion, generation: generation, onScreen: false)
+        return { page in
+            try await self.advance(page, for: route, firstVersion: firstVersion, generation: generation, onScreen: false)
         }
     }
 

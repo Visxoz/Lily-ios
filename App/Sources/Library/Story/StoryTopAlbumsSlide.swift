@@ -75,7 +75,6 @@ struct StoryTopAlbumsSlide: View {
                         title: album.name,
                         size: heroSleeveSize,
                         cornerRadius: 11,
-                        tier: ImagePipeline.cardEdge,
                         glow: palette.glowColour
                     )
                     .overlay {
@@ -118,40 +117,32 @@ struct StoryTopAlbumsSlide: View {
 
     private func pressingSpecCard(_ album: ReplayYearStory.RankedAlbum) -> some View {
         VStack(alignment: .leading, spacing: compactLayout ? 4 : 5) {
-            StoryRankBadge(rank: 1, palette: palette, size: compactLayout ? 20 : 22)
+            StoryRankBadge(palette: palette, size: compactLayout ? 20 : 22)
 
             StoryHairline(colour: palette.accent.opacity(0.24))
                 .padding(.vertical, compactLayout ? 1 : 2)
 
-            Text(verbatim: Formatting.plays(album.plays))
-                .scaledFont(15, weight: .bold)
-                .monospacedDigit()
-                .foregroundStyle(palette.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-
+            specStat(Formatting.plays(album.plays), size: 15, weight: .bold, colour: palette.text)
             if album.minutes > 0 {
-                Text(verbatim: StoryFormatting.minutes(album.minutes))
-                    .scaledFont(13, weight: .semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
+                specStat(StoryFormatting.minutes(album.minutes), size: 13, weight: .semibold, colour: palette.accent)
             }
-
             if album.uniqueSongs > 1 {
-                Text(verbatim: Formatting.songs(album.uniqueSongs))
-                    .scaledFont(12, weight: .medium)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
+                specStat(Formatting.songs(album.uniqueSongs), size: 12, weight: .medium, colour: palette.textSecondary)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, compactLayout ? 8 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .storyCardSurface(palette: palette, cornerRadius: 15, accentRim: true)
+    }
+
+    private func specStat(_ text: String, size: CGFloat, weight: Font.Weight, colour: Color) -> some View {
+        Text(verbatim: text)
+            .scaledFont(size, weight: weight)
+            .monospacedDigit()
+            .foregroundStyle(colour)
+            .lineLimit(1)
+            .minimumScaleFactor(0.55)
     }
 
     private func recordShelf(_ shelf: [ReplayYearStory.RankedAlbum]) -> some View {
@@ -171,21 +162,9 @@ struct StoryTopAlbumsSlide: View {
                     sleevedCover(album, rank: rank, size: sleeveSize, radius: 9)
                         .frame(maxWidth: .infinity)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(album.name)
-                            .scaledFont(12, weight: .semibold)
-                            .foregroundStyle(palette.text)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.55)
-                        Text(verbatim: Formatting.plays(album.plays))
-                            .scaledFont(11, weight: .medium)
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.55)
-                    }
-                    .padding(.horizontal, 3)
-                    .padding(.bottom, 3)
+                    shelfLabels(album, nameSize: 12, nameScale: 0.55, playsScale: 0.55)
+                        .padding(.horizontal, 3)
+                        .padding(.bottom, 3)
                 }
                 .padding(Self.shelfTileInset)
                 .frame(
@@ -205,25 +184,34 @@ struct StoryTopAlbumsSlide: View {
         StoryPairGrid(items: shelf, spacing: compactLayout ? 8 : 10) { index, album in
             HStack(alignment: .center, spacing: 8) {
                 sleevedCover(album, rank: index + 2, size: Self.gridSleeve, radius: 7)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(album.name)
-                        .scaledFont(13, weight: .semibold)
-                        .foregroundStyle(palette.text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(verbatim: Formatting.plays(album.plays))
-                        .scaledFont(11, weight: .medium)
-                        .monospacedDigit()
-                        .foregroundStyle(palette.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.60)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                shelfLabels(album, nameSize: 13, nameScale: 0.75, playsScale: 0.60)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(compactLayout ? 7 : 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .storyCardSurface(palette: palette, cornerRadius: 13)
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func shelfLabels(
+        _ album: ReplayYearStory.RankedAlbum,
+        nameSize: CGFloat,
+        nameScale: CGFloat,
+        playsScale: CGFloat
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(album.name)
+                .scaledFont(nameSize, weight: .semibold)
+                .foregroundStyle(palette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(nameScale)
+            Text(verbatim: Formatting.plays(album.plays))
+                .scaledFont(11, weight: .medium)
+                .monospacedDigit()
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(playsScale)
         }
     }
 

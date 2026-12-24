@@ -5,7 +5,6 @@ import YTMCore
 
 /// A site's Cloudflare check, which passes only a real browser in a window: run in an all but transparent web view
 /// on the screen. Given the app, one wanting a tap is shown on a card, else it ends as wanting one.
-@MainActor
 final class PassCheck: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     /// The site's check page, the script that hands its token over and a store of its own, so two checks never clear
     /// each other's

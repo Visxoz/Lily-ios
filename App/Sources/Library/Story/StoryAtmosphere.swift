@@ -3,11 +3,6 @@ import YTMCore
 
 /// Layered zero-hertz stage backdrop combining a four by four mesh, spotlight bloom, vector motif and micro-grain
 struct StoryBackdrop: View {
-    private static let meshEdge = ArtworkPalette.meshEdge
-    private static let meshPoints = (0..<(meshEdge * meshEdge)).map { cell in
-        SIMD2(Float(cell % meshEdge), Float(cell / meshEdge)) / Float(meshEdge - 1)
-    }
-
     let palette: StorySlidePalette
     var showTexture = true
 
@@ -16,9 +11,9 @@ struct StoryBackdrop: View {
     var body: some View {
         ZStack {
             MeshGradient(
-                width: Self.meshEdge,
-                height: Self.meshEdge,
-                points: Self.meshPoints,
+                width: ArtworkMesh.edge,
+                height: ArtworkMesh.edge,
+                points: ArtworkMesh.points,
                 colors: palette.mesh.map(Color.init(rgb:))
             )
             stageBloom
@@ -65,40 +60,28 @@ struct StoryBackdrop: View {
 
 /// Pre-baked music-native ambient vector motif cached lazily inside Canvas for zero invalidation churn
 private struct StoryBackdropMotif: View {
-    private nonisolated struct Key: Equatable, Sendable {
+    private struct Key: Equatable {
         let style: StoryMotifStyle
         let width: Int
         let height: Int
     }
 
-    private nonisolated struct Baked {
-        let key: Key
+    private struct Baked {
         let primary: Path
         let secondary: Path
         let accent: Path
     }
 
-    /// Reference cache box avoids writing @State during draw while keeping Frame 0 synchronous for export
-    private final class MotifCache {
-        var baked: Baked?
-    }
-
     let palette: StorySlidePalette
 
-    @State private var cache = MotifCache()
+    /// Baked inside Canvas so frame 0 stays synchronous for export
+    @State private var cache = StoryBakeCache<Key, Baked>()
 
     var body: some View {
         Canvas { context, size in
             guard size.width > 0, size.height > 0 else { return }
             let key = Key(style: palette.motifStyle, width: Int(size.width.rounded()), height: Int(size.height.rounded()))
-            let paths: Baked
-            if let cached = cache.baked, cached.key == key {
-                paths = cached
-            } else {
-                let built = Self.bake(key: key, size: size)
-                cache.baked = built
-                paths = built
-            }
+            let paths = cache.resolve(key) { Self.bake($0.style, in: size) }
             let ink = palette.text
             context.stroke(paths.primary, with: .color(ink.opacity(palette.isLightChrome ? 0.08 : 0.085)), lineWidth: 0.9)
             context.stroke(paths.secondary, with: .color(ink.opacity(palette.isLightChrome ? 0.045 : 0.048)), lineWidth: 0.7)
@@ -106,16 +89,16 @@ private struct StoryBackdropMotif: View {
         }
     }
 
-    private nonisolated static func bake(key: Key, size: CGSize) -> Baked {
-        switch key.style {
-        case .acousticArcs: bakeAcousticArcs(key: key, in: size)
-        case .soundwaves: bakeSoundwaves(key: key, in: size)
-        case .spectrumGrid: bakeSpectrumGrid(key: key, in: size)
-        case .prismHalo: bakePrismHalo(key: key, in: size)
+    private static func bake(_ style: StoryMotifStyle, in size: CGSize) -> Baked {
+        switch style {
+        case .acousticArcs: bakeAcousticArcs(in: size)
+        case .soundwaves: bakeSoundwaves(in: size)
+        case .spectrumGrid: bakeSpectrumGrid(in: size)
+        case .prismHalo: bakePrismHalo(in: size)
         }
     }
 
-    private nonisolated static func bakeAcousticArcs(key: Key, in size: CGSize) -> Baked {
+    private static func bakeAcousticArcs(in size: CGSize) -> Baked {
         var primary = Path()
         var secondary = Path()
         var accent = Path()
@@ -135,10 +118,10 @@ private struct StoryBackdropMotif: View {
         for index in 0..<5 {
             secondary.addCircle(center: bottomLeft, radius: span * (0.20 + Double(index) * 0.055))
         }
-        return Baked(key: key, primary: primary, secondary: secondary, accent: accent)
+        return Baked(primary: primary, secondary: secondary, accent: accent)
     }
 
-    private nonisolated static func bakeSoundwaves(key: Key, in size: CGSize) -> Baked {
+    private static func bakeSoundwaves(in size: CGSize) -> Baked {
         var primary = Path()
         var secondary = Path()
         var accent = Path()
@@ -164,10 +147,10 @@ private struct StoryBackdropMotif: View {
                 secondary.addPath(wave)
             }
         }
-        return Baked(key: key, primary: primary, secondary: secondary, accent: accent)
+        return Baked(primary: primary, secondary: secondary, accent: accent)
     }
 
-    private nonisolated static func bakeSpectrumGrid(key: Key, in size: CGSize) -> Baked {
+    private static func bakeSpectrumGrid(in size: CGSize) -> Baked {
         var primary = Path()
         var secondary = Path()
         var accent = Path()
@@ -190,10 +173,10 @@ private struct StoryBackdropMotif: View {
             secondary.move(to: CGPoint(x: centre.x + cos(angle) * inner, y: centre.y + sin(angle) * inner))
             secondary.addLine(to: CGPoint(x: centre.x + cos(angle) * outer, y: centre.y + sin(angle) * outer))
         }
-        return Baked(key: key, primary: primary, secondary: secondary, accent: accent)
+        return Baked(primary: primary, secondary: secondary, accent: accent)
     }
 
-    private nonisolated static func bakePrismHalo(key: Key, in size: CGSize) -> Baked {
+    private static func bakePrismHalo(in size: CGSize) -> Baked {
         var primary = Path()
         var secondary = Path()
         var accent = Path()
@@ -205,7 +188,7 @@ private struct StoryBackdropMotif: View {
         let orbital = CGPoint(x: size.width * 0.86, y: size.height * 0.16)
         primary.addCircle(center: orbital, radius: minEdge * 0.30)
         secondary.addCircle(center: orbital, radius: minEdge * 0.42)
-        return Baked(key: key, primary: primary, secondary: secondary, accent: accent)
+        return Baked(primary: primary, secondary: secondary, accent: accent)
     }
 }
 
@@ -223,8 +206,7 @@ private struct StoryMicroGrain: View {
         }
     }
 
-    /// Generates a deterministic power-of-two monochrome stipple tile once per app session
-    private nonisolated static func makeTile(edge: Int) -> CGImage? {
+    private static func makeTile(edge: Int) -> CGImage? {
         var bytes = [UInt8](repeating: 255, count: edge * edge * 4)
         var seed: UInt64 = 0x517cc1b727220a95
         for index in 0..<(edge * edge) {
@@ -255,8 +237,8 @@ private struct StoryMicroGrain: View {
 struct StoryRadialGlow: View {
     let color: Color
     let radius: CGFloat
-    var opacity: Double = 0.28
-    var secondary: Color? = nil
+    var opacity = 0.28
+    var secondary: Color?
     var startRadius: CGFloat = 0
 
     var body: some View {
@@ -271,7 +253,7 @@ struct StoryRadialGlow: View {
                 RadialGradient(
                     colors: stops,
                     center: .center,
-                    startRadius: min(startRadius, radius),
+                    startRadius: startRadius,
                     endRadius: radius
                 )
             )
@@ -282,36 +264,31 @@ struct StoryRadialGlow: View {
 
 /// Luminous glass prism medallion framing each listener profile icon
 struct StoryPersonaEmblem: View {
-    var size: CGFloat = 80
+    let size: CGFloat
     let accent: Color
-    var secondaryAccent: Color? = nil
+    let secondaryAccent: Color
     let icon: Icon
-    var isLight = false
 
     var body: some View {
-        let trailingAccent = secondaryAccent ?? accent
         ZStack {
             StoryRadialGlow(
                 color: accent,
                 radius: size * 0.62,
-                opacity: isLight ? 0.24 : 0.34,
-                secondary: trailingAccent,
+                opacity: 0.24,
+                secondary: secondaryAccent,
                 startRadius: size * 0.15
             )
             Canvas { context, canvasSize in
-                let edge = min(canvasSize.width, canvasSize.height)
-                guard edge > 1 else { return }
                 let centre = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
-                let radius = edge / 2
+                let radius = min(canvasSize.width, canvasSize.height) / 2
 
                 let outerRadius = radius * 0.94
                 let outerRect = CGRect(x: centre.x - outerRadius, y: centre.y - outerRadius, width: outerRadius * 2, height: outerRadius * 2)
-                let surface = isLight ? StorySlidePalette.lightEmblemSurface : StorySlidePalette.darkEmblemSurface
-                context.fill(Path(ellipseIn: outerRect), with: .color(surface.opacity(isLight ? 0.72 : 0.64)))
+                context.fill(Path(ellipseIn: outerRect), with: .color(StorySlidePalette.lightEmblemSurface.opacity(0.72)))
                 context.stroke(
                     Path(ellipseIn: outerRect),
                     with: .linearGradient(
-                        Gradient(colors: [accent.opacity(isLight ? 0.50 : 0.62), trailingAccent.opacity(isLight ? 0.26 : 0.34)]),
+                        Gradient(colors: [accent.opacity(0.50), secondaryAccent.opacity(0.26)]),
                         startPoint: CGPoint(x: outerRect.minX, y: outerRect.minY),
                         endPoint: CGPoint(x: outerRect.maxX, y: outerRect.maxY)
                     ),
@@ -319,14 +296,14 @@ struct StoryPersonaEmblem: View {
                 )
                 var innerRing = Path()
                 innerRing.addCircle(center: centre, radius: radius * 0.78)
-                context.stroke(innerRing, with: .color(accent.opacity(isLight ? 0.22 : 0.28)), lineWidth: 0.75)
+                context.stroke(innerRing, with: .color(accent.opacity(0.22)), lineWidth: 0.75)
 
                 let coreRadius = radius * 0.62
                 let coreRect = CGRect(x: centre.x - coreRadius, y: centre.y - coreRadius, width: coreRadius * 2, height: coreRadius * 2)
                 context.fill(
                     Path(ellipseIn: coreRect),
                     with: .linearGradient(
-                        Gradient(colors: [accent, trailingAccent]),
+                        Gradient(colors: [accent, secondaryAccent]),
                         startPoint: CGPoint(x: coreRect.minX, y: coreRect.minY),
                         endPoint: CGPoint(x: coreRect.maxX, y: coreRect.maxY)
                     )
@@ -349,7 +326,6 @@ nonisolated extension Path {
         addRoundedRect(in: rect, cornerSize: CGSize(width: clamped, height: clamped))
     }
 
-    /// Adds a circle centred at the given point without repeating bounding-box arithmetic
     mutating func addCircle(center: CGPoint, radius: CGFloat) {
         guard radius > 0 else { return }
         addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
@@ -357,7 +333,6 @@ nonisolated extension Path {
 }
 
 extension ReplayYearStory.PersonaKind {
-    /// Native Lily Material Symbol icon matching each listener profile
     nonisolated var icon: Icon {
         switch self {
         case .nightOwl: .bedtime

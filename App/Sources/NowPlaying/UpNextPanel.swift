@@ -110,9 +110,7 @@ struct UpNextPanel: View, Equatable {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .environment(\.defaultMinListRowHeight, Theme.queueRow)
-                .onScrollPhaseChange { old, new, context in
-                    if pulledPastTop(old, new, context.geometry) { close() }
-                }
+                .closesPulledPastTop(close)
                 .onAppear {
                     if let current { proxy.scrollTo(current, anchor: .top) }
                 }

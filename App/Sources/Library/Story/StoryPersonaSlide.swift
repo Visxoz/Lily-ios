@@ -11,7 +11,7 @@ struct StoryPersonaSlide: View {
     @Environment(\.storyCompact) private var compact
 
     var body: some View {
-        let secondary = Array(persona.secondary.prefix(2))
+        let secondary = persona.secondary
         let hasSecondary = !secondary.isEmpty
 
         VStack(alignment: .leading, spacing: 0) {
@@ -21,8 +21,7 @@ struct StoryPersonaSlide: View {
                 size: compact ? 56 : 84,
                 accent: palette.accent,
                 secondaryAccent: palette.secondaryAccent,
-                icon: persona.primary.kind.icon,
-                isLight: palette.isLightChrome
+                icon: persona.primary.kind.icon
             )
             .storyEntrance(step: 0, shown: shown)
 
@@ -50,7 +49,7 @@ struct StoryPersonaSlide: View {
                 .storyEntrance(step: 3, shown: shown)
 
             if hasSecondary {
-                StoryHairline(palette: palette)
+                StoryHairline(colour: palette.hairline)
                     .padding(.top, compact ? 10 : 20)
                     .storyEntrance(step: 4, shown: shown)
 
@@ -94,7 +93,7 @@ struct StoryPersonaSlide: View {
         let badgeSize: CGFloat = compact ? 28 : 34
         return HStack(alignment: .top, spacing: 12) {
             Circle()
-                .fill(tint.opacity(palette.isLightChrome ? 0.16 : 0.20))
+                .fill(tint.opacity(0.16))
                 .frame(width: badgeSize, height: badgeSize)
                 .overlay {
                     IconView(icon: trait.kind.icon, size: compact ? 14 : 17, colour: tint)

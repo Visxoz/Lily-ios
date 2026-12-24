@@ -109,7 +109,7 @@ struct StatsForNerdsSheet: View {
         if let stream {
             // YouTube's own term, left untranslated
             if stream.itag > 0, !stream.isLossless { rows.append(Row(name: "itag", value: "\(stream.itag)")) }
-            add("File size", stream.contentLength > 0 ? stream.contentLength.formatted(.byteCount(style: .file)) : nil)
+            add("File size", stream.contentLength > 0 ? Formatting.fileSize(stream.contentLength) : nil)
             add("Client", player.servingClient)
             add("Premium", stream.isPremium ? String(localized: "Yes") : String(localized: "No"))
         }

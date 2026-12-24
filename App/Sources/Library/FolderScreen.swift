@@ -20,7 +20,7 @@ struct FolderScreen: View {
                             field: "Name",
                             deleteTitle: "Delete folder",
                             deleteMessage: "Delete \u{201C}\(folder.name)\u{201D}? Its playlists stay in your library.",
-                            onRename: { app.renameFolder(id, to: $0) },
+                            onRename: { app.settings.value.renameFolder(id, to: $0) },
                             onDelete: {
                                 deleted = true
                                 app.deleteFolder(folder)
@@ -83,12 +83,7 @@ struct RenameDeleteMenu<Before: View, After: View>: View {
             Image(icon: .more)
         }
         .accessibilityLabel("More")
-        .alert(renameTitle, isPresented: $renaming) {
-            TextField(field, text: $name)
-                .onSubmit { onRename(name) }
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { onRename(name) }
-        }
+        .nameAlert(renameTitle, field: field, isPresented: $renaming, text: $name, confirm: "Save") { onRename(name) }
         .alert(deleteTitle, isPresented: $deleting) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive, action: onDelete)

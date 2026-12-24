@@ -2,7 +2,7 @@ import AVFAudio
 import MediaPlayer
 import SwiftUI
 
-@MainActor @Observable final class SystemVolume {
+@Observable final class SystemVolume {
     /// From 0 to 1.
     private(set) var level = AVAudioSession.sharedInstance().outputVolume
 

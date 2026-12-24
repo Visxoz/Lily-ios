@@ -3,7 +3,6 @@ import WebKit
 
 /// Cloudflare's widget on a small card, in a window of its own so it sits over any sheet or Now Playing without
 /// touching their presentation. It takes the check's own web view, so the challenge carries on rather than reloading.
-@MainActor
 final class PassCard {
     private let window: UIWindow
     private let host: CardHost

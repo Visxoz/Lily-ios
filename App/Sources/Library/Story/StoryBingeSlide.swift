@@ -61,8 +61,6 @@ struct StoryBingeSlide: View {
     @ViewBuilder
     private var sessionPassCard: some View {
         if let topTrack = binge.topTrack {
-            let upperShape = TicketHalfShape(cornerRadius: Self.passCornerRadius, notchRadius: Self.notchRadius, notchedEdge: .bottom)
-            let lowerShape = TicketHalfShape(cornerRadius: Self.passCornerRadius, notchRadius: Self.notchRadius, notchedEdge: .top)
             let upperOutline = TicketHalfOutline(cornerRadius: Self.passCornerRadius, notchRadius: Self.notchRadius, notchedEdge: .bottom)
             let lowerOutline = TicketHalfOutline(cornerRadius: Self.passCornerRadius, notchRadius: Self.notchRadius, notchedEdge: .top)
 
@@ -71,13 +69,13 @@ struct StoryBingeSlide: View {
                     .padding(.horizontal, cardInset)
                     .padding(.top, compactLayout ? 16 : 22)
                     .padding(.bottom, compactLayout ? 18 : 24)
-                    .background { upperShape.fill(upperFill) }
+                    .background { upperOutline.fill(upperFill) }
                     .overlay { upperOutline.stroke(upperBorderGradient, lineWidth: 0.75) }
 
                 passLowerHalf(topTrack)
                     .padding(.horizontal, cardInset)
                     .padding(.vertical, compactLayout ? 15 : 22)
-                    .background { lowerShape.fill(lowerFill) }
+                    .background { lowerOutline.fill(lowerFill) }
                     .overlay { lowerOutline.stroke(lowerBorderGradient, lineWidth: 0.75) }
                     .overlay(alignment: .top) {
                         TicketPerforation(colour: palette.accent.opacity(0.44), inset: Self.notchRadius + 6)
@@ -96,19 +94,19 @@ struct StoryBingeSlide: View {
     }
 
     private var upperFill: LinearGradient {
-        LinearGradient(colors: [palette.accent.opacity(0.20), palette.theme.onColour.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient.diagonal(palette.accent.opacity(0.20), palette.theme.onColour.opacity(0.08))
     }
 
     private var lowerFill: LinearGradient {
-        LinearGradient(colors: [palette.theme.onColour.opacity(0.09), palette.secondaryAccent.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient.diagonal(palette.theme.onColour.opacity(0.09), palette.secondaryAccent.opacity(0.10))
     }
 
     private var upperBorderGradient: LinearGradient {
-        LinearGradient(colors: [palette.accent.opacity(0.62), palette.theme.onColour.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient.diagonal(palette.accent.opacity(0.62), palette.theme.onColour.opacity(0.16))
     }
 
     private var lowerBorderGradient: LinearGradient {
-        LinearGradient(colors: [palette.theme.onColour.opacity(0.24), palette.accent.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient.diagonal(palette.theme.onColour.opacity(0.24), palette.accent.opacity(0.18))
     }
 
     private var passUpperHalf: some View {
@@ -139,7 +137,7 @@ struct StoryBingeSlide: View {
     @ViewBuilder
     private var telemetryPills: some View {
         if let hoursLabel { telemetryPill(icon: .clock, text: hoursLabel) }
-        if let plays = binge.plays, plays > 0 { telemetryPill(icon: .play, text: Formatting.plays(plays)) }
+        if let playsLabel { telemetryPill(icon: .play, text: playsLabel) }
     }
 
     private func passLowerHalf(_ topTrack: ReplayYearStory.RankedTrack) -> some View {
@@ -148,8 +146,6 @@ struct StoryBingeSlide: View {
                 url: topTrack.thumbnail,
                 title: topTrack.track.title,
                 size: compactLayout ? Self.compactSleeveSize : Self.sleeveSize,
-                cornerRadius: 12,
-                tier: ImagePipeline.cardEdge,
                 shadow: false,
                 glow: palette.glowColour
             )
@@ -191,13 +187,18 @@ struct StoryBingeSlide: View {
         .storyPillSurface(palette: palette, style: .tinted)
     }
 
-    private var hasTelemetryPills: Bool { hoursLabel != nil || (binge.plays ?? 0) > 0 }
+    private var hasTelemetryPills: Bool { hoursLabel != nil || playsLabel != nil }
 
     private var hoursLabel: String? {
         guard binge.minutes >= 60 else { return nil }
         return Measurement(value: Double(binge.minutes) / 60, unit: UnitDuration.hours).formatted(
             .measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(1)))
         )
+    }
+
+    private var playsLabel: String? {
+        guard let plays = binge.plays, plays > 0 else { return nil }
+        return Formatting.plays(plays)
     }
 
     /// Pass the count so inflected locales can pluralise cleanly beneath the large figure
@@ -210,10 +211,7 @@ struct StoryBingeSlide: View {
     }
 
     private var upperAccessibilityLabel: String {
-        var parts = [String(localized: "\(binge.minutes) minutes in one day")]
-        if let hoursLabel { parts.append(hoursLabel) }
-        if let plays = binge.plays, plays > 0 { parts.append(Formatting.plays(plays)) }
-        return parts.joined(separator: ", ")
+        [String(localized: "\(binge.minutes) minutes in one day"), hoursLabel, playsLabel].compactMap(\.self).joined(separator: ", ")
     }
 
     /// Keep captions honest when daily detail aged out past a hundred days
@@ -232,30 +230,13 @@ private nonisolated enum TicketNotchedEdge {
     case bottom
 }
 
-/// Closed ticket half shape that meets its twin to form exact semicircular notches on Frame 0
-private nonisolated struct TicketHalfShape: Shape {
-    let cornerRadius: CGFloat
-    let notchRadius: CGFloat
-    let notchedEdge: TicketNotchedEdge
-
-    func path(in rect: CGRect) -> Path {
-        var path = TicketHalfOutline.outerPath(in: rect, cornerRadius: cornerRadius, notchRadius: notchRadius, notchedEdge: notchedEdge)
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// Open outer border path that omits the perforation seam so dashed ticks stay crisp
+/// Left open along the perforation seam so dashed ticks stay crisp, as a fill closes it anyway
 private nonisolated struct TicketHalfOutline: Shape {
     let cornerRadius: CGFloat
     let notchRadius: CGFloat
     let notchedEdge: TicketNotchedEdge
 
     func path(in rect: CGRect) -> Path {
-        Self.outerPath(in: rect, cornerRadius: cornerRadius, notchRadius: notchRadius, notchedEdge: notchedEdge)
-    }
-
-    static func outerPath(in rect: CGRect, cornerRadius: CGFloat, notchRadius: CGFloat, notchedEdge: TicketNotchedEdge) -> Path {
         var path = Path()
         guard rect.width > 0, rect.height > 0 else { return path }
         let radius = max(0, min(cornerRadius, rect.width / 2, rect.height / 2))
@@ -285,7 +266,6 @@ private nonisolated struct TicketHalfOutline: Shape {
     }
 }
 
-/// Crisp dashed ticket perforation spanning between the semicircular pass notches
 private struct TicketPerforation: View {
     private static let dashStyle = StrokeStyle(lineWidth: 1.25, lineCap: .round, dash: [4, 5])
 

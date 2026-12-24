@@ -1,5 +1,4 @@
 import SwiftUI
-import YTMAudio
 import YTMCore
 import YTMPlayback
 
@@ -88,7 +87,7 @@ private struct CacheRows: View {
         return sizes.values.reduce(audio, +)
     }
 
-    private func measure(audio measuresAudio: Bool = true, kinds: [CacheKind] = CacheKind.allCases) async {
+    private func measure(audio measuresAudio: Bool, kinds: [CacheKind]) async {
         async let audioBytes: Int64? = measuresAudio ? await app.audio.cacheSizeBytes : nil
         let kindBytes = await withTaskGroup(of: (CacheKind, Int64).self, returning: [CacheKind: Int64].self) { group in
             let player = app.player

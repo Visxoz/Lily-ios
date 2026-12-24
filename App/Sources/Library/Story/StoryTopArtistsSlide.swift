@@ -3,14 +3,6 @@ import YTMCore
 
 /// Burnished gold festival stage bill with a spotlighted headliner and frosted two by two supporting lineup
 struct StoryTopArtistsSlide: View {
-    private static let heroPortrait: CGFloat = 130
-    private static let compactHeroPortrait: CGFloat = 96
-    private static let innerRing: CGFloat = 142
-    private static let compactInnerRing: CGFloat = 108
-    private static let outerOrbit: CGFloat = 158
-    private static let compactOuterOrbit: CGFloat = 122
-    private static let resonanceRing: CGFloat = 174
-    private static let compactResonanceRing: CGFloat = 134
     private static let supportPortrait: CGFloat = 36
 
     let artists: [ReplayYearStory.RankedArtist]
@@ -19,10 +11,10 @@ struct StoryTopArtistsSlide: View {
 
     @Environment(\.storyCompact) private var compactLayout
 
-    private var heroPortraitSize: CGFloat { compactLayout ? Self.compactHeroPortrait : Self.heroPortrait }
-    private var innerRingSize: CGFloat { compactLayout ? Self.compactInnerRing : Self.innerRing }
-    private var outerOrbitSize: CGFloat { compactLayout ? Self.compactOuterOrbit : Self.outerOrbit }
-    private var resonanceRingSize: CGFloat { compactLayout ? Self.compactResonanceRing : Self.resonanceRing }
+    private var heroPortraitSize: CGFloat { compactLayout ? 96 : 130 }
+    private var innerRingSize: CGFloat { compactLayout ? 108 : 142 }
+    private var outerOrbitSize: CGFloat { compactLayout ? 122 : 158 }
+    private var resonanceRingSize: CGFloat { compactLayout ? 134 : 174 }
 
     var body: some View {
         let hero = artists.first
@@ -76,8 +68,7 @@ struct StoryTopArtistsSlide: View {
                     url: artist.thumbnail,
                     title: artist.name,
                     size: heroPortraitSize,
-                    circular: true,
-                    tier: ImagePipeline.cardEdge
+                    circular: true
                 )
             }
             .background {
@@ -90,7 +81,7 @@ struct StoryTopArtistsSlide: View {
                 )
             }
             .overlay(alignment: .bottom) {
-                StoryRankBadge(rank: 1, palette: palette, size: compactLayout ? 22 : 24, icon: .sparkle)
+                StoryRankBadge(palette: palette, size: compactLayout ? 22 : 24, icon: .sparkle)
                     .offset(y: -1)
             }
 

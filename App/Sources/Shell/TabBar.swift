@@ -77,7 +77,7 @@ struct TabBar: View {
             .frame(width: Self.railWidth)
             .dynamicTypeSize(...DynamicTypeSize.large)
             .background { theme.panel.ignoresSafeArea() }
-            // One group read after the page, as the bar below it was, and a side column has no need to dodge the keyboard
+            // One group read after the page, and a side column has no need to dodge the keyboard
             .accessibilityElement(children: .contain)
             .accessibilitySortPriority(-1)
             .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -85,13 +85,12 @@ struct TabBar: View {
             let compact = app.navigation(for: tab).compact
             let expandedWidth = barWidth > 0 ? Self.pillWidth(in: barWidth) : nil
             let pillWidth = compact ? Self.compactSize : expandedWidth
-            let pillHeight = compact ? Self.compactSize : Self.height
-            let searchSize = compact ? Self.compactSize : Self.height
+            let height = compact ? Self.compactSize : Self.height
             GlassEffectContainer(spacing: Self.spacing) {
                 HStack(spacing: Self.spacing) {
-                    tabPill(expandedWidth: expandedWidth, width: pillWidth, height: pillHeight, compact: compact)
+                    tabPill(expandedWidth: expandedWidth, width: pillWidth, height: height, compact: compact)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    iconButton(.search, size: searchSize) { select(.search) }
+                    iconButton(.search, size: height) { select(.search) }
                         .glassEffect(.regular.interactive(), in: Circle())
                         .glassEffectID("search", in: glass)
                 }
@@ -154,8 +153,10 @@ struct TabBar: View {
     private func item(_ page: AppTab) -> some View {
         let selected = page == tab
         let colour = selected ? theme.accent : theme.text
+        // Half the item's height in the bar, which makes a capsule
+        let shape = RoundedRectangle(cornerRadius: rail ? 16 : Self.height / 2 - Self.pillInset)
         return Button { select(page) } label: {
-            let content = VStack(spacing: 2) {
+            VStack(spacing: 2) {
                 IconView(icon: page.icon(selected: selected), colour: colour)
                 Text(plain: page.title)
                     .scaledFont(10, weight: .semibold)
@@ -163,19 +164,10 @@ struct TabBar: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if rail {
-                content
-                    .background {
-                        if selected { RoundedRectangle(cornerRadius: 16).fill(theme.ink.opacity(0.1)) }
-                    }
-                    .contentShape(.rect(cornerRadius: 16))
-            } else {
-                content
-                    .background {
-                        if selected { Capsule().fill(theme.ink.opacity(0.1)) }
-                    }
-                    .contentShape(Capsule())
+            .background {
+                if selected { shape.fill(theme.ink.opacity(0.1)) }
             }
+            .contentShape(shape)
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

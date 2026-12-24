@@ -34,9 +34,7 @@ extension AppModel {
         }
         let shown = model.flatMap {
             $0.route == route
-                ? $0.edit(
-                    in: self, cachedVersion: pageCache[route]?.version, cachedAt: pageCache[route]?.fetchedAt, removes: removes, change
-                )
+                ? $0.edit(in: self, cached: pageCache[route], removes: removes, change)
                 : nil
         }
         return shown ?? cached
@@ -240,13 +238,11 @@ extension AppModel {
 
     func createPlaylist(named title: String) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
         savePlaylist { [self, api] in
             do {
                 let id = try await api.createPlaylist(title: name)
                 showToast("Created \u{201C}\(name)\u{201D}")
-                let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(0))"
-                return Card(kind: .playlist, id: id, title: name, subtitle: subtitle)
+                return Card(newPlaylist: id, title: name, songs: 0)
             } catch {
                 showToast("Couldn't create the playlist: \(sentence(for: error))")
                 return nil
@@ -305,7 +301,7 @@ extension AppModel {
         if generation == accountGeneration { applied() }
     }
 
-    /// One delete per playlist or upload at a time, as a second is refused and would put a deleted row back
+    /// One delete per upload at a time, as a second is refused and would put a deleted row back
     func sendDelete(
         _ id: String, named title: String, _ request: @escaping () async throws -> Void, undo: @escaping () -> Void = {},
         applied: @escaping () -> Void

@@ -181,16 +181,6 @@ struct ChoicePills<Value: Hashable>: View {
     let choices: SettingChoices<Value>
     @Binding var selection: Value
 
-    init(choices: SettingChoices<Value>, selection: Binding<Value>) {
-        self.choices = choices
-        _selection = selection
-    }
-
-    init(choices: [(value: Value, title: LocalizedStringResource)], selection: Binding<Value>) {
-        self.choices = SettingChoices(choices)
-        _selection = selection
-    }
-
     var body: some View {
         PillGroup(
             titles: choices.titles,

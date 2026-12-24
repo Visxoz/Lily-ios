@@ -11,9 +11,9 @@ struct SignInScreen<Session>: View {
         case failed(String)
     }
 
-    private let site: SignInSite<Session>
+    let site: SignInSite<Session>
     /// Hands the session to the app; the sheet closes once it returns.
-    private let signIn: (Session) async throws -> Void
+    let signIn: (Session) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
@@ -22,11 +22,6 @@ struct SignInScreen<Session>: View {
     @State private var phase = Phase.browsing
     /// Read before the page loads, so it goes through the user's proxy.
     @State private var proxies: [ProxyConfiguration]?
-
-    init(site: SignInSite<Session>, signIn: @escaping (Session) async throws -> Void) {
-        self.site = site
-        self.signIn = signIn
-    }
 
     var body: some View {
         NavigationStack {

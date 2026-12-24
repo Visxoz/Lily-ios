@@ -9,7 +9,6 @@ struct ReplayStoryTopBar: View {
     let year: Int
     let palette: StorySlidePalette
     let go: (_ index: Int, _ haptic: Bool) -> Void
-    let start: () -> Void
     /// The story's own dismiss, as the Duo's split pane may hand children another
     let close: () -> Void
 
@@ -35,19 +34,17 @@ struct ReplayStoryTopBar: View {
                 shown: barShown,
                 since: session.since,
                 running: session.ticking,
-                runToken: session.runToken,
-                duration: StoryMotion.pageDuration,
                 ink: palette.text
             )
             .accessibilityAdjustableAction { adjustment in
                 switch adjustment {
-                case .increment: if slide == .cover { start() } else { go(page + 1, true) }
+                case .increment: go(page + 1, true)
                 case .decrement: go(page - 1, true)
                 @unknown default: break
                 }
             }
             HStack(spacing: 6) {
-                StoryMasthead(year: year, showSubtitle: slide != .cover, isLight: palette.isLightChrome)
+                StoryMasthead(year: year, showSubtitle: slide != .cover, palette: palette)
                 Spacer(minLength: 4)
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
@@ -57,7 +54,7 @@ struct ReplayStoryTopBar: View {
                                 icon: audible ? .volume : .volumeOff,
                                 accessibilityLabel: audible ? "Mute" : "Unmute",
                                 iconSize: 19,
-                                isLight: palette.isLightChrome,
+                                ink: palette.text,
                                 feedback: .skip
                             ) {
                                 app.player.toggleStorySoundtrackMute()
@@ -69,7 +66,7 @@ struct ReplayStoryTopBar: View {
                                 icon: session.userPaused ? .play : .pause,
                                 accessibilityLabel: session.userPaused ? "Play" : "Pause",
                                 iconSize: 19,
-                                isLight: palette.isLightChrome,
+                                ink: palette.text,
                                 feedback: .skip
                             ) {
                                 session.userPaused.toggle()
@@ -80,7 +77,7 @@ struct ReplayStoryTopBar: View {
                             icon: .close,
                             accessibilityLabel: "Close",
                             iconSize: 20,
-                            isLight: palette.isLightChrome,
+                            ink: palette.text,
                             feedback: nil,
                             action: close
                         )
@@ -133,8 +130,6 @@ struct ReplayStoryControls: View {
     let page: Int
     let palette: StorySlidePalette
     let go: (_ index: Int, _ haptic: Bool) -> Void
-    /// Leaves the cover, firing its own haptic
-    let start: () -> Void
 
     @Environment(StorySessionState.self) private var session
 
@@ -147,11 +142,12 @@ struct ReplayStoryControls: View {
                     icon: .play,
                     title: "Start Replay",
                     tint: palette.accent,
-                    isLight: palette.isLightChrome,
+                    ink: palette.text,
                     feedback: nil,
-                    prominent: true,
-                    action: start
-                )
+                    prominent: true
+                ) {
+                    go(page + 1, true)
+                }
             } else if slide == .finale {
                 GlassEffectContainer(spacing: 10) {
                     ViewThatFits(in: .horizontal) {
@@ -188,7 +184,7 @@ struct ReplayStoryControls: View {
             icon: .download,
             title: "Save",
             busy: session.exporting == Export(action: .save, slide: slide),
-            isLight: palette.isLightChrome
+            ink: palette.text
         ) {
             export(.save, slide: slide)
         }
@@ -196,7 +192,7 @@ struct ReplayStoryControls: View {
             icon: .share,
             title: "Share",
             busy: session.exporting == Export(action: .share, slide: slide),
-            isLight: palette.isLightChrome
+            ink: palette.text
         ) {
             export(.share, slide: slide)
         }

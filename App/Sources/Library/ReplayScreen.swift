@@ -29,7 +29,6 @@ struct ReplayScreen: View {
 private struct ReplayContent: View {
     /// Songs, artists and albums each
     nonisolated private static let top = 10
-    private static let maxCachedStories = 4
     private nonisolated static let monthYearStyle = Date.FormatStyle().month(.wide).year()
 
     let replay: ReplayStore
@@ -47,7 +46,6 @@ private struct ReplayContent: View {
     @State private var extras: ReplayExtras?
     @State private var story: ReplayYearStory?
     @State private var storyCache: [Int: CachedStory] = [:]
-    @State private var storyCacheOrder: [Int] = []
     @State private var milestoneTiles: [MilestoneTile] = []
     @State private var milestonesStamp: LoadStamp?
     @State private var periodChoices: [(value: ReplayPeriod, title: LocalizedStringResource)] = []
@@ -57,23 +55,11 @@ private struct ReplayContent: View {
     /// Offline misses or failed lookups, cleared once the phone reconnects or switches period
     @State private var skippedArtistIDs: Set<String> = []
 
-    private nonisolated struct CalendarStamp: Hashable, Sendable {
-        let identifier: Calendar.Identifier
-        let timeZone: String
-        let locale: String
-        let firstWeekday: Int
-        init(_ calendar: Calendar) {
-            identifier = calendar.identifier
-            timeZone = calendar.timeZone.identifier
-            locale = calendar.locale?.identifier ?? ""
-            firstWeekday = calendar.firstWeekday
-        }
-    }
-
     private nonisolated struct ChoicesStamp: Hashable, Sendable {
         let bulkRevision: Int
         let day: Date
-        let calendar: CalendarStamp
+        /// A snapshot, as an autoupdating one always equals itself
+        let calendar: Calendar
     }
 
     private nonisolated struct LoadStamp: Hashable, Sendable {
@@ -96,7 +82,7 @@ private struct ReplayContent: View {
         let seconds: Int
         let plays: Int
         let yearOverYear: Double?
-        let story: ReplayYearStory?
+        var story: ReplayYearStory?
     }
 
     private nonisolated struct Loaded: Sendable {
@@ -119,7 +105,7 @@ private struct ReplayContent: View {
             period: period,
             stamp: LoadStamp(
                 revision: replay.revision,
-                choices: ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: CalendarStamp(calendar))
+                choices: ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: .current)
             )
         )
         // Instant single-item fallback before the off-main menu list lands
@@ -143,9 +129,9 @@ private struct ReplayContent: View {
                         menu: ChoiceMenu(
                             label: "Period",
                             choices: menuChoices,
-                            selection: Binding { period } set: { choose($0, over: period, currentYear: current.year, today: today, calendar: calendar) }
+                            selection: Binding { period } set: { choose($0, over: period, currentYear: current.year, today: today) }
                         )
-                    ) { choose(.days($0), over: period, currentYear: current.year, today: today, calendar: calendar) }
+                    ) { choose(.days($0), over: period, currentYear: current.year, today: today) }
                     ReplayStoryEntry(story: story)
                 }
                 .padding(.horizontal, Metrics.pagePadding)
@@ -190,7 +176,7 @@ private struct ReplayContent: View {
                     let resolved: ReplayYearStory? = if sameRevision || unchangedPast, let cachedYearStory {
                         cachedYearStory.story
                     } else {
-                        stats.yearStory(for: year, now: now, calendar: calendar, yearOverYear: .some(yoy))
+                        stats.yearStory(for: year, now: now, calendar: calendar, yearOverYear: yoy)
                     }
                     storyEntry = CachedStory(stamp: stamp, seconds: yearSeconds, plays: found.plays, yearOverYear: yoy, story: resolved)
                 } else {
@@ -215,16 +201,10 @@ private struct ReplayContent: View {
             summary = resolvedSummary ?? loaded.summary
             sections = resolvedSummary.map(Self.sections) ?? loaded.sections
             extras = loaded.extras
-            if case .year(let year) = period, let entry = loaded.storyEntry {
-                let resolvedStory = entry.story?.applyingArtistThumbnails(lookup)
-                let finalEntry = resolvedStory.map {
-                    CachedStory(
-                        stamp: entry.stamp, seconds: entry.seconds, plays: entry.plays,
-                        yearOverYear: entry.yearOverYear, story: $0
-                    )
-                } ?? entry
-                cacheStory(finalEntry, for: year)
-                story = finalEntry.story
+            if case .year(let year) = period, var entry = loaded.storyEntry {
+                if let patched = entry.story?.applyingArtistThumbnails(lookup) { entry.story = patched }
+                storyCache[year] = entry
+                story = entry.story
             } else {
                 story = nil
             }
@@ -277,33 +257,22 @@ private struct ReplayContent: View {
             summary = updated
             sections = Self.sections(updated)
         }
-        var activeStoryPatched = false
         for (year, entry) in storyCache {
-            if let patched = entry.story?.applyingArtistThumbnails(lookup) {
-                storyCache[year] = CachedStory(
-                    stamp: entry.stamp, seconds: entry.seconds, plays: entry.plays,
-                    yearOverYear: entry.yearOverYear, story: patched
-                )
-                if case .year(year) = chosen {
-                    story = patched
-                    activeStoryPatched = true
-                }
-            }
+            if let patched = entry.story?.applyingArtistThumbnails(lookup) { storyCache[year]?.story = patched }
         }
-        if !activeStoryPatched, let patched = story?.applyingArtistThumbnails(lookup) { story = patched }
+        if let patched = story?.applyingArtistThumbnails(lookup) { story = patched }
     }
 
     /// Blank until the new period loads, reusing a cached year story immediately when its stamp still matches
-    private func choose(_ new: ReplayPeriod, over period: ReplayPeriod, currentYear: Int, today: Date, calendar: Calendar) {
+    private func choose(_ new: ReplayPeriod, over period: ReplayPeriod, currentYear: Int, today: Date) {
         if new != period {
-            let choicesKey = ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: CalendarStamp(calendar))
+            let choicesKey = ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: .current)
             let revision = replay.revision
             summary = nil; sections = []; extras = nil; loadedShown = nil
             if !skippedArtistIDs.isEmpty { skippedArtistIDs.removeAll() }
             purgeStaleStories(for: choicesKey)
             if case .year(let year) = new, let cached = storyCache[year],
                cached.stamp.revision == revision || year < currentYear {
-                touchStoryCache(year)
                 story = cached.story
             } else {
                 story = nil
@@ -313,21 +282,7 @@ private struct ReplayContent: View {
     }
 
     private func purgeStaleStories(for context: ChoicesStamp) {
-        let staleYears = storyCache.compactMap { $0.value.stamp.choices == context ? nil : $0.key }
-        guard !staleYears.isEmpty else { return }
-        for year in staleYears { storyCache.removeValue(forKey: year) }
-        storyCacheOrder.removeAll { storyCache[$0] == nil }
-    }
-
-    private func cacheStory(_ entry: CachedStory, for year: Int) {
-        storyCache[year] = entry
-        touchStoryCache(year)
-        while storyCacheOrder.count > Self.maxCachedStories { storyCache.removeValue(forKey: storyCacheOrder.removeFirst()) }
-    }
-
-    private func touchStoryCache(_ year: Int) {
-        if let index = storyCacheOrder.firstIndex(of: year) { storyCacheOrder.remove(at: index) }
-        storyCacheOrder.append(year)
+        for (year, entry) in storyCache where entry.stamp.choices != context { storyCache[year] = nil }
     }
 
     /// Recent days first, then months and years, and a picked range that's none of them last

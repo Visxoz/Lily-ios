@@ -37,10 +37,6 @@ extension AppModel {
         settings.value.folders.contains { $0.playlists.contains(where: card.matches) }
     }
 
-    func renameFolder(_ id: UUID, to name: String) {
-        settings.value.renameFolder(id, to: name)
-    }
-
     /// Its playlists go back to Library
     func deleteFolder(_ folder: PlaylistFolder) {
         settings.value.removeFolder(folder.id)

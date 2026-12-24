@@ -129,20 +129,15 @@ nonisolated enum SVGPath {
         mutating func number() -> CGFloat? {
             skipSeparators()
             let begin = index
-            if index < bytes.count, bytes[index] == UInt8(ascii: "-") || bytes[index] == UInt8(ascii: "+") { index += 1 }
+            if index < bytes.count, bytes[index] == UInt8(ascii: "-") { index += 1 }
             var seenPoint = false
-            var seenExponent = false
             while index < bytes.count {
                 let byte = bytes[index]
                 if Self.isDigit(byte) {
                     index += 1
-                } else if byte == UInt8(ascii: "."), !seenPoint, !seenExponent {
+                } else if byte == UInt8(ascii: "."), !seenPoint {
                     seenPoint = true
                     index += 1
-                } else if byte | 0x20 == UInt8(ascii: "e"), !seenExponent, index > begin {
-                    seenExponent = true
-                    index += 1
-                    if index < bytes.count, bytes[index] == UInt8(ascii: "-") || bytes[index] == UInt8(ascii: "+") { index += 1 }
                 } else {
                     break
                 }
@@ -162,8 +157,7 @@ nonisolated enum SVGPath {
         }
 
         private mutating func skipSeparators() {
-            while index < bytes.count, bytes[index] == UInt8(ascii: " ") || bytes[index] == UInt8(ascii: ",")
-                || bytes[index] == UInt8(ascii: "\n") || bytes[index] == UInt8(ascii: "\t") {
+            while index < bytes.count, bytes[index] == UInt8(ascii: " ") || bytes[index] == UInt8(ascii: ",") {
                 index += 1
             }
         }
@@ -174,7 +168,7 @@ nonisolated enum SVGPath {
 
         private static func isLetter(_ byte: UInt8) -> Bool {
             let lower = byte | 0x20
-            return lower >= UInt8(ascii: "a") && lower <= UInt8(ascii: "z") && lower != UInt8(ascii: "e")
+            return lower >= UInt8(ascii: "a") && lower <= UInt8(ascii: "z")
         }
     }
 }

@@ -1,7 +1,6 @@
 import SwiftUI
 import YTMCore
 
-/// Twenty-four hour listening clock styled as a luminous midnight starlight radial dial
 struct StoryRhythmSlide: View {
     private static let maxDialDiameter: CGFloat = 236
     private static let compactMaxDialDiameter: CGFloat = 184
@@ -56,7 +55,7 @@ struct StoryRhythmSlide: View {
 
     private var radialDial: some View {
         let dialAnimation: Animation? = instant ? nil : .spring(duration: 0.65, bounce: 0.14)
-        let dominantIndex = Self.daypartIndex(for: rhythm.dominantDaypart)
+        let dominantIndex = rhythm.dominantDaypart.rawValue
         let hubRadius = currentHubDiameter / 2
 
         return GeometryReader { proxy in
@@ -146,7 +145,7 @@ struct StoryRhythmSlide: View {
     }
 
     private var centreHub: some View {
-        let rimGradient = LinearGradient(colors: [palette.accent.opacity(0.62), palette.theme.onColour.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let rimGradient = LinearGradient.diagonal(palette.accent.opacity(0.62), palette.theme.onColour.opacity(0.14))
         return VStack(spacing: 2) {
             Text(verbatim: ReplayExtras.formatHour(rhythm.peakHour))
                 .storyStat(compactLayout ? 21 : 24)
@@ -189,7 +188,7 @@ struct StoryRhythmSlide: View {
         return HStack(spacing: 5) {
             ForEach(entries) { entry in
                 let isDominant = entry.id == rhythm.dominantDaypart
-                let tint = palette.chapterTint(index: Self.daypartIndex(for: entry.id))
+                let tint = palette.chapterTint(index: entry.id.rawValue)
                 VStack(spacing: 5) {
                     StoryGlowDot(tint: tint, dot: 7, glowRadius: isDominant ? 8 : 5.5, glowOpacity: isDominant ? 0.55 : 0.28)
 
@@ -213,16 +212,6 @@ struct StoryRhythmSlide: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Clockwise quadrant from midnight, matching the rim arcs and chapter tints
-    private static func daypartIndex(for daypart: ReplayYearStory.ListeningRhythm.Daypart) -> Int {
-        switch daypart {
-        case .lateNight: 0
-        case .morning: 1
-        case .afternoon: 2
-        case .evening: 3
-        }
-    }
-
     private var headline: LocalizedStringResource {
         switch rhythm.dominantDaypart {
         case .lateNight: "After midnight."
@@ -233,7 +222,6 @@ struct StoryRhythmSlide: View {
     }
 }
 
-/// What the baked dial depends on, so the cache rebuilds only when one changes
 private struct RadialDialKey: Equatable {
     let diameter: CGFloat
     let hubRadius: CGFloat
@@ -266,11 +254,10 @@ private struct RadialDialGeometry {
     init(_ key: RadialDialKey) {
         let (diameter, hubRadius, hours, peakHour) = (key.diameter, key.hubRadius, key.hours, key.peakHour)
         let centre = CGPoint(x: diameter / 2, y: diameter / 2)
-        let rimRadius = max(diameter / 2 - 4, hubRadius + 16)
-        let outerRadius = max(rimRadius - 7, hubRadius + 10)
+        let rimRadius = diameter / 2 - 4
+        let outerRadius = rimRadius - 7
         let spokeInner = hubRadius + 8
-        let spokeSpan = max(outerRadius - spokeInner - 4, 12)
-        let safePeak = min(max(peakHour, 0), 23)
+        let spokeSpan = outerRadius - spokeInner - 4
         self.spokeInner = spokeInner
         self.outerRadius = outerRadius
 
@@ -303,12 +290,12 @@ private struct RadialDialGeometry {
 
         var (quietSpokes, midSpokes, strongSpokes, peakSpoke, peakBeaconHalo, peakBeaconCore) = (Path(), Path(), Path(), Path(), Path(), Path())
         for hour in 0..<24 {
-            let intensity = min(max(hour < hours.count ? hours[hour] : 0, 0), 1)
+            let intensity = hours[hour]
             let angle = Self.angle(for: hour)
             let start = Self.point(centre: centre, radius: spokeInner, angle: angle)
             let end = Self.point(centre: centre, radius: spokeInner + max(6, CGFloat(intensity) * spokeSpan), angle: angle)
 
-            if hour == safePeak {
+            if hour == peakHour {
                 peakSpoke.move(to: start)
                 peakSpoke.addLine(to: end)
                 peakBeaconHalo.addCircle(center: end, radius: 7)

@@ -51,7 +51,7 @@ struct PlaylistPickerSheet: View {
                         .disabled(picked.isEmpty)
                     }
                 }
-                .nameAlert("New playlist", field: "Title", isPresented: $naming, text: $title, create: create)
+                .nameAlert("New playlist", field: "Title", isPresented: $naming, text: $title, perform: create)
         }
         .presentationDetents([.medium, .large])
         .task { await load() }
@@ -97,17 +97,17 @@ struct PlaylistPickerSheet: View {
 
     private func filter() async {
         guard let playlists else { return }
-        let text = query
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            shown = playlists
-            return
-        }
-        let filtered = await offMain { [keys] in
-            guard let typed = RowQuery(text) else { return playlists }
-            return zip(playlists, keys).compactMap { typed.matches($1) ? $0 : nil }
-        }
+        let filtered = await Self.matching(query, in: playlists, keys: keys)
         guard !Task.isCancelled else { return }
         shown = filtered
+    }
+
+    /// All of them for a blank query
+    private static func matching(_ query: String, in playlists: [PlaylistOption], keys: [String]) async -> [PlaylistOption] {
+        await offMain {
+            guard let typed = RowQuery(query) else { return playlists }
+            return zip(playlists, keys).compactMap { typed.matches($1) ? $0 : nil }
+        }
     }
 
     private func load() async {
@@ -132,17 +132,8 @@ struct PlaylistPickerSheet: View {
             }
         }
         guard !Task.isCancelled else { return }
-        let initial: [PlaylistOption]
-        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if typed.isEmpty {
-            initial = loaded
-        } else {
-            initial = await offMain {
-                guard let parsed = RowQuery(typed) else { return loaded }
-                return zip(loaded, computedKeys).compactMap { parsed.matches($1) ? $0 : nil }
-            }
-            guard !Task.isCancelled else { return }
-        }
+        let initial = await Self.matching(query, in: loaded, keys: computedKeys)
+        guard !Task.isCancelled else { return }
         keys = computedKeys
         shown = initial
         playlists = loaded
@@ -153,6 +144,7 @@ struct PlaylistPickerSheet: View {
     private func saveToPicked(named new: String? = nil) {
         let (app, ids, tracks) = (app, ids, tracks)
         let generation = app.accountGeneration
+        let art = tracks.first { !$0.isUpload }?.thumbnail
         var steps: [(title: String, run: () async throws -> Void)] = (playlists ?? []).filter { picked.contains($0.id) }.map { playlist in
             (title: playlist.title, run: {
                 // YouTube's IDs are never UUIDs
@@ -162,7 +154,7 @@ struct PlaylistPickerSheet: View {
                 guard generation == app.accountGeneration else { return }
                 // Shown afresh, with the song, when next opened
                 app.forget(.playlist(playlist.id))
-                app.recount(playlist.id, by: added, art: tracks.first { !$0.isUpload }?.thumbnail)
+                app.recount(playlist.id, by: added, art: art)
                 app.player.downloads.add(tracks, to: .playlist(playlist.id))
             })
         }
@@ -171,10 +163,8 @@ struct PlaylistPickerSheet: View {
             steps.append((title: new, run: {
                 guard !local else { return try app.createLocally(new, with: tracks) }
                 guard generation == app.accountGeneration else { return }
-                let art = tracks.first { !$0.isUpload }?.thumbnail
                 let recordCreated: (String, Int) -> Void = { id, count in
-                    let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(count))"
-                    app.insertCreatedPlaylist(Card(kind: .playlist, id: id, title: new, subtitle: subtitle, thumbnail: art))
+                    app.insertCreatedPlaylist(Card(newPlaylist: id, title: new, songs: count, thumbnail: art))
                 }
                 do {
                     let id = try await app.api.createPlaylist(title: new, videoIds: ids)

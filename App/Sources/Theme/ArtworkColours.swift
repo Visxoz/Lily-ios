@@ -20,7 +20,9 @@ nonisolated struct ArtworkColours: Equatable, Sendable {
     /// A page's tint, and its artwork frosted for behind its header; `maxWidth` as the banner's, so both share one decode.
     @concurrent
     static func backdrop(url: String, pixelEdge: Int, maxWidth: Int? = nil) async -> PageBackdrop? {
-        guard let image = await image(url, pixelEdge: pixelEdge, maxWidth: maxWidth) else { return nil }
+        guard let image = await ImagePipeline.shared.image(for: url, pixelEdge: pixelEdge, maxWidth: maxWidth),
+              !Task.isCancelled
+        else { return nil }
         return PageBackdrop(tint: ArtworkPalette.accent(image), frosted: frost(image))
     }
 
@@ -45,11 +47,6 @@ nonisolated struct ArtworkColours: Equatable, Sendable {
         )
         let colour = RGB(r: Double(mean[0]) / 255, g: Double(mean[1]) / 255, b: Double(mean[2]) / 255)
         return Frosted(image: output, luminance: ArtworkPalette.luminance(colour))
-    }
-
-    private static func image(_ url: String, pixelEdge: Int, maxWidth: Int? = nil) async -> CGImage? {
-        let image = await ImagePipeline.shared.image(for: url, pixelEdge: pixelEdge, maxWidth: maxWidth)
-        return Task.isCancelled ? nil : image
     }
 }
 

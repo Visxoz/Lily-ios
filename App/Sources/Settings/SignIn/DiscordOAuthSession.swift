@@ -51,11 +51,9 @@ private final class SessionHolder {
         self.continuation = continuation
         self.provider = provider
         self.session = session
-        guard session.start() else {
-            let pending = self.continuation
+        if !session.start() {
             clear()
-            pending?.resume(throwing: Self.unavailableError)
-            return
+            continuation.resume(throwing: Self.unavailableError)
         }
     }
 
@@ -97,19 +95,11 @@ private final class PresentationContextProvider: NSObject, ASWebAuthenticationPr
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        if !anchor.isHidden, anchor.windowScene != nil {
-            return anchor
-        }
-        return Self.resolveAnchor() ?? anchor
+        anchor
     }
 
-    /// Picks a visible hosted window across all connected scenes for iPhone Duo and multi-window support
+    /// Not `activeWindow`, as the scene may have gone inactive since the tap
     static func resolveAnchor() -> ASPresentationAnchor? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let activeScenes = scenes.filter { $0.activationState == .foregroundActive }
-        return activeScenes.compactMap(\.keyWindow).first { !$0.isHidden }
-            ?? scenes.compactMap(\.keyWindow).first { !$0.isHidden }
-            ?? activeScenes.flatMap(\.windows).first { !$0.isHidden && $0.windowLevel == .normal }
-            ?? scenes.flatMap(\.windows).first { !$0.isHidden && $0.windowLevel == .normal }
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first { !$0.isHidden }
     }
 }

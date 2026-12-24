@@ -43,7 +43,7 @@ struct LyricsPanel: View {
                         translating: app.lyricsTranslation != .off, romanising: app.lyricsRomanisation
                     )
             case .idle, .unavailable, .failed:
-                // Options always show here, the only way to another source or Automatic
+                // A source with none always shows the options, the only way to another or back to Automatic
                 LyricsLines(
                     lyrics: Lyrics(lines: [player.lyrics.message ?? ""]), phone: nil,
                     showsOptions: player.lyrics == .unavailable, sources: $sources, close: close
@@ -67,8 +67,7 @@ private final class ScrollFollow {
         switch new {
         case .interacting:
             following = false
-            resume?.cancel()
-            resume = nil
+            cancel()
         case .idle where byHand:
             resume?.cancel()
             resume = Task { [weak self] in
@@ -324,10 +323,10 @@ private struct LyricsLines: View {
         }
         .contentMargins(.bottom, picked == nil ? 0 : Self.barRoom, for: .scrollContent)
         .scrollPosition($position, anchor: .center)
-        .onScrollPhaseChange { old, new, context in
+        .onScrollPhaseChange { _, new in
             follow.scrolled(new, after: Self.resumeAfter) { glide() }
-            if pulledPastTop(old, new, context.geometry) { close() }
         }
+        .closesPulledPastTop(close)
         .background {
             if synced {
                 MarkerClock(rows: .lyrics(lyrics, offset: offset), seekHold: seekHold) { line in
@@ -346,7 +345,6 @@ private struct LyricsLines: View {
         player.seek(to: max(0, lyrics.starts[index] + offset))
         // A Jam guest's waits on the host, or is turned down
         guard player.lastSeek.count != seeks else { return }
-        seekHold.record(seek: player.lastSeek, presentation: player.presentations)
         current = index
         follow.cancel()
         follow.following = true
@@ -427,7 +425,7 @@ private struct LyricLine: View, Equatable {
                                 .hidden()
                                 .overlay {
                                     filling(until: interlude.upperBound, edge: edge) { time in
-                                        InterludeDots(filled: span > 0 ? (time - interlude.lowerBound) / span * 3 : 3)
+                                        InterludeDots(filled: (time - interlude.lowerBound) / span * 3)
                                     }
                                 }
                         } else {
@@ -438,14 +436,7 @@ private struct LyricLine: View, Equatable {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Instrumental")
                 } else if words.isEmpty, backgroundWords.isEmpty {
-                    Text(text)
-                        .scaledFont(22, weight: .bold)
-                        .foregroundStyle(theme.text)
-                    if !background.isEmpty {
-                        Text(background)
-                            .scaledFont(18, weight: .bold)
-                            .foregroundStyle(theme.textSecondary)
-                    }
+                    texts(Text(text), Text(background), alignment: edge.horizontal)
                 } else {
                     sung(edge: edge)
                 }
@@ -468,10 +459,10 @@ private struct LyricLine: View, Equatable {
         let line = SungText(text, words: words)
         let behind = SungText(background, words: backgroundWords)
         // An unseen copy keeps the room and speaks to VoiceOver
-        return texts(line, behind, at: nil, alignment: edge.horizontal)
+        return texts(line.at(nil), behind.at(nil), alignment: edge.horizontal)
             .frame(maxWidth: .infinity, alignment: edge)
             .overlay {
-                filling(until: max(line.end, behind.end), edge: edge) { texts(line, behind, at: $0, alignment: edge.horizontal) }
+                filling(until: max(line.end, behind.end), edge: edge) { texts(line.at($0), behind.at($0), alignment: edge.horizontal) }
             }
     }
 
@@ -488,13 +479,13 @@ private struct LyricLine: View, Equatable {
         .accessibilityHidden(true)
     }
 
-    private func texts(_ line: SungText, _ behind: SungText, at time: Double?, alignment: HorizontalAlignment) -> some View {
+    private func texts(_ line: some View, _ behind: some View, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 4) {
-            line.at(time)
+            line
                 .scaledFont(22, weight: .bold)
                 .foregroundStyle(theme.text)
             if !background.isEmpty {
-                behind.at(time)
+                behind
                     .scaledFont(18, weight: .bold)
                     .foregroundStyle(theme.textSecondary)
             }

@@ -5,7 +5,7 @@ extension EnvironmentValues {
     /// Story-wide single artwork tier per canonical key so live views and export share one download
     @Entry var storyArtworkTiers: [String: Int] = [:]
     /// Pre-resolved slide artwork keyed by canonical artwork key for synchronous share export
-    @Entry var storyExportImages: [String: CGImage]? = nil
+    @Entry var storyExportImages: [String: CGImage]?
     /// Freezes motion and hides interactive chrome during ImageRenderer snapshots
     @Entry var storyStaticExport = false
     /// True under Low Power Mode or thermal pressure so one-shot springs settle immediately
@@ -17,11 +17,7 @@ extension EnvironmentValues {
 
     /// Story motion lands immediately for exports, Reduce Motion and power saving
     var storyInstant: Bool {
-        StoryMotion.isInstant(
-            staticExport: storyStaticExport,
-            reduceMotion: accessibilityReduceMotion,
-            savingPower: storySavingPower
-        )
+        storyStaticExport || accessibilityReduceMotion || storySavingPower
     }
 
     /// Tighter slide rhythm on short stages and large text, exports always set storyCompactHeight
@@ -30,7 +26,7 @@ extension EnvironmentValues {
 
 extension View {
     /// Monospaced SF Pro stamp for dates, catalogue ranks and dial labels
-    func storyTelemetry(_ size: CGFloat = 12, weight: Font.Weight = .semibold) -> some View {
+    func storyTelemetry(_ size: CGFloat, weight: Font.Weight) -> some View {
         scaledFont(size, weight: weight)
             .fontDesign(.monospaced)
             .monospacedDigit()
@@ -45,14 +41,14 @@ extension View {
             .minimumScaleFactor(0.55)
     }
 
-    /// Sculptural tight-tracked display number with an optional soft ambient colour glow
-    func storyHeroNumber(_ size: CGFloat, glow: Color? = nil) -> some View {
+    /// Sculptural tight-tracked display number with a soft ambient colour glow
+    func storyHeroNumber(_ size: CGFloat, glow: Color) -> some View {
         scaledFont(size, weight: .heavy)
             .tracking(size * -0.03)
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.5)
-            .shadow(color: glow?.opacity(0.42) ?? .clear, radius: glow == nil ? 0 : 18, y: 4)
+            .shadow(color: glow.opacity(0.42), radius: 18, y: 4)
     }
 
     /// Lightweight one-shot entrance spring that skips straight to rest when storyInstant is active
@@ -63,7 +59,7 @@ extension View {
     /// Frosted tinted surface panel with a crisp top-lit gradient rim tuned for dark and light slides
     func storyCardSurface(
         palette: StorySlidePalette,
-        cornerRadius: CGFloat = 18,
+        cornerRadius: CGFloat,
         accentRim: Bool = false
     ) -> some View {
         modifier(StoryCardSurface(palette: palette, cornerRadius: cornerRadius, accentRim: accentRim))
@@ -84,7 +80,6 @@ extension View {
     }
 }
 
-/// Shared visual treatments for decorative Replay capsule pills
 enum StoryPillStyle {
     case translucent
     case tinted
@@ -183,11 +178,22 @@ final class StoryBakeCache<Key: Equatable, Value> {
     }
 }
 
-/// Frosted surface modifier with top-lit border, respecting Reduce Transparency and Increase Contrast
+extension LinearGradient {
+    /// Top-leading to bottom-trailing blend, solid when given one colour
+    static func diagonal(_ start: Color, _ end: Color? = nil) -> LinearGradient {
+        LinearGradient(colors: [start, end ?? start], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+private extension StorySlidePalette {
+    /// Backs cards and pills under Reduce Transparency
+    var opaqueSurface: Color { isLightChrome ? theme.panel : theme.elevated.opacity(0.92) }
+}
+
 private struct StoryCardSurface: ViewModifier {
     let palette: StorySlidePalette
-    var cornerRadius: CGFloat = 18
-    var accentRim = false
+    let cornerRadius: CGFloat
+    let accentRim: Bool
 
     @Environment(\.storyStaticExport) private var staticExport
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -213,40 +219,28 @@ private struct StoryCardSurface: ViewModifier {
     }
 
     private func surfaceFill(opaque: Bool) -> LinearGradient {
-        if opaque {
-            let solid = palette.isLightChrome ? palette.theme.panel : palette.theme.elevated.opacity(0.92)
-            return LinearGradient(colors: [solid, solid], startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
+        if opaque { return .diagonal(palette.opaqueSurface) }
         if palette.isLightChrome {
-            return LinearGradient(
-                colors: [palette.theme.onColour.opacity(0.84), palette.theme.onColour.opacity(0.64)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            return .diagonal(palette.theme.onColour.opacity(0.84), palette.theme.onColour.opacity(0.64))
         }
         let topTint = accentRim ? palette.accent.opacity(0.14) : palette.theme.onColour.opacity(0.14)
-        return LinearGradient(
-            colors: [topTint, palette.theme.onColour.opacity(0.06)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        return .diagonal(topTint, palette.theme.onColour.opacity(0.06))
     }
 
     private func borderGradient(highContrast: Bool) -> LinearGradient {
         if highContrast {
             let edge = accentRim ? palette.accent.opacity(0.78) : palette.text.opacity(palette.isLightChrome ? 0.36 : 0.48)
-            return LinearGradient(colors: [edge, edge], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(edge)
         }
         if palette.isLightChrome {
             let lead = accentRim ? palette.accent.opacity(0.42) : palette.theme.onColour.opacity(0.95)
-            return LinearGradient(colors: [lead, palette.text.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(lead, palette.text.opacity(0.14))
         }
         let lead = accentRim ? palette.accent.opacity(0.55) : palette.theme.onColour.opacity(0.32)
-        return LinearGradient(colors: [lead, palette.theme.onColour.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        return .diagonal(lead, palette.theme.onColour.opacity(0.08))
     }
 }
 
-/// Decorative capsule backing unifying translucent, tinted and accent-gradient pills
 private struct StoryPillSurface: ViewModifier {
     let palette: StorySlidePalette
     let style: StoryPillStyle
@@ -275,43 +269,33 @@ private struct StoryPillSurface: ViewModifier {
     }
 
     private func fillStyle(opaque: Bool) -> LinearGradient {
-        if opaque {
-            let solid = palette.isLightChrome ? palette.theme.panel : palette.theme.elevated.opacity(0.92)
-            return LinearGradient(colors: [solid, solid], startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
+        if opaque { return .diagonal(palette.opaqueSurface) }
         switch style {
         case .translucent:
-            return LinearGradient(colors: [palette.cardSurface, palette.cardSurface], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(palette.cardSurface)
         case .tinted:
-            let fill = palette.accent.opacity(0.16)
-            return LinearGradient(colors: [fill, fill], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(palette.accent.opacity(0.16))
         case .accent:
-            return LinearGradient(
-                colors: [palette.accent.opacity(0.24), palette.secondaryAccent.opacity(0.12)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            return .diagonal(palette.accent.opacity(0.24), palette.secondaryAccent.opacity(0.12))
         }
     }
 
     private func borderStyle(highContrast: Bool) -> LinearGradient {
         if highContrast {
             let edge = style == .translucent ? palette.text.opacity(palette.isLightChrome ? 0.36 : 0.48) : palette.accent.opacity(0.80)
-            return LinearGradient(colors: [edge, edge], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(edge)
         }
         switch style {
         case .translucent:
-            return LinearGradient(colors: [palette.hairline, palette.hairline], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(palette.hairline)
         case .tinted:
-            let edge = palette.accent.opacity(0.38)
-            return LinearGradient(colors: [edge, edge], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(palette.accent.opacity(0.38))
         case .accent:
-            return LinearGradient(colors: [palette.accent.opacity(0.52), palette.hairline], startPoint: .topLeading, endPoint: .bottomTrailing)
+            return .diagonal(palette.accent.opacity(0.52), palette.hairline)
         }
     }
 }
 
-/// One-shot staggered opacity and vertical lift gated on storyInstant for zero idle frames
 private struct StoryEntrance: ViewModifier {
     let step: Int
     let shown: Bool
@@ -340,16 +324,8 @@ struct StoryHairline: View {
     }
 }
 
-extension StoryHairline {
-    init(axis: Axis = .horizontal, palette: StorySlidePalette) {
-        colour = palette.hairline
-        self.axis = axis
-    }
-}
-
-/// Reusable uppercase section kicker with an optional Material Symbol icon
 struct StoryKicker: View {
-    var icon: Icon? = nil
+    var icon: Icon?
     let text: LocalizedStringResource
     let colour: Color
 

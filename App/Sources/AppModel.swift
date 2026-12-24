@@ -107,7 +107,6 @@ final class AppModel {
     private(set) var blocked: [ArtistRef] = []
     /// Lookup index for `blocked`, so `isBlocked` is O(1)
     private(set) var blockedIndex = ArtistIndex()
-    /// Songs blocked, kept apart likewise
     private(set) var blockedSongs: [Card] = []
     /// Their IDs, so a row's check is a lookup
     private(set) var blockedSongIDs: Set<String> = []
@@ -121,21 +120,16 @@ final class AppModel {
     private(set) var hiddenTiles: [Card] = []
     /// Their IDs, so Home's filter is a lookup
     private(set) var hiddenFromSpeedDial: Set<String> = []
-    /// Explicit songs leave pages, kept apart likewise
     private(set) var hidesExplicit = false
     /// Whether artist pages lead with albums, kept apart likewise
     private(set) var albumsByArtist = false
-    /// Library's orders, kept apart likewise
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
-    /// Library's flipped lists, kept apart likewise
     private(set) var libraryReversed: Set<LibraryList> = []
     /// Playlists' and albums' song orders, kept apart likewise
     private(set) var listSorts: [ListSort] = []
     /// Keyed by playlist or album ID, so `listSort(on:)` is O(1)
     private(set) var listSortByID: [String: ListSort] = [:]
-    /// Layout of Library, kept apart likewise
     private(set) var libraryLayout = LibraryLayout.grid
-    /// Shows listed oldest first, kept apart likewise
     private(set) var oldestFirstShows: Set<String> = []
     /// Shows' pages leave out episodes listened to, kept apart likewise
     private(set) var hidesListened = false
@@ -240,16 +234,14 @@ final class AppModel {
     @ObservationIgnored private var radarRefresh: Task<Void, Never>?
     @ObservationIgnored private var radarFor = -1
     @ObservationIgnored private var radarRefreshedAt: (at: ContinuousClock.Instant, artistsAsked: Int)?
-    /// The widget's last song, its writes so far, and the seeks and song showings it has taken in
+    /// The widget's last song and its writes so far
     @ObservationIgnored var widgetShown: NowPlayingSnapshot?
     @ObservationIgnored var widgetWrites = 0
     @ObservationIgnored var widgetArtworkAllowed = false
     @ObservationIgnored var widgetNeedsRefresh = false
-    @ObservationIgnored var widgetSeeks = 0
-    @ObservationIgnored var widgetSong = 0
     @ObservationIgnored var widgetDebounce: Task<Void, Never>?
-    /// A seek the engine's clock may not show yet, and when it was seen
-    @ObservationIgnored var widgetSeek: (to: Double, at: ContinuousClock.Instant)?
+    /// For the widget and Discord, looser as they read once up to a quarter second after a seek
+    let seekHold = SeekHold(tolerance: 0.5)
     @ObservationIgnored var discordBackgroundTask = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored var discordSceneTask: Task<Void, Never>?
     @ObservationIgnored var discordControlTask: Task<Void, Never>?
@@ -270,14 +262,13 @@ final class AppModel {
         locals = .shared
         audio = AudioPlayer(proxy: Proxy.apply(to:))
         player = PlayerController(api: api, settings: settings, history: history, audio: audio)
-        theme = Theme(settings: settings.value, artworkAccent: nil, system: .dark)
+        theme = Theme(look: settings.value.look, accent: settings.value.accent, artworkAccent: nil, system: .dark)
         // Here, for the app's life: a view's task would end with a scene teardown, and the one-consumer stream with it.
-        Task { [weak self, toasts = player.toasts] in
-            for await message in toasts { self?.showToast("\(message)") }
+        Task { [toasts = player.toasts] in
+            for await message in toasts { showToast("\(message)") }
         }
-        Task { [weak self, skips = player.segmentSkips] in
+        Task { [skips = player.segmentSkips] in
             for await skipped in skips {
-                guard let self else { return }
                 showToast(skipped.category.skippedMessage, undo: skipped.undoable ? { [player] in player.undoSkip(skipped) } : nil)
             }
         }
@@ -308,9 +299,9 @@ final class AppModel {
         // Registered synchronously at launch so early song taps never miss pass renewal
         LyricsHub.useCheck { await PassCheck.run(.lyrics) }
         // Only Lossless puts a tap on a card, lyrics stay out of sight
-        Monochrome.useCheck { [weak self] in await PassCheck.run(.monochrome, over: self) } clear: { PassCheck.forget(.monochrome) }
+        Monochrome.useCheck { await PassCheck.run(.monochrome, over: self) } clear: { PassCheck.forget(.monochrome) }
         guard (try? await GoogleAuth.waitForUnlock()) != nil else { return }
-        Task { [weak self] in await self?.loadSettings() }
+        Task { await loadSettings() }
         let signedIn = await api.auth.isSignedIn
         if isSignedIn != signedIn { isSignedIn = signedIn }
         Task { [locals] in await locals.load() }
@@ -318,8 +309,8 @@ final class AppModel {
         accountGeneration += 1
         pageGeneration += 1
         // Read from here, once the sign-in is known, an answer that came before waits in the stream
-        Task { [weak self, lost = api.auth.signInLost] in
-            for await _ in lost { await self?.checkSignIn() }
+        Task { [lost = api.auth.signInLost] in
+            for await _ in lost { await checkSignIn() }
         }
         renewSignInWhenDue(after: Self.renewSignInAfter)
         let home = homeDeferred ? nil : warmHome()
@@ -359,10 +350,9 @@ final class AppModel {
     /// Retries stores that could not be read while locked at launch, skipping once unlocked and loaded
     func reloadLockedStoresIfNeeded() {
         guard needsLockedStoreRetry, UIApplication.shared.isProtectedDataAvailable, lockedStoreReload == nil else { return }
-        lockedStoreReload = Task { [weak self] in
-            guard let self else { return }
+        lockedStoreReload = Task {
             defer { lockedStoreReload = nil }
-            async let settingsLoad: Void = loadSettingsIfNeeded()
+            async let settingsLoad: Void = settings.isLoaded ? () : loadSettings()
             async let replayLoad: Void = player.replay.load()
             async let historyLoad: Void = history.load()
             async let filesLoad: Void = player.files.load()
@@ -377,10 +367,6 @@ final class AppModel {
                 needsLockedStoreRetry = false
             }
         }
-    }
-
-    private func loadSettingsIfNeeded() async {
-        if !settings.isLoaded { await loadSettings() }
     }
 
     /// Also on return, in case the phone was locked at launch.
@@ -406,8 +392,7 @@ final class AppModel {
 
     /// Runs only while signed in, so it rests signed out, and each account change rearms it
     private func renewSignInWhenDue(after delay: Duration = .zero) {
-        renewal?.cancel()
-        renewal = nil
+        renewal.take()?.cancel()
         guard isSignedIn else { return }
         renewal = Task { [api] in
             try? await Task.sleep(for: delay)
@@ -573,8 +558,8 @@ final class AppModel {
                 return recent + played.filter { !ids.contains($0.id) }
             }
             // Shown as each read finds some, as a first fill takes a while
-            let fresh = await api.refreshReleaseRadar(radar, library: library, sorts: librarySorts, heard: heard, at: .now) { found in
-                await MainActor.run { if generation == self.accountGeneration, self.releaseRadar != found { self.releaseRadar = found } }
+            let fresh = await api.refreshReleaseRadar(radar, library: library, sorts: librarySorts, heard: heard, at: .now) { @MainActor [self] found in
+                if generation == accountGeneration, releaseRadar != found { releaseRadar = found }
             }
             guard generation == accountGeneration else { return }
             if fresh.radar != radar { api.saveReleaseRadar(fresh.radar) }
@@ -616,7 +601,7 @@ final class AppModel {
 
     /// The artists saved within a day, aged by the file's date, read off the main actor
     @concurrent
-    private nonisolated static func savedLibraryArtists() async -> LibraryArtists? {
+    private static func savedLibraryArtists() async -> LibraryArtists? {
         guard let saved = FileStore.shared.modifiedAt(.libraryArtists), (0..<86_400).contains(Date.now.timeIntervalSince(saved)) else { return nil }
         return FileStore.shared.load(LibraryArtists.self, from: .libraryArtists)
     }
@@ -780,7 +765,7 @@ final class AppModel {
         // It may be another account's.
         if settings.value.account != nil { settings.value.account = nil }
         api.forgetSavedPages()
-        Spotlight.show([], in: .playlists)
+        Spotlight.showPlaylists([])
         dropPages()
         libraryArtistsChanged(songs: true)
         if libraryArtists != nil { libraryArtists = nil }
@@ -827,10 +812,10 @@ final class AppModel {
         toast = Toast(id: (toast?.id ?? 0) + 1, message: String(localized: message), undo: undo)
         toastEdit = nil
         toastTask?.cancel()
-        toastTask = Task { [weak self] in
+        toastTask = Task {
             try? await Task.sleep(for: Self.toastFor)
             guard !Task.isCancelled else { return }
-            self?.toast = nil
+            toast = nil
         }
     }
 
@@ -838,7 +823,7 @@ final class AppModel {
     func loadOrDismiss(_ dismiss: DismissAction, failure: (String) -> LocalizedStringResource, _ work: @MainActor () async throws -> Void) async {
         do {
             try await work()
-        } catch let error where !Task.isCancelled {
+        } catch where !Task.isCancelled {
             showToast(failure(sentence(for: error)))
             dismiss()
         } catch {}
@@ -860,37 +845,28 @@ final class AppModel {
                 self?.player.persistSession()
                 self?.keepTransferring(false)
             }
-        } else if !active, transferTime != .invalid {
-            UIApplication.shared.endBackgroundTask(transferTime)
-            transferTime = .invalid
+        } else if !active {
+            transferTime.end()
         }
     }
 
     /// Flushes any debounced Keychain cookie rotations under a short background assertion so iOS doesn't suspend mid-write
     func flushAuthInBackground() {
-        endAuthFlushTime()
+        authFlushTime.end()
         authFlushTime = UIApplication.shared.beginBackgroundTask(withName: "AuthFlush") { [weak self] in
-            self?.endAuthFlushTime()
+            self?.authFlushTime.end()
         }
         let started = authFlushTime
-        Task { [weak self, api] in
+        Task { [api] in
             await api.auth.flush()
-            self?.endAuthFlushTime(matching: started)
+            authFlushTime.end(matching: started)
         }
-    }
-
-    private func endAuthFlushTime(matching expected: UIBackgroundTaskIdentifier? = nil) {
-        let current = authFlushTime
-        guard current != .invalid, expected == nil || current == expected else { return }
-        UIApplication.shared.endBackgroundTask(current)
-        authFlushTime = .invalid
     }
 
     /// Shrinks the artwork cache in the background, keeping the playing song's: after `trimArtworkAfter` while music
     /// plays, so a quick look elsewhere keeps Back's art, else at once, as a suspended app runs no timer.
     func hideArtwork(_ hidden: Bool) {
-        artworkTrim?.cancel()
-        artworkTrim = nil
+        artworkTrim.take()?.cancel()
         if !hidden {
             ImagePipeline.shared.setHidden(false)
             if widgetNeedsRefresh {
@@ -906,9 +882,9 @@ final class AppModel {
             // Free the warmed JS solver when backgrounded while paused
             YTMusic.evictSolver()
         } else {
-            artworkTrim = Task { [weak self] in
+            artworkTrim = Task {
                 try? await Task.sleep(for: Self.trimArtworkAfter)
-                guard let self, !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return }
                 ImagePipeline.shared.setHidden(true, keeping: player.current?.thumbnail)
             }
         }
@@ -937,6 +913,16 @@ final class AppModel {
         // Already on top: pushing again would only stack a copy.
         guard stack.routes.last != route else { return }
         stack.routes.append(route)
+    }
+}
+
+extension UIBackgroundTaskIdentifier {
+    /// Safe to call twice, and with `expected` a late finish never ends a newer task
+    mutating func end(matching expected: Self? = nil) {
+        let current = self
+        guard current != .invalid, expected == nil || current == expected else { return }
+        self = .invalid
+        UIApplication.shared.endBackgroundTask(current)
     }
 }
 

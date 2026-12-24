@@ -3,8 +3,8 @@ import YTMCore
 
 /// The artwork's colours in place, like a blurred copy without the cost
 struct ArtworkMesh: View {
-    private static let edge = ArtworkPalette.meshEdge
-    private static let points = (0..<edge * edge).map { cell in
+    static let edge = ArtworkPalette.meshEdge
+    static let points = (0..<edge * edge).map { cell in
         SIMD2(Float(cell % edge), Float(cell / edge)) / Float(edge - 1)
     }
 

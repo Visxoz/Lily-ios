@@ -41,15 +41,9 @@ struct PageHeaderView: View {
     private static let bottomFadeNarrow = PageTint.fade(from: 0.7)
     private static let bottomFadeWide = PageTint.fade(from: 0.8)
 
-    /// The page samples its tint at this size (and a banner's width) too, so the decode is shared.
-    static func artEdge(_ header: PageHeader, topInset: CGFloat, wide: Bool) -> CGFloat {
-        header.banner ? Metrics.bannerHeight + topInset : Metrics.headerArt(wide: wide)
-    }
-
     /// Canonical banner decode height independent of top safe-area variations, so Search and Artist share one cached cover
     static func bannerPixelHeight(displayScale: CGFloat) -> Int {
-        let raw = max(Int(((Metrics.bannerHeight + 120) * displayScale).rounded(.up)), ImagePipeline.smallEdge)
-        return ImagePipeline.quantised(raw)
+        ImagePipeline.quantised(Int(((Metrics.bannerHeight + 120) * displayScale).rounded(.up)))
     }
 
     var body: some View {
@@ -69,11 +63,11 @@ struct PageHeaderView: View {
                         iconTile(icon)
                     } else if hasArt {
                         ArtworkView(
-                            url: header.thumbnail, size: Self.artEdge(header, topInset: topInset, wide: isWide), radius: 10,
+                            url: header.thumbnail, size: Metrics.headerArt(wide: isWide), radius: 10,
                             pixelEdge: ImagePipeline.playerEdge, shadow: (theme.shadowDeep, 28, 14)
                         )
                     }
-                    HeaderText(header: header, foreground: theme.text, secondary: theme.textSecondary, centred: hasArt) {}
+                    HeaderText(header: header, centred: hasArt) {}
                         .frame(maxWidth: .infinity, alignment: hasArt ? .center : .leading)
                 }
                 .padding(.horizontal, Metrics.pagePadding)
@@ -109,7 +103,7 @@ struct PageHeaderView: View {
     }
 
     private var banner: some View {
-        let height = Self.artEdge(header, topInset: topInset, wide: isWide)
+        let height = Metrics.bannerHeight + topInset
         return ZStack(alignment: .bottomLeading) {
             // Not loaded before the width, so no uncut decode lands in the cache
             ArtworkImage(
@@ -141,7 +135,7 @@ struct PageHeaderView: View {
                 .mask(isWide ? Self.bottomFadeWide : Self.bottomFadeNarrow)
                 .backgroundExtensionEffect(isEnabled: extendsBanner)
             // Subscribe beside the subscriber count, leaving the row below room for words
-            HeaderText(header: header, foreground: theme.text, secondary: theme.textSecondary) {
+            HeaderText(header: header) {
                 subscribe(small: true)
             }
             .padding(.horizontal, Metrics.pagePadding)
@@ -322,18 +316,18 @@ private nonisolated struct ActionsFit: Equatable {
 
 private struct HeaderText<Trailing: View>: View {
     let header: PageHeader
-    let foreground: Color
-    let secondary: Color
     /// Under centred artwork.
     var centred = false
     /// After the details, on their line.
     @ViewBuilder let trailing: Trailing
 
+    @Environment(\.theme) private var theme
+
     var body: some View {
         VStack(alignment: centred ? .center : .leading, spacing: 4) {
             if !header.label.isEmpty {
                 Text(header.label)
-                    .headerLabel(secondary)
+                    .headerLabel(theme.textSecondary)
             }
             Text(header.title)
                 .pageTitle(titleSize)
@@ -352,12 +346,12 @@ private struct HeaderText<Trailing: View>: View {
             }
         }
         .multilineTextAlignment(centred ? .center : .leading)
-        .foregroundStyle(foreground)
+        .foregroundStyle(theme.text)
     }
 
     @ViewBuilder private var details: some View {
         let subtitle = Text(header.subtitle).fontWeight(.bold)
-        let meta = Text(header.meta).foregroundStyle(secondary)
+        let meta = Text(header.meta).foregroundStyle(theme.textSecondary)
         switch (header.subtitle.isEmpty, header.meta.isEmpty) {
         case (false, false): Text(joining: [subtitle, Text(verbatim: "  •  "), meta])
         case (false, true): subtitle

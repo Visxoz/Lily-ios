@@ -83,19 +83,13 @@ extension AppModel {
         // Given back once the last send is answered, or on expiry, as iOS ends an app still holding on
         if heldTime == .invalid {
             heldTime = UIApplication.shared.beginBackgroundTask(withName: "Edits") { [weak self] in
-                self?.endHeldTime()
+                self?.heldTime.end()
             }
         }
         editSends[key] = (held.routes, Task {
             await held.send()
             editSends[key] = nil
-            if editSends.isEmpty { endHeldTime() }
+            if editSends.isEmpty { heldTime.end() }
         })
-    }
-
-    private func endHeldTime() {
-        guard heldTime != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(heldTime)
-        heldTime = .invalid
     }
 }

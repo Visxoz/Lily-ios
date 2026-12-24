@@ -45,7 +45,7 @@ struct PlayerOptions: View {
             .frame(minHeight: 44)
             // On the row, so a song loading with no stream doesn't close it
             .sheet(isPresented: $showsStats) {
-                StatsForNerdsSheet().preferredColorScheme(app.theme.colorScheme).cappedTypeSize()
+                StatsForNerdsSheet().sheetTheme(app.theme)
             }
         }
     }

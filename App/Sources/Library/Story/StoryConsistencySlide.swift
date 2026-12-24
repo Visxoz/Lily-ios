@@ -35,11 +35,9 @@ struct StoryConsistencySlide: View {
                 .accessibilityHidden(true)
                 .storyEntrance(step: 2, shown: shown)
 
-            if let footer = footerText {
-                footerPill(footer)
-                    .padding(.top, compact ? 10 : 16)
-                    .storyEntrance(step: 3, shown: shown)
-            }
+            footerPill(footerText)
+                .padding(.top, compact ? 10 : 16)
+                .storyEntrance(step: 3, shown: shown)
 
             Spacer(minLength: compact ? 4 : 8)
         }
@@ -191,15 +189,12 @@ struct StoryConsistencySlide: View {
         )
     }
 
-    private var footerText: LocalizedStringResource? {
-        if consistency.longestStreak >= 2, !consistency.bestWeekdayName.isEmpty {
+    private var footerText: LocalizedStringResource {
+        if consistency.longestStreak >= 2 {
             return "Top weekday: \(consistency.bestWeekdayName)"
         }
-        if consistency.longestStreak < 2, consistency.elapsedDays > 0 {
-            let share = Double(consistency.activeDays) / Double(consistency.elapsedDays)
-            return "Active \(StoryFormatting.percent(share)) of the year"
-        }
-        return nil
+        let share = Double(consistency.activeDays) / Double(consistency.elapsedDays)
+        return "Active \(StoryFormatting.percent(share)) of the year"
     }
 }
 
@@ -227,7 +222,7 @@ private struct AcousticPulseBars: View {
         let revealed = instant || shown
         GeometryReader { proxy in
             Canvas { context, size in
-                guard size.width > 0, size.height > 0, !weeks.isEmpty else { return }
+                guard size.width > 0, size.height > 0 else { return }
                 let key = PulseKey(size: size, weeks: weeks, streakRange: streakRange)
                 draw(cache.resolve(key) { BakedPulsePaths.build($0) }, in: &context)
             }
@@ -242,34 +237,19 @@ private struct AcousticPulseBars: View {
         let top = CGPoint(x: 0, y: paths.topY)
         let base = CGPoint(x: 0, y: paths.baselineY)
 
-        if !paths.streakRibbon.isEmpty {
-            let ribbon = Gradient(colors: [palette.glowColour.opacity(0.30), palette.accent.opacity(0.14), palette.secondaryAccent.opacity(0.04)])
-            context.fill(paths.streakRibbon, with: .linearGradient(ribbon, startPoint: top, endPoint: base))
-        }
-        if !paths.baseline.isEmpty {
-            context.stroke(paths.baseline, with: .color(palette.hairline), lineWidth: 0.5)
-        }
-        if !paths.quietTicks.isEmpty {
-            context.fill(paths.quietTicks, with: .color(palette.barTrack))
-        }
-        for index in paths.levelPaths.indices where !paths.levelPaths[index].isEmpty {
-            let alpha = Self.levelOpacities[index]
+        let ribbon = Gradient(colors: [palette.glowColour.opacity(0.30), palette.accent.opacity(0.14), palette.secondaryAccent.opacity(0.04)])
+        context.fill(paths.streakRibbon, with: .linearGradient(ribbon, startPoint: top, endPoint: base))
+        context.stroke(paths.baseline, with: .color(palette.hairline), lineWidth: 0.5)
+        context.fill(paths.quietTicks, with: .color(palette.barTrack))
+        for (path, alpha) in zip(paths.levelPaths, Self.levelOpacities) {
             let fill = Gradient(colors: [palette.accent.opacity(alpha), palette.secondaryAccent.opacity(alpha * 0.86)])
-            context.fill(paths.levelPaths[index], with: .linearGradient(fill, startPoint: top, endPoint: base))
+            context.fill(path, with: .linearGradient(fill, startPoint: top, endPoint: base))
         }
-        if !paths.streakGlow.isEmpty {
-            context.fill(paths.streakGlow, with: .color(palette.glowColour.opacity(0.28)))
-        }
-        if !paths.streakBars.isEmpty {
-            let streakFill = Gradient(colors: [palette.theme.onColour.opacity(0.95), palette.accent, palette.secondaryAccent])
-            context.fill(paths.streakBars, with: .linearGradient(streakFill, startPoint: top, endPoint: base))
-        }
-        if !paths.bracket.isEmpty {
-            context.stroke(paths.bracket, with: .color(palette.accent), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-        }
-        if !paths.bracketDots.isEmpty {
-            context.fill(paths.bracketDots, with: .color(palette.theme.onColour.opacity(0.92)))
-        }
+        context.fill(paths.streakGlow, with: .color(palette.glowColour.opacity(0.28)))
+        let streakFill = Gradient(colors: [palette.theme.onColour.opacity(0.95), palette.accent, palette.secondaryAccent])
+        context.fill(paths.streakBars, with: .linearGradient(streakFill, startPoint: top, endPoint: base))
+        context.stroke(paths.bracket, with: .color(palette.accent), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        context.fill(paths.bracketDots, with: .color(palette.theme.onColour.opacity(0.92)))
     }
 }
 
@@ -288,11 +268,10 @@ private struct BakedPulsePaths {
 
     static func build(_ key: PulseKey) -> BakedPulsePaths {
         let (size, weeks, streakRange) = (key.size, key.weeks, key.streakRange)
-        let count = max(weeks.count, 1)
         let topInset: CGFloat = 18
         let baselineY = size.height - 6
         let maxBarHeight = max(12, baselineY - topInset - 4)
-        let slotWidth = size.width / CGFloat(count)
+        let slotWidth = size.width / CGFloat(weeks.count)
         let barWidth = max(2.0, slotWidth - min(max(1.4, slotWidth * 0.34), 3.0))
 
         var quietTicks = Path()
@@ -300,8 +279,7 @@ private struct BakedPulsePaths {
         var streakGlow = Path()
         var streakBars = Path()
 
-        for index in 0..<weeks.count {
-            let raw = min(max(weeks[index], 0), 1)
+        for (index, raw) in weeks.enumerated() {
             let x = CGFloat(index) * slotWidth + (slotWidth - barWidth) / 2
             let isStreak = streakRange?.contains(index) ?? false
             if raw <= 0.01, !isStreak {
@@ -335,11 +313,9 @@ private struct BakedPulsePaths {
         var streakRibbon = Path()
         var bracket = Path()
         var bracketDots = Path()
-        if let range = streakRange, !weeks.isEmpty {
-            let lower = max(0, min(range.lowerBound, count - 1))
-            let upper = max(lower, min(range.upperBound, count - 1))
-            let rawLeft = CGFloat(lower) * slotWidth + (slotWidth - barWidth) / 2
-            let rawRight = CGFloat(upper) * slotWidth + (slotWidth + barWidth) / 2
+        if let streakRange {
+            let rawLeft = CGFloat(streakRange.lowerBound) * slotWidth + (slotWidth - barWidth) / 2
+            let rawRight = CGFloat(streakRange.upperBound) * slotWidth + (slotWidth + barWidth) / 2
             let centreX = (rawLeft + rawRight) / 2
             let span = max(rawRight - rawLeft, max(12, barWidth * 3))
             let left = max(1, min(centreX - span / 2, size.width - span - 1))

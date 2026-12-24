@@ -25,17 +25,7 @@ struct DiscordPreviewCard: View {
         let track = liveTrack ?? Self.sampleTrack
         let isSample = liveTrack == nil
         let settings = app.settings.value
-        // Always build a filled preview even while Rich Presence is still turned off
-        let previewPreferences = DiscordPreferences(
-            enabled: true,
-            displayStyle: settings.discordDisplay,
-            showWhenPaused: settings.discordShowWhenPaused,
-            showButton: settings.discordShowButton,
-            hideEpisodes: settings.discordHideEpisodes,
-            status: settings.discordStatus,
-            appName: settings.discordAppName
-        )
-        let preview = DiscordActivity.preview(for: track, preferences: previewPreferences)
+        let preview = DiscordActivity.preview(for: track, preferences: DiscordPreferences(settings: settings))
         let badge = badgeText(for: track, isSample: isSample, settings: settings)
 
         VStack(alignment: .leading, spacing: 12) {
@@ -76,11 +66,11 @@ struct DiscordPreviewCard: View {
                             .foregroundStyle(theme.textDim)
                             .lineLimit(1)
                     }
-                    if preview.showsTimestamps, track.duration > 0 {
+                    if preview.showsTimestamps {
                         DiscordPreviewProgress(
                             duration: track.duration,
                             position: track.position,
-                            isLivePlaying: !isSample && track.isPlaying
+                            isLivePlaying: !isSample
                         )
                         .padding(.top, 4)
                     }
@@ -146,13 +136,13 @@ private struct DiscordPreviewProgress: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1, paused: !isLivePlaying || scenePhase != .active)) { _ in
-            bar(at: isLivePlaying ? app.peekPlaybackTime() : position)
+            bar(at: isLivePlaying ? app.currentPlaybackTime() : position)
         }
     }
 
     private func bar(at seconds: Double) -> some View {
         let clamped = min(max(seconds, 0), duration)
-        let fraction = duration > 0 ? clamped / duration : 0
+        let fraction = clamped / duration
         return HStack(spacing: 8) {
             Text(Formatting.duration(Int(clamped)))
                 .monospacedDigit()
@@ -162,7 +152,7 @@ private struct DiscordPreviewProgress: View {
                     Capsule().fill(theme.divider)
                     Capsule()
                         .fill(theme.text)
-                        .frame(width: max(proxy.size.width * fraction, 0))
+                        .frame(width: proxy.size.width * fraction)
                 }
             }
             .frame(height: 3)

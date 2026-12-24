@@ -19,7 +19,7 @@ nonisolated enum TimedRows: Equatable {
         !remote && (loop?.lowerBound ?? .infinity) >= cutoff
     }
 
-    func wait(after index: Int?, at time: Double, speed: Double, checking: Bool, automix: Bool = false, duration: TimeInterval = 0) -> Double? {
+    func wait(after index: Int?, at time: Double, speed: Double, checking: Bool, automix: Bool, duration: TimeInterval) -> Double? {
         let next = (index ?? -1) + 1
         let start: Double?
         let recheck: Double
@@ -33,15 +33,14 @@ nonisolated enum TimedRows: Equatable {
         }
         // Once the last row lights only a seek, a loop or a new play can change it
         guard let start, start.isFinite else { return checking ? 0.5 : nil }
-        let rate = max(speed, 0.25)
-        let remaining = max((start - time) / rate, 0.008)
+        let remaining = max((start - time) / speed, 0.008)
         // Automix only shifts playback rate inside intro (up to 30 s) and outro (last 35 s) blend windows, so the middle sleeps event-driven
         let inBlend = automix && (time < 32 || (duration > 0 && duration - time < 35))
         if checking || inBlend { return min(remaining, recheck) }
         // Check the audio clock again just before the change to catch any drift over a long chapter
         var delay = remaining > 0.5 ? min(remaining - 0.125, 60) : remaining
         if automix, duration > 0 {
-            let untilOutro = (duration - 35 - time) / rate
+            let untilOutro = (duration - 35 - time) / speed
             delay = min(delay, max(untilOutro, 0.008))
         }
         return delay
