@@ -3,17 +3,22 @@ import Testing
 @testable import YTMAudio
 
 struct AutomixLandingTests {
-    private let rate = Fixtures.rate
+    let rate = Fixtures.rate
 
-    private func window(
-        bpm: Double = 120, bar: Double = 0, fade: Double = 0, build: Double = 0,
-        words: [Range<Double>] = [], phrases: [Double] = [], bass: Bool = false
+    /// A window as kept on disk, `seconds` long, its beat at `bpm` with the first downbeat `bar` seconds in
+    func window(
+        bpm: Double? = 120, bar: Double = 0, barred: Bool = true, fade: Double = 0, build: Double = 0,
+        words: [Range<Double>] = [], phrases: [Double] = [], bass: Bool = false, seconds: Double = 30
     ) throws -> Automix.Analysis {
-        let json = #"{"frames":\#(Int(30 * rate)),"bass":\#(bass),"outro":\#(fade * rate),"build":\#(build * rate),"endsLoud":false}"#
+        let json = #"{"frames":\#(Int(seconds * rate)),"bass":\#(bass),"outro":\#(fade * rate),"build":\#(build * rate),"endsLoud":false}"#
         var window = try JSONDecoder().decode(Automix.Analysis.self, from: Data(json.utf8))
-        let period = 60 * rate / bpm, downbeat = bar * rate
-        window.beats = Automix.Beats(period: period, first: downbeat.truncatingRemainder(dividingBy: period), downbeat: downbeat)
-        window.cues = MusicCues(seconds: 30, vocals: words, bass: [], drums: [], phrases: phrases, confidentOpening: true)
+        if let bpm {
+            let period = 60 * rate / bpm, downbeat = bar * rate
+            window.beats = Automix.Beats(
+                period: period, first: downbeat.truncatingRemainder(dividingBy: period), downbeat: barred ? downbeat : nil
+            )
+        }
+        window.cues = MusicCues(seconds: seconds, vocals: words, bass: [], drums: [], phrases: phrases, confidentOpening: true)
         window.voice = window.cues?.voice(rate: rate, frames: window.frames)
         return window
     }
@@ -356,7 +361,7 @@ struct AutomixLandingTests {
         let aim = Int(Automix.blendSeconds * rate)
         #expect(plan(tail, intro, voices: Automix.Voices(last: 3 * rate, quietTail: 3 * rate)).frames == aim)
         let tight = Automix.Voices(last: 2 * rate, first: 10 * rate, quietTail: 2 * rate)
-        #expect(plan(tail, intro, voices: tight).frames == aim)
+        #expect(plan(tail, intro, voices: tight).frames == Int(6 * rate))
         #expect(Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(6 * rate), voices: clear).frames == Int(6 * rate))
     }
 
@@ -439,7 +444,6 @@ struct AutomixLandingTests {
 
     @Test func protectsOpeningLyricsAndPartialScansWithoutTrimmingAnUnknownEnding() throws {
         var tail = try window(fade: 8)
-        tail.beats = nil
         tail.cues = nil
         tail.voice = nil
         tail.energy = Data(repeating: 200, count: 92) + Data(repeating: 80, count: 28)

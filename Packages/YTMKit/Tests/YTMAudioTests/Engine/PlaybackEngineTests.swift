@@ -128,6 +128,63 @@ struct PlaybackEngineTests {
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
 
+    @Test func automixesAcrossATempoGapByDroppingOnTheBeat() async throws {
+        // Clicks at 120 BPM fading out over their last 10 s into clicks at 160, a 4:3 gap no clock meets
+        let fading = clicks(120, seconds: 40).enumerated().map { frame, sample in
+            sample * pow(10, -2 * Float(max(frame - 1_440_000, 0)) / 480_000)
+        }
+        let files = ["one": try Fixtures.opusWebM(fading), "two": try Fixtures.opusWebM(clicks(160, seconds: 30))]
+        let playback = OfflinePlayback(files: files)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files)
+        playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
+        playback.engine.send { $0.setNext(two, .automix, session: 1) }
+        var output: [Float] = []
+        for _ in 0..<380 {
+            guard await playback.state({ $0.plan == nil }) else { break }
+            output += await playback.render(seconds: 0.1)
+        }
+        struct Planned: Sendable {
+            let start: Int, length: Int, end: Int, opening: Int
+            let tail: Automix.Analysis, intro: Automix.Analysis
+        }
+        let planned = await playback.state { engine -> Planned? in
+            guard let plan = engine.plan, let tail = engine.producing?.analyses.tail, let next = engine.next,
+                  let intro = next.analyses.intro else { return nil }
+            return Planned(
+                start: Int(plan.start), length: Int(plan.length), end: Int(tail.end), opening: Int(next.position),
+                tail: tail.analysis, intro: intro
+            )
+        }
+        let plan = try #require(planned, "a plan")
+        let rate = Fixtures.rate
+        let voices = Automix.Voices(
+            Sung(), tail: plan.tail, intro: plan.intro, tailEnd: Double(plan.end) / rate, introStart: Double(plan.opening) / rate, rate: rate
+        )
+        let mix = Automix.plan(tail: plan.tail, intro: plan.intro, rate: rate, room: Int(30 * rate), voices: voices)
+        guard case .drop(let at, _) = mix.style else {
+            Issue.record("expected a drop, \(mix)")
+            return
+        }
+        #expect(plan.start == plan.end - plan.tail.frames + mix.start && plan.length == mix.frames, "the planner's drop, \(mix)")
+        #expect(plan.start + plan.length == plan.end, "nothing of the outgoing skipped")
+        // Into the lead-in, the incoming is the one heard
+        let mid = plan.start + max(at / 2, 480) + playback.held
+        if mid > output.count { output += await playback.render(seconds: Double(mid - output.count) / rate) }
+        #expect(await playback.state { $0.heard?.item.id == "two" && $0.fade != nil }, "mid lead-in")
+        for _ in 0..<150 {
+            guard !playback.events.contains(.finished) else { break }
+            output += await playback.render(seconds: 1)
+        }
+        let heard = Array(output.dropFirst(playback.held))
+        let outgoing = try DecodableFile("one", in: files).decode()
+        let incoming = try DecodableFile("two", in: files).decode()
+        expectSame(heard[480..<plan.start], outgoing[480...], "the first item whole up to the drop")
+        let after = incoming[(incoming.leadingSound + plan.length)...]
+        expectSame(heard[(plan.start + plan.length)...].prefix(48_000), after, "then the second whole")
+        #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
+    }
+
     @Test func automixesOverAFadeOutEndingWhereItsSoundDoes() async throws {
         // 40 dB down over the last 10 s of 20, then a second of silence, which is cut.
         let noise = Fixtures.noise(frames: 960_000, seed: 3)

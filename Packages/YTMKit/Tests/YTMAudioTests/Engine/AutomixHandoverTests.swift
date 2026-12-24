@@ -2,27 +2,7 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
-struct AutomixHandoverTests {
-    private let rate = Fixtures.rate
-
-    /// A window as kept on disk, `seconds` long, its beat at `bpm` with the first downbeat `bar` seconds in
-    private func window(
-        bpm: Double? = 120, bar: Double = 0, barred: Bool = true, fade: Double = 0, build: Double = 0,
-        words: [Range<Double>] = [], seconds: Double = 30
-    ) throws -> Automix.Analysis {
-        let json = #"{"frames":\#(Int(seconds * rate)),"bass":false,"outro":\#(fade * rate),"build":\#(build * rate),"endsLoud":false}"#
-        var window = try JSONDecoder().decode(Automix.Analysis.self, from: Data(json.utf8))
-        if let bpm {
-            let (period, downbeat) = (60 * rate / bpm, bar * rate)
-            window.beats = Automix.Beats(
-                period: period, first: downbeat.truncatingRemainder(dividingBy: period), downbeat: barred ? downbeat : nil
-            )
-        }
-        window.cues = MusicCues(seconds: seconds, vocals: words, bass: [], drums: [], phrases: [], confidentOpening: true)
-        window.voice = window.cues?.voice(rate: rate, frames: window.frames)
-        return window
-    }
-
+extension AutomixLandingTests {
     private func plan(_ tail: Automix.Analysis, _ intro: Automix.Analysis, room: Double = 30) -> (mix: Automix.Mix, voices: Automix.Voices) {
         let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: Double(tail.frames) / rate, introStart: 0, rate: rate)
         return (Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(room * rate), voices: voices), voices)
@@ -68,6 +48,16 @@ struct AutomixHandoverTests {
         #expect(Double(tail.frames - drop.frame) <= (try #require(voices.quietTail)), "past the last word")
     }
 
+    @Test func givesUpADownbeatThatLeavesASliverForABeat() throws {
+        let intro = try window(bpm: 160)
+        // The last downbeat 0.3 s from the end and the one before it sung over, so the beat 1.8 s from the end
+        let (sliver, _) = plan(try window(bar: 1.7, words: [20..<27.8]), intro)
+        #expect(near(landing(sliver)?.frame, 28.2), "\(sliver)")
+        // One 1.1 s from the end is kept, though a beat would leave 1.6 s
+        let (kept, _) = plan(try window(bar: 0.9, words: [20..<28.3]), intro)
+        #expect(near(landing(kept)?.frame, 28.9), "\(kept)")
+    }
+
     @Test func bringsASungOpeningUpUnderTheOutgoingsLastBar() throws {
         let tail = try window(words: [18..<26])
         let (mix, voices) = plan(tail, try window(bpm: 160, bar: 1, words: [0..<3]))
@@ -77,6 +67,37 @@ struct AutomixHandoverTests {
         // The opening word is heard from the lead-in's start, so that too follows the outgoing's last
         #expect(Double(tail.frames - mix.start) <= (try #require(voices.quietTail)), "\(mix)")
         #expect(try #require(voices.singing).clash(start: Double(mix.start), frames: Double(mix.frames), decks: nil) == false)
+    }
+
+    @Test func keepsAWordInTheLeadInAfterTheOutgoingsLast() throws {
+        // Sung until 2.5 s before the end, so a lead-in of a second starts there and lands on the beat after
+        let sung = try window(words: [18..<27.5])
+        let (pickup, _) = plan(sung, try window(bpm: 160, bar: 1, words: [0..<3]))
+        #expect(near(pickup.start, 27.5) && near(landing(pickup)?.frame, 28.5), "\(pickup)")
+        // A first word 0.6 s into a lead-in of 1.5 s, the last 2.1 s from the end
+        let tail = try window(words: [20..<27.9])
+        let (mix, voices) = plan(tail, try window(bpm: 90, bar: 1.5, words: [0.6..<3]))
+        let drop = try #require(landing(mix), "\(mix)")
+        #expect(!voices.pickup && near(drop.at, 1.5) && near(drop.frame, 29), "\(mix)")
+        #expect(Double(mix.start) + 0.6 * rate >= Double(tail.frames) - (try #require(voices.quietTail)), "\(mix)")
+    }
+
+    @Test func startsTheIncomingSoonerWhereTheLastWordLeavesACut() throws {
+        // Sung until 0.7 s before the end, so the last beat alone is washed
+        let tail = try window(words: [20..<29.3])
+        // A bar of the incoming's own plays under the last words, its second downbeat on that beat
+        let (barred, _) = plan(tail, try window(bpm: 160))
+        let second = try #require(landing(barred), "\(barred)")
+        #expect(near(second.at, 1.5) && second.rise == second.at && near(second.frame, 29.5), "\(barred)")
+        // With no beat it comes up over the outgoing's last bar
+        let (beatless, _) = plan(tail, try window(bpm: nil))
+        #expect(near(landing(beatless)?.at, 2) && near(landing(beatless)?.frame, 29.5), "\(beatless)")
+        // No sooner than keeps its first word after the outgoing's last
+        for intro in [try window(bpm: 160, words: [1..<3]), try window(bpm: nil, words: [1..<3]), try window(bpm: 160, words: [0..<3])] {
+            let (mix, _) = plan(tail, intro)
+            let first = intro.cues?.opensWithSinging == true ? 0 : rate
+            #expect(near(landing(mix)?.frame, 29.5) && Double(mix.start) + first >= 29.3 * rate - 1, "\(mix)")
+        }
     }
 
     @Test func keepsTheOldHandoverWhereTheOutgoingIsSungToItsLastBeat() throws {
@@ -97,6 +118,9 @@ struct AutomixHandoverTests {
         tail.energy = Data(repeating: 200, count: 80) + Data(repeating: 170, count: 40)
         let faded = try #require(landing(plan(tail, try window(bpm: 160)).mix))
         #expect(near(faded.frame, 20))
+        // With no levels yet, over all of the fade the room holds
+        tail.energy = nil
+        #expect(near(landing(plan(tail, try window(bpm: 160)).mix)?.frame, 18))
         // A build of 7 s after a lead-in of half a second, so the downbeat 8 s from the end
         var (loud, quiet) = (try window(), try window(bpm: 160, bar: 0.5, build: 7))
         let (built, _) = plan(loud, quiet)
