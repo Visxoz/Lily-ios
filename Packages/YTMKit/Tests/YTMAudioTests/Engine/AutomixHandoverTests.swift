@@ -191,14 +191,16 @@ extension AutomixTests {
 
     @Test func dropsWithoutAClickAndRecoversFromBadInput() {
         let (frames, at, _) = dropped
-        // A cosine at full scale from its first frame, in the band that swaps
-        let signal = tone(100, frames: frames, phase: Float.pi / 2)
         let silence = [Float](repeating: 0, count: frames)
-        let step = { (out: [Float]) in zip(out, out.dropFirst()).map { abs($1 - $0) }.max() ?? 1 }
+        // The sharpest bend between three frames, which a 200 Hz tone's own curve keeps under 0.001
+        let bend = { (out: [Float]) in zip(zip(out, out.dropFirst()), out.dropFirst(2)).map { abs($1 - 2 * $0.1 + $0.0) }.max() ?? 1 }
         for style in [Automix.Style.drop(at: at, rise: at), .drop(at: at, rise: 4_800), .drop(at: 0, rise: 0)] {
-            #expect(step(mixedLeft(silence, signal, style: style)) < 0.03, "outgoing, \(style)")
-            if case .drop(at: 0, rise: _) = style { continue }
-            #expect(step(mixedLeft(signal, silence, style: style)) < 0.03, "incoming, \(style)")
+            // At full scale in the band that swaps, from wherever in its cycle the swap finds it
+            for (hz, turn) in [(100, 0), (100, 3), (100, 4), (100, 7), (200, 1), (200, 2), (200, 5), (200, 6)] as [(Float, Float)] {
+                let signal = tone(hz, frames: frames, phase: turn * .pi / 8)
+                #expect(bend(mixedLeft(silence, signal, style: style)) < 0.005, "outgoing at \(hz) Hz, \(style)")
+                #expect(bend(mixedLeft(signal, silence, style: style)) < 0.005, "incoming at \(hz) Hz, \(style)")
+            }
         }
         var bad = [Float](repeating: 0.25, count: 256)
         bad[10] = .nan

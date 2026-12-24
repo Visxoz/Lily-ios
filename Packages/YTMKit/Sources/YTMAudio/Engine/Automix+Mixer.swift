@@ -339,12 +339,42 @@ extension Automix {
             }
 
             private static let vectorChunk = 256
+            /// A chunk's inputs, incoming then outgoing, and its output, each left then right
+            private typealias Lanes = (
+                incL: UnsafePointer<Float>, incR: UnsafePointer<Float>, outgL: UnsafePointer<Float>, outgR: UnsafePointer<Float>,
+                outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>
+            )
 
             @inline(__always)
             private static func liftGains(_ fade: Float) -> (gain: Double, bandGain: Double) {
                 if fade <= 1 / maxBassLift { return (2, 2) }
                 let gain = Double(1 / fade).squareRoot()
                 return (gain, gain.squareRoot() * butterworthK)
+            }
+
+            /// Runs `body` on four chunks of stack scratch of the size given, then a chunk of zeros an ended side reads
+            @inline(__always)
+            private static func withScratch(
+                for slice: MixSlice, _ body: (_ base: UnsafeMutablePointer<Float>, _ chunk: Int, _ zeros: UnsafePointer<Float>) -> Void
+            ) {
+                let chunk = min(vectorChunk, slice.count)
+                let needsZero = slice.incoming == nil || slice.outgoing == nil
+                withUnsafeTemporaryAllocation(of: Float.self, capacity: (needsZero ? 5 : 4) * chunk) { scratch in
+                    guard let base = scratch.baseAddress else { return }
+                    let zeros = base + 4 * chunk
+                    if needsZero { vDSP_vclr(zeros, 1, vDSP_Length(chunk)) }
+                    body(base, chunk, UnsafePointer(zeros))
+                }
+            }
+
+            /// Both sides' channels and the output's from `start` frames into a slice, an ended side as `zeros`
+            @inline(__always)
+            private static func lanes(_ slice: MixSlice, from start: Int, zeros: UnsafePointer<Float>) -> Lanes {
+                (
+                    slice.incoming.map { $0.left + start } ?? zeros, slice.incoming.map { $0.right + start } ?? zeros,
+                    slice.outgoing.map { $0.left + start } ?? zeros, slice.outgoing.map { $0.right + start } ?? zeros,
+                    slice.outLeft + start, slice.outRight + start
+                )
             }
 
             /// Equal-power crossfade with a fixed-160 Hz 24 dB/oct Butterworth low-shelf bass trade, the deck holding the
@@ -358,14 +388,8 @@ extension Automix {
                 let length = max(trade.length, 1)
                 let invLength = 1 / Float(length)
                 let end = trade.at + length
-                let chunk = min(Self.vectorChunk, slice.count)
-                let needsZero = slice.incoming == nil || slice.outgoing == nil
-                withUnsafeTemporaryAllocation(of: Float.self, capacity: (needsZero ? 5 : 4) * chunk) { scratch in
-                    guard let base = scratch.baseAddress else { return }
+                Self.withScratch(for: slice) { base, chunk, zeros in
                     let (tBuf, riseBuf, fallBuf, outGainBuf) = (base, base + chunk, base + 2 * chunk, base + 3 * chunk)
-                    let zeroBuf = base + 4 * chunk
-                    if needsZero { vDSP_vclr(zeroBuf, 1, vDSP_Length(chunk)) }
-                    let zeroPtr = UnsafePointer(zeroBuf)
                     var start = 0
                     while start < slice.count {
                         let run = min(chunk, slice.count - start)
@@ -379,12 +403,7 @@ extension Automix {
                         let outGain = Self.applyRamp(
                             slice.gains.outgoing, offset: slice.offset + start, from: fallBuf, into: outGainBuf, count: run
                         )
-                        let incL = slice.incoming.map { $0.left + start } ?? zeroPtr
-                        let incR = slice.incoming.map { $0.right + start } ?? zeroPtr
-                        let outgL = slice.outgoing.map { $0.left + start } ?? zeroPtr
-                        let outgR = slice.outgoing.map { $0.right + start } ?? zeroPtr
-                        let outL = slice.outLeft + start
-                        let outR = slice.outRight + start
+                        let (incL, incR, outgL, outgR, outL, outR) = Self.lanes(slice, from: start, zeros: zeros)
                         let chunkFrame = slice.position + start
                         let preEnd = max(0, min(run, trade.at - chunkFrame))
                         let midEnd = max(preEnd, min(run, end - chunkFrame))
@@ -610,27 +629,21 @@ extension Automix {
                 incomingSweep.flush()
             }
 
-            /// The incoming rises under the dry outgoing with its bass held back, up within `rise` frames so a sung
-            /// opening's first word is heard, and is whole from `landing`, where the outgoing gives up its bass over
-            /// a few milliseconds and the rest of it is low-passed and faded out by the last frame
+            /// The incoming rises under the dry outgoing with its bass held back, up within `rise` frames so a sung opening
+            /// is heard, and is whole from `landing`, where the outgoing gives up its bass and is low-passed away
             mutating func mixDrop(_ slice: MixSlice, at landing: Int, rise: Int) {
                 guard slice.count > 0 else { return }
                 let at = min(max(landing, 0), frames)
-                let rise = min(max(rise, 0), at)
                 // The bass swaps over the edge ending on the landing, so the incoming's first downbeat has it all
                 let open = max(min(Int(edge), frames / 2), 1)
                 let swapStart = max(at - open, 0)
                 let swapEnd = swapStart + open
                 let invOpen = 1 / Float(open)
-                let (riseStep, washStep) = (1 / Float(max(rise, 1)), 1 / Float(max(frames - at, 1)))
-                let chunk = min(Self.vectorChunk, slice.count)
-                let needsZero = slice.incoming == nil || slice.outgoing == nil
-                withUnsafeTemporaryAllocation(of: Float.self, capacity: (needsZero ? 5 : 4) * chunk) { scratch in
-                    guard let base = scratch.baseAddress else { return }
+                // Never up faster than the swap, so an incoming with no lead-in starts without a click
+                let rise = max(min(rise, at), open)
+                let (riseStep, washStep) = (1 / Float(rise), 1 / Float(max(frames - at, 1)))
+                Self.withScratch(for: slice) { base, chunk, zeros in
                     let (tBuf, riseBuf, fallBuf, spare) = (base, base + chunk, base + 2 * chunk, base + 3 * chunk)
-                    let zeroBuf = base + 4 * chunk
-                    if needsZero { vDSP_vclr(zeroBuf, 1, vDSP_Length(chunk)) }
-                    let zeroPtr = UnsafePointer(zeroBuf)
                     var one: Float = 1
                     var start = 0
                     while start < slice.count {
@@ -656,12 +669,7 @@ extension Automix {
                         let outGain = Self.applyRamp(
                             slice.gains.outgoing, offset: slice.offset + start, from: fallBuf, into: fallBuf, count: run
                         )
-                        let incL = slice.incoming.map { $0.left + start } ?? zeroPtr
-                        let incR = slice.incoming.map { $0.right + start } ?? zeroPtr
-                        let outgL = slice.outgoing.map { $0.left + start } ?? zeroPtr
-                        let outgR = slice.outgoing.map { $0.right + start } ?? zeroPtr
-                        let outL = slice.outLeft + start
-                        let outR = slice.outRight + start
+                        let (incL, incR, outgL, outgR, outL, outR) = Self.lanes(slice, from: start, zeros: zeros)
                         let preEnd = max(0, min(run, swapStart - chunkFrame))
                         let midEnd = max(preEnd, min(run, swapEnd - chunkFrame))
                         for j in 0..<preEnd {
@@ -671,11 +679,15 @@ extension Automix {
                             outR[j] = sum.y
                         }
                         for j in preEnd..<midEnd {
-                            // Linear, so in-phase kicks still sum to one through the swap, the low-pass eased in as it warms
-                            let s = ease(Float(chunkFrame + j - swapStart) * invOpen)
-                            let new = incomingBass.shelf(Pair(incL[j], incR[j]), bass: Double(s))
-                            let old = outgoingBass.shelf(Pair(outgL[j], outgR[j]), bass: Double(1 - s))
-                            let washed = old + (wash(old, frame: chunkFrame + j, from: at, step: washStep) - old) * s
+                            // Shares summing to one, so in-phase kicks hold through the swap, as fourth powers since the
+                            // shelf takes their fourth root and would step off zero
+                            let s = Double(ease(Float(chunkFrame + j - swapStart) * invOpen))
+                            let (up, down) = ((s * s) * (s * s), ((1 - s) * (1 - s)) * ((1 - s) * (1 - s)))
+                            let share = up / (up + down)
+                            let new = incomingBass.shelf(Pair(incL[j], incR[j]), bass: share)
+                            let old = outgoingBass.shelf(Pair(outgL[j], outgR[j]), bass: down / (up + down))
+                            // The low-pass eased in as it warms
+                            let washed = old + (wash(old, frame: chunkFrame + j, from: at, step: washStep) - old) * Float(share)
                             let sum = new * incGain[j] + washed * outGain[j]
                             outL[j] = sum.x
                             outR[j] = sum.y
