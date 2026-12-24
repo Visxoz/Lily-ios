@@ -43,6 +43,9 @@ public struct BackupData: Codable, Sendable {
     public func restore(player: PlayerController, locals store: LocalLibraryStore) {
         if let locals { store.restore(locals) }
         if let lyrics {
+            // Kept copies don't say which pick they came from, so those whose pick changes go
+            let kept = player.downloads.lyrics
+            kept.remove(Array(kept.saved.union(kept.asked).filter { player.lyricsPicks[$0].untimed != lyrics[$0].untimed }))
             player.lyricsPicks = lyrics
             player.lyricsPicksLoaded = true
             player.saveLyricsPicks()

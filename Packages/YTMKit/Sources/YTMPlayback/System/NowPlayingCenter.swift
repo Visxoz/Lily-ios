@@ -190,7 +190,6 @@ import AppKit
         published = nil
         metadataDirty = false
         player?.motionClip = nil
-        setRating(.none, enabled: false)
         guard publishToSystem else { return }
         info.nowPlayingInfo = nil
         info.playbackState = .stopped

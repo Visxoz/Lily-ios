@@ -696,9 +696,10 @@ public struct MotionClip: Sendable {
     }
 
     /// Captures the settings and account now, so the work can run again off the main actor. `lossless` false for a
-    /// guess, so Monochrome is sent only songs played or up next; `youtube` is a guess's kept stream for it to better
+    /// guess, so Monochrome is sent only songs played or up next; `youtube` is a guess's stream for it to better
     func resolver(
-        for track: Track, counting: Bool = true, lossless: Bool = true, youtube kept: ResolvedStream? = nil
+        for track: Track, counting: Bool = true, lossless: Bool = true,
+        youtube guessed: (@Sendable () async throws -> ResolvedStream)? = nil
     ) -> @Sendable () async throws -> ResolvedStream {
         let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)
         let (videoId, upload, video) = (track.id, track.isUpload, track.isVideo)
@@ -713,7 +714,7 @@ public struct MotionClip: Sendable {
             )
         }
         // Uploads play only signed in, so signed out the chooser refuses one before its cached copy could play
-        let youtube: @Sendable () async throws -> ResolvedStream = if let kept { { kept } } else if upload && !signedIn { resolve } else {
+        let youtube: @Sendable () async throws -> ResolvedStream = if let guessed { guessed } else if upload && !signedIn { resolve } else {
             cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy, resolve)
         }
         // Not on the free retry, which follows a lossless copy failing
@@ -773,8 +774,9 @@ public struct MotionClip: Sendable {
     }
 
     /// A guess's stream, resolved without asking Monochrome, when Lossless wants it asked now the song's wanted
-    func guessedStream(_ prefetched: StreamPrefetcher.Prefetched?) -> ResolvedStream? {
-        prefetched.flatMap { $0.guessed && losslessWanted ? $0.stream : nil }
+    func guessedStream(_ prefetched: StreamPrefetcher.Prefetched?) -> (@Sendable () async throws -> ResolvedStream)? {
+        guard let prefetched, prefetched.guessed, losslessWanted else { return nil }
+        return { prefetched.stream }
     }
 
     /// The user's file, else a download, plays even online until it fails to play, then the song streams

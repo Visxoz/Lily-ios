@@ -270,6 +270,30 @@ struct ReplayTests {
         #expect(try await reread(directory) == json(replay.stats))
     }
 
+    @Test func oldDayNumbersAreRepairedOnLoadAndRestoreThenSavedWhole() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-replay-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = try #require(ReplayStats.dayNumber(year: 2026, month: 11, day: 1, calendar: .autoupdatingCurrent))
+        let file = """
+        {"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 2, "seconds": 720}}, "days": [600, 120]}],
+         "tracks": {"a": {"title": "Song a"}}, "batch": "\(UUID().uuidString)",
+         "daily": [{"key": \(first + 2), "songs": {"a": {"plays": 1, "seconds": 120}}, "total": {"plays": 1, "seconds": 120}},
+                   {"key": \(first + 1), "songs": {"a": {"plays": 1, "seconds": 600}}, "total": {"plays": 1, "seconds": 600}}]}
+        """
+        let old = try JSONDecoder().decode(ReplayStats.self, from: Data(file.utf8))
+        let store = FileStore(directory: directory)
+        store.save(old, to: .replay)
+        let replay = ReplayStore(store: store)
+        await replay.load()
+        #expect(replay.stats.daily.map(\.key) == [first + 1, first])
+        replay.add(song("b"), plays: 1, seconds: 60, startedAt: .now)
+        replay.saveNow()
+        #expect(!store.exists(.recentReplay), "never beside a file of old numbers")
+        #expect(try await reread(directory) == json(replay.stats))
+        replay.restore(old)
+        #expect(replay.stats.daily.map(\.key) == [first + 1, first])
+    }
+
     @Test func listensAreSavedWholeUntilTheirFileIsOnDisk() async throws {
         let directory = URL.temporaryDirectory.appending(path: "ytm-replay-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

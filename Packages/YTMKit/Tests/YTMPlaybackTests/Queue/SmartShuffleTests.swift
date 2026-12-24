@@ -71,6 +71,19 @@ struct SmartShuffleTests {
         #expect(!smart.fetching)
     }
 
+    @Test func anotherQueueAtTheSameRevisionKeepsItsOwnSongsOut() {
+        var smart = SmartShuffle()
+        var first = queue(20)
+        _ = smart.topUp(&first, recent: [], blocked: Blocked())
+        smart.reset()
+        var second = Queue<Track>(seed: 7)
+        second.set(items: (0..<20).map { song("b\($0)") }, start: 0, shuffle: false)
+        #expect(first.revision == second.revision)
+        _ = smart.topUp(&second, recent: [], blocked: Blocked())
+        let fresh = smart.receive([song("b5")], generation: smart.generation, blocked: Blocked())
+        #expect(!fresh, "already in the new queue")
+    }
+
     @Test func tracksTriedSeedsSoExhaustedSeedsAreNotRefetched() {
         var smart = SmartShuffle()
         var queue = queue(5)

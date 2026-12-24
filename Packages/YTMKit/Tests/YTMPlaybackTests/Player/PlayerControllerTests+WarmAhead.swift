@@ -18,6 +18,23 @@ extension PlayerControllerTests {
         #expect(rig.music.calls.filter { $0 == "stream x" }.count == 1)
     }
 
+    @Test func aGuessStillResolvingIsTakenForMonochromeToBetterOnlyWithLossless() async throws {
+        let rig = await started()
+        rig.player.downloads.setOnScreen(true)
+        rig.player.warmGuess(song("x"))
+        let untaken = rig.player.pendingGuess("x") == nil
+        #expect(untaken)
+        #expect(rig.player.prefetcher.isPending("x"), "left to be joined as it is")
+        // Off again before anything awaits, so the player never applies it and Monochrome, shared by every test, stays off
+        rig.settings.value.lossless = true
+        let taken = rig.player.pendingGuess("x")
+        rig.settings.value.lossless = false
+        #expect(!rig.player.prefetcher.isPending("x"))
+        let stream = try await taken?()
+        #expect(stream?.itag == FakeMusic.stream("x").itag)
+        #expect(rig.music.calls.filter { $0 == "stream x" }.count == 1)
+    }
+
     @Test func aGuessShownAgainIsWarmedAgainFromItsKeptStream() async {
         let rig = await started()
         rig.player.downloads.setOnScreen(true)

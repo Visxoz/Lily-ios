@@ -116,6 +116,25 @@ struct EpisodeMemoryTests {
         #expect(rig.player.episodes.position(of: mix) == nil, "its end reached gapless")
     }
 
+    @Test func replaysSoundtrackEndingGaplessKeepsTheUsersPlace() async throws {
+        let mix = song("mix", seconds: 3600)
+        let rig = await started().play([mix])
+        await rig.tick(at: 900)
+        await rig.play(songs("b"))
+        #expect(rig.player.episodes.position(of: mix) == 900)
+
+        #expect(rig.player.beginStorySoundtrack([mix, song("a")]))
+        await rig.settle()
+        await rig.soundStarts()
+        #expect(rig.player.isPlayingStorySoundtrack && rig.player.current?.id == "mix")
+        await rig.tick(at: 3590)
+        let next = try #require(rig.audio.next)
+        rig.player.handle(.advanced(id: next.id))
+        await rig.settle()
+        #expect(rig.player.current?.id == "a")
+        #expect(rig.player.episodes.position(of: mix) == 900)
+    }
+
     @Test func keepsOnlyTheNewest() {
         var memory = EpisodeMemory()
         for n in 0...EpisodeMemory.positionLimit { memory.leave(episode("e\(n)"), at: 60, length: 3600) }

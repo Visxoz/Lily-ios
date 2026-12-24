@@ -297,6 +297,23 @@ struct StorySoundtrackTests {
         #expect(rig.player.current?.id == "prev1" && !rig.player.isPlaying)
     }
 
+    @Test func smartShuffleAsksAgainAfterReplayCutItsBatchShort() async {
+        let rig = await started().play(songs("a", "b", "c", "d", "e"))
+        let radios = ["a", "b", "c", "d", "e"].map { "radio \($0)" }
+        rig.music.set { $0.held = Set(radios) }
+        rig.settings.value.shuffle = .smart
+        rig.player.apply(rig.settings.value)
+        #expect(rig.player.smart.fetching)
+        let generation = rig.player.smart.generation
+
+        #expect(await begin(songs("top1"), in: rig))
+        rig.player.endStorySoundtrack(resuming: false)
+        #expect(!rig.player.smart.fetching && rig.player.smart.generation == generation)
+        rig.player.topUpSmartShuffle()
+        #expect(rig.player.smart.fetching && rig.player.smartShuffleTask != nil)
+        for radio in radios { rig.music.release(radio) }
+    }
+
     @Test func filtersLocalStreamsWhenOfflineConstrainedOrMeteredWhileIdle() async throws {
         let rig = await started()
         rig.player.downloads.index.singles.append(song("top2"))

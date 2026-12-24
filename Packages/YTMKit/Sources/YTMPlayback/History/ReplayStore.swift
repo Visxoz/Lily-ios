@@ -157,6 +157,8 @@ import YTMCore
 
     /// A backup's in place of these, saved at once
     func restore(_ backup: ReplayStats) {
+        var backup = backup
+        backup.repairDayKeys(calendar: .autoupdatingCurrent)
         replace(with: backup)
         save()
     }
@@ -179,12 +181,17 @@ import YTMCore
     private static func read(_ store: FileStore) async -> (stats: ReplayStats, recent: ReplayRecent?)? {
         // Set aside rather than saved over, it may hold years of plays
         guard var stats = store.loadSettingAside(ReplayStats.self, from: .replay, or: ReplayStats()) else { return nil }
-        guard let batch = stats.batch else { return (stats, nil) }
+        guard let batch = stats.batch else {
+            stats.repairDayKeys(calendar: .autoupdatingCurrent)
+            return (stats, nil)
+        }
         stats.batch = nil
         guard var recent = store.loadUnlessLocked(ReplayRecent.self, from: .recentReplay, or: ReplayRecent()) else { return nil }
         if recent.batch != batch { recent = ReplayRecent(batch: batch) }
         for listen in recent.listens { stats.add(listen) }
         store.adoptReplayBatch(batch)
-        return (stats, recent)
+        // Once repaired the next save is whole, as the file still holds the old numbers
+        let repaired = stats.repairDayKeys(calendar: .autoupdatingCurrent)
+        return (stats, repaired ? nil : recent)
     }
 }

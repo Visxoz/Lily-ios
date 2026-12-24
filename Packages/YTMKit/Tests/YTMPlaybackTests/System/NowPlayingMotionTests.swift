@@ -252,6 +252,23 @@ struct NowPlayingMotionTests {
         #expect(loader.calls.contains("video ALB-tall"))
     }
 
+    @Test func leavingLowPowerModeDuringReplayKeepsTheSoundtrackStill() async throws {
+        let (rig, center, loader) = try await makeCenter(visible: true)
+        loader.set { $0.downloadable["ALB-tall"] = URL(filePath: "/tmp/ALB-tall.mp4") }
+        rig.settings.value.animatedArt = .on
+        rig.player.apply(rig.settings.value)
+        rig.player.savingPower = true
+        #expect(rig.player.beginStorySoundtrack([song("a", album: "ALB")]))
+        await rig.settle()
+        await rig.soundStarts()
+
+        rig.player.savingPower = false
+        await rig.settle()
+        await center.motion?.value
+        #expect(rig.player.animatedArt == .on && rig.player.isPlayingStorySoundtrack)
+        #expect(loader.calls.isEmpty && center.motionHandlers.isEmpty && rig.player.motionClip == nil)
+    }
+
     @Test func rapidSkippingDuringSettleDelayDownloadsZeroMotionBytes() async throws {
         let (rig, center, loader) = try await makeCenter(visible: true, settle: .seconds(30))
         loader.set {

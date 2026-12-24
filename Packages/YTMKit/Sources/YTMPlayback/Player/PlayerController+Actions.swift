@@ -158,13 +158,13 @@ extension PlayerController {
         }
     }
 
-    /// A song known by its ID alone, as a link gives it, a download plays at once, offline too, else its radio leads with it
-    /// `seconds` is the link's `t=`.
+    /// A song known by its ID alone, as a link gives it, a download or your own file plays at once, offline too, else
+    /// its radio leads with it, `seconds` is the link's `t=`.
     public func play(songId: String, at seconds: Int = 0) async {
         guard canReplaceQueue else { return }
         // Only once it plays, so a failed radio leaves the song you're hearing where it was
         func skipIn(_ player: PlayerController) { if seconds > 0 { player.seek(to: Double(seconds)) } }
-        if let track = downloads.index.songs[songId]?.track {
+        if let track = downloads.index.songs[songId]?.track ?? files.files[songId]?.track {
             startRadio(from: track)
             skipIn(self)
         } else {

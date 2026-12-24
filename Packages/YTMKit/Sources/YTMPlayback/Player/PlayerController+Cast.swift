@@ -129,7 +129,12 @@ extension PlayerController {
         if let old {
             link.skipped = old.skipped
             link.hold(at: old.now, old.state)
-            if restart { link.spare = old.sent } else { link.sent = old.sent }
+            if restart {
+                link.spare = old.sent
+            } else {
+                link.sent = old.sent
+                link.seeked = old.seeked
+            }
         } else {
             stop()
         }
@@ -322,10 +327,19 @@ extension PlayerController {
         let hadSeek = link.seeked != nil
         var position = status.position
         if var seek = link.seeked {
+            // First word since joining again, and the TV isn't where the seek put it, so the drop lost it
+            let lost = link.expecting == nil && link.confirmed == nil && playing?.entry == currentEntry
+                && abs(position - link.now) > Self.seekNear
             // A seek made since the load is held by the session until this, the new song's first word, so it's sent only now
-            if link.expecting != nil {
+            if link.expecting != nil || lost {
                 seek.at = .now
+                // Where the bar has run on to since, so the TV isn't sent back by the time the drop took
+                if lost { seek.to = seekTarget(link.now) }
                 castLink?.seeked = seek
+            }
+            if lost {
+                let target = seek.to
+                Task { await link.session.seek(to: target) }
             }
             // Receivers name the item only when it changes, so a status naming none is about this song
             if Self.holdsSeek(seek, at: position, otherSong: playing.map { $0.entry != currentEntry } ?? false) {

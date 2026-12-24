@@ -131,7 +131,7 @@ extension PlayerController {
             }
             next()
         case .previous: previous()
-        case .seek(let ms): seek(to: min(Double(ms) / 1_000, max(0, playback.duration)))
+        case .seek(let ms): seek(to: Double(ms) / 1_000)
         case .jump(let target):
             guard let index = queue.entries.firstIndex(where: { UInt32(exactly: $0.id) == target }) else {
                 return sendJam(.refused(.stale), to: slot)

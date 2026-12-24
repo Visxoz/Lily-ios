@@ -28,10 +28,17 @@ struct SmartShuffle {
 
     mutating func reset() {
         generation += 1
-        fetching = false
+        abandonFetch()
         pool.removeAll()
         gap = 0
+        // Another queue may be at the same revision
+        knownRevision = nil
         triedSeeds.removeAll()
+    }
+
+    /// For a batch whose task was cancelled, so the next top-up asks again
+    mutating func abandonFetch() {
+        fetching = false
         pendingSeed = nil
     }
 
@@ -144,9 +151,8 @@ extension PlayerController {
         smartShuffleTask?.cancel()
         smartShuffleTask = Task { [weak self] in
             let result = await Result { try await music.radio(videoId: seed) }
-            guard let self else { return }
-            if smart.generation == generation { smartShuffleTask = nil }
-            guard !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else { return }
+            smartShuffleTask = nil
             if case .failure(let error) = result {
                 Logger.playback.debug("smart shuffle could not fetch recommendations: \(sentence(for: error), privacy: .public)")
             }

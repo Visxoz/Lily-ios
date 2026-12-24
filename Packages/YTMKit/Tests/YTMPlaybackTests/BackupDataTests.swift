@@ -42,6 +42,23 @@ struct BackupDataTests {
         #expect(backup.sections.isEmpty, "an empty section would wipe the real picks on restore")
     }
 
+    @Test func restoredPicksDropTheKeptLyricsTheyChange() async throws {
+        let rig = await started()
+        let kept = rig.player.downloads.lyrics
+        for id in ["a", "b", "c"] { kept.save(Lyrics(lines: [id]), for: id) }
+        // Its old source had nothing, so it's to be asked again
+        rig.player.lyricsPicks["d"] = LyricsPick(source: .lrclib)
+        kept.asked = ["a", "b", "c", "d"]
+        var picks = LyricsPicks()
+        picks["a"] = LyricsPick(wrong: [.youtube])
+        picks["b"] = LyricsPick(tenths: 5)
+        let file = try SettingsBackup.data(of: Settings(), with: ["lyrics": picks])
+        let read = try #require(try SettingsBackup.read(file, over: Settings(), with: BackupData.self).extra)
+        read.restore(player: rig.player, locals: LocalLibraryStore(store: rig.store))
+        #expect(kept.saved == ["b", "c"] && kept.asked == ["b", "c"])
+        #expect(await kept.read("a") == nil, "asked for again from the restored pick")
+    }
+
     @Test func tickedSectionsReplaceAnotherPhonesOnRestore() async throws {
         let phone = await started()
         let locals = LocalLibraryStore(store: phone.store)

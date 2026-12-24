@@ -32,7 +32,7 @@ struct StreamPrefetcher {
     /// The playing song's, kept however old, as a replay of a whole file plays from the cache.
     private var playing: (id: String, prefetched: Prefetched)?
     /// So a song started or queued meanwhile waits on its resolve rather than asking again.
-    private var pending: [String: Task<ResolvedStream, any Error>] = [:]
+    private var pending: [String: (task: Task<ResolvedStream, any Error>, guess: Bool)] = [:]
     /// Bumped by `clear`, so a stream resolved before it, for the old quality or account, is never kept again.
     private(set) var epoch = 0
     /// A song the user may tap
@@ -95,33 +95,40 @@ struct StreamPrefetcher {
     }
 
     /// Hand the task to `finish` as it lands.
-    mutating func begin(_ id: String, _ resolve: @escaping @Sendable () async throws -> ResolvedStream) -> Task<ResolvedStream, any Error> {
+    mutating func begin(
+        _ id: String, guess: Bool = false, _ resolve: @escaping @Sendable () async throws -> ResolvedStream
+    ) -> Task<ResolvedStream, any Error> {
         let task = Task { try await resolve() }
-        pending[id] = task
+        pending[id] = (task, guess)
         return task
     }
 
     /// The caller then keeps the stream; the task's own completion stores nothing.
     mutating func takePending(_ id: String) -> Task<ResolvedStream, any Error>? {
-        pending.removeValue(forKey: id)
+        pending.removeValue(forKey: id)?.task
+    }
+
+    /// As `takePending`, but leaves one that isn't a guess in place
+    mutating func takePendingGuess(_ id: String) -> Task<ResolvedStream, any Error>? {
+        pending[id]?.guess == true ? takePending(id) : nil
     }
 
     /// Left in place, so its own completion still keeps the stream.
     func pendingTask(_ id: String) -> Task<ResolvedStream, any Error>? {
-        pending[id]
+        pending[id]?.task
     }
 
     /// False, changing nothing, when the task was taken meanwhile or dropped by `clear`.
     mutating func finish(_ id: String, _ task: Task<ResolvedStream, any Error>) -> Bool {
-        guard pending[id] == task else { return false }
+        guard pending[id]?.task == task else { return false }
         pending[id] = nil
         return true
     }
 
     mutating func cancelPending(except keepID: String? = nil) {
-        for (id, task) in pending where id != keepID {
+        for (id, resolve) in pending where id != keepID {
             pending[id] = nil
-            task.cancel()
+            resolve.task.cancel()
         }
     }
 
@@ -259,7 +266,7 @@ extension PlayerController {
             return
         }
         guard !prefetcher.isPending(track.id) else { return }
-        let task = prefetcher.begin(track.id, resolver(for: track, counting: !guess, lossless: !guess, youtube: guessed))
+        let task = prefetcher.begin(track.id, guess: guess, resolver(for: track, counting: !guess, lossless: !guess, youtube: guessed))
         Task { [weak self] in
             let result = await task.result
             guard let self else { return }
@@ -283,17 +290,27 @@ extension PlayerController {
     }
 
     /// Playback takes over a pending request, including one started at the gapless deadline
-    func streamSource(for track: Track, youtube: ResolvedStream? = nil) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
-        let id = track.id
+    func streamSource(
+        for track: Track, youtube: (@Sendable () async throws -> ResolvedStream)? = nil
+    ) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
         let epoch = prefetcher.epoch
-        if let pending = prefetcher.takePending(id) {
-            return {
-                let stream = try await withTaskCancellationHandler { try await pending.value } onCancel: { pending.cancel() }
-                return .init(stream: stream, resolvedAt: .now, epoch: epoch)
-            }
+        let guess = pendingGuess(track.id)
+        let resolve = if guess == nil, let pending = prefetcher.takePending(track.id) {
+            Self.joining(pending)
+        } else {
+            resolver(for: track, youtube: guess ?? youtube)
         }
-        let resolve = resolver(for: track, youtube: youtube)
         return { .init(stream: try await resolve(), resolvedAt: .now, epoch: epoch) }
+    }
+
+    /// As `guessedStream`, for a guess still resolving, taken over so YouTube isn't asked twice
+    func pendingGuess(_ id: String) -> (@Sendable () async throws -> ResolvedStream)? {
+        guard losslessWanted, let pending = prefetcher.takePendingGuess(id) else { return nil }
+        return Self.joining(pending)
+    }
+
+    private static func joining(_ pending: Task<ResolvedStream, any Error>) -> @Sendable () async throws -> ResolvedStream {
+        { try await withTaskCancellationHandler { try await pending.value } onCancel: { pending.cancel() } }
     }
 
     /// The playing song's stream, however old, while the engine holds all of it, as on repeat-one or a restart:

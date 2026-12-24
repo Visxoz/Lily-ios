@@ -76,6 +76,14 @@ struct YourFilesTests {
         #expect(!streamed("a", rig), "its loudness was the file's own")
     }
 
+    @Test func aSongLinkPlaysYourFileWithoutItsRadio() async throws {
+        let rig = await started()
+        try await add("a", to: rig)
+        await rig.player.play(songId: "a", at: 30)
+        await rig.settle()
+        #expect(rig.player.current?.id == "a" && rig.player.currentTime == 30)
+    }
+
     @Test(arguments: [(kAudioFormatMPEG4AAC, YTMCore.AudioCodec.aac, "AAC"), (kAudioFormatAppleLossless, .alac, "ALAC")])
     func anM4AFileBadgesAsItsCodecAndIsNeverKeptInTheSession(format: AudioFormatID, codec: YTMCore.AudioCodec, badge: String) async throws {
         let rig = await started()

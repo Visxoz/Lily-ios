@@ -246,8 +246,8 @@ extension PlayerController {
     /// On a skip, pause, stop or session save, and each minute playing
     func keepEpisodePosition() {
         episodeTicks = 0
-        // Stopped, it was kept then, and Replay's soundtrack never touches a place
-        guard jamGuest == nil, !isPlayingStorySoundtrack, let current, EpisodeMemory.keeps(current, length: playback.duration),
+        // Stopped, it was kept then
+        guard let current, EpisodeMemory.keeps(current, length: playback.duration),
               playback.started || playback.resume?.id == current.id else { return }
         leave(current, at: sessionPosition, length: playback.duration)
     }
@@ -260,6 +260,8 @@ extension PlayerController {
     }
 
     private func leave(_ track: Track, at position: Double, length: Double) {
+        // Neither a Jam guest's song nor Replay's soundtrack touches a place
+        guard jamGuest == nil, !isPlayingStorySoundtrack else { return }
         let result = episodesStorage.leave(track, at: position, length: length)
         guard result.changed else { return }
         if (track.isEpisode && result.positionChanged) || result.evicted { episodePositionsRevision &+= 1 }

@@ -100,6 +100,7 @@ extension PlayerController {
         resetTrackState()
         pickedId = saved.pickedId
         smart = saved.smart
+        smart.abandonFetch()
         queue = saved.queue
         // Clear current first so startCurrent sees a new song and refreshes metadata cleanly
         current = nil
