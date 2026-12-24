@@ -541,8 +541,8 @@ extension PlaybackEngineTests {
         #expect(outgoingTime > 20, "clock sits near the end of the outgoing track before crossing")
         for _ in 0..<200 {
             guard await before.playback.state({ $0.heard?.item.id != "two" }) else { break }
-            _ = await before.playback.state(OfflinePlayback.piece)
-            try await Task.sleep(for: .milliseconds(1))
+            // Waits for the player's callback, which moves `heard` on, so a late one can't leave the sound far ahead
+            _ = await before.playback.render(seconds: 0.02)
         }
         // The pin itself, without the wall time a loaded runner adds before this reads it
         let (heard, incomingTime) = await before.playback.state { ($0.heard?.item.id, $0.clock.position(at: 0)) }

@@ -934,7 +934,8 @@ import Testing
             saveSession: { _ in },
             config: DiscordTestHarness.fastConfig(
                 pauseGraceForeground: .seconds(5),
-                pauseGraceBackground: .milliseconds(250),
+                // Long, so a slow machine can't run it out before the checks
+                pauseGraceBackground: .seconds(30),
                 idleDisconnectDelay: .seconds(30)
             )
         )
