@@ -9,8 +9,11 @@ struct PlaybackEngineTests {
     private var second: [Float] { Self.secondSamples }
 
     /// The engine renders the same samples the decoder gives, past the start's fade-in.
-    func expectSame(_ output: ArraySlice<Float>, _ expected: ArraySlice<Float>, _ comment: Comment) {
-        #expect(largestError(output, expected) < 1e-6 && output.count <= expected.count, comment)
+    func expectSame(
+        _ output: ArraySlice<Float>, _ expected: ArraySlice<Float>, _ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        #expect(output.count <= expected.count, comment, sourceLocation: sourceLocation)
+        expectClose(output, expected, comment, sourceLocation: sourceLocation)
     }
 
     @Test func playsAnItemToItsExactEnd() async throws {

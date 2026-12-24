@@ -38,8 +38,10 @@ struct SeekAheadTests {
                 "the seek's block on to the end once the header is read, then the stepped gaps")
         #expect(rest.lowerBound > 0 && rest.upperBound == second, "the first range's rest, left for the seek")
         let decoded = try DecodableFile(file).decode(from: start + shift)
-        #expect(largestError(output[480..<decoded.count], decoded[480...]) < 1e-6,
-                "the item from where the seek landed, on through the switch to the whole file's packets")
+        expectClose(
+            output[480..<decoded.count], decoded[480...],
+            "the item from where the seek landed, on through the switch to the whole file's packets"
+        )
         #expect(output[decoded.count...].allSatisfy { $0 == 0 }, "to its exact end")
         #expect(playback.events.last == .finished)
         let cached = await playback.state { $0.cache.completeFile(for: item.cacheKey, length: length) }
@@ -60,7 +62,7 @@ struct SeekAheadTests {
         let output = await playback.heard(seconds: 0.5)
         #expect(await playback.state { $0.heard?.loader.readPosition } == 0)
         let decoded = try DecodableFile(file).decode(from: 24_000, limit: 24_000)
-        #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the item from 0.5 s, on the packets listed from the start")
+        expectClose(output[480..<24_000], decoded[480...], "the item from 0.5 s, on the packets listed from the start")
     }
 
     /// A plain seek mid-wave eases what was playing out over the limiter's delay rather than cutting it

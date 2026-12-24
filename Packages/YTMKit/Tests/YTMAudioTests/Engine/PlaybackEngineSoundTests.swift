@@ -10,7 +10,7 @@ struct PlaybackEngineSoundTests {
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile(file).decode()
-        #expect(largestError(output[480..<24_000], decoded[480...].lazy.map { $0 * PlaybackEngine.maxBoost }) < 1e-6, "+6 dB, not +12")
+        expectClose(output[480..<24_000], decoded[480...].lazy.map { $0 * PlaybackEngine.maxBoost }, "+6 dB, not +12")
     }
 
     /// The left side silent once the 50 ms ramp has passed, and the right 3 dB up, keeping the power.
@@ -19,8 +19,10 @@ struct PlaybackEngineSoundTests {
         let decoded = try DecodableFile(file).decode()
         #expect(output.left[..<2_400].contains { abs($0) > 0.01 }, "faded rather than cut")
         #expect(output.left[2_400...].allSatisfy { $0 == 0 }, "the left side silent once 50 ms have passed")
-        #expect(largestError(output.right[2_400..<24_000], decoded[2_400...].lazy.map { $0 * Float(2).squareRoot() }) < 1e-6,
-                "the right side 3 dB up once the ramp has passed")
+        expectClose(
+            output.right[2_400..<24_000], decoded[2_400...].lazy.map { $0 * Float(2).squareRoot() },
+            "the right side 3 dB up once the ramp has passed"
+        )
     }
 
     @Test func balanceRampsToOneSide() async throws {
@@ -68,7 +70,9 @@ struct PlaybackEngineSoundTests {
         playback.engine.send { $0.seek(to: 1, session: 1) }
         let output = await playback.heard(seconds: 0.3)
         let decoded = try DecodableFile(file).decode(from: 48_000)
-        #expect(largestError(output[480..<12_000], decoded[480...].lazy.map { $0 * PlaybackEngine.maxBoost }) < 1e-6,
-                "boosted in full, not still held down by what came before")
+        expectClose(
+            output[480..<12_000], decoded[480...].lazy.map { $0 * PlaybackEngine.maxBoost },
+            "boosted in full, not still held down by what came before"
+        )
     }
 }

@@ -1,6 +1,7 @@
 import Accelerate
 import AVFoundation
 import CryptoKit
+import Foundation
 import Synchronization
 import Testing
 @testable import YTMAudio
@@ -445,6 +446,38 @@ func largestError(_ output: some Sequence<Float>, _ expected: some Sequence<Floa
         if diff > worst { worst = diff }
     }
     return worst < 0 ? .infinity : worst
+}
+
+/// `output` within `tolerance` of `expected` throughout, or an issue saying where and how it isn't
+func expectClose(
+    _ output: some Sequence<Float>, _ expected: some Sequence<Float>, within tolerance: Float = 1e-6, _ comment: Comment,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    let error = largestError(output, expected)
+    guard !(error < tolerance) else { return }
+    let found = mismatch(Array(output), Array(expected), past: tolerance)
+    Issue.record("\(comment.rawValue): off by up to \(error), \(found)", sourceLocation: sourceLocation)
+}
+
+/// Where `output` is off, counted from the first frame compared, and whether it fell silent or only moved in time
+private func mismatch(_ output: [Float], _ expected: [Float], past tolerance: Float) -> String {
+    let off = (0..<min(output.count, expected.count)).filter { !(abs(output[$0] - expected[$0]) < tolerance) }
+    guard let first = off.first, let last = off.last else { return "with nothing to compare" }
+    let place = { (frame: Int) -> String in String(format: "frame %ld (%.4f s)", frame, Double(frame) / Fixtures.rate) }
+    var found = "\(off.count) frames of \(output.count) from \(place(first)) to \(place(last))"
+    let silent = output[first...].prefix(while: { $0 == 0 }).count
+    if silent > 0 { found += ", silent for the first \(silent)" }
+    // Too quiet a stretch would match anywhere
+    let probe = output[((first + last) / 2)...].prefix(256)
+    guard peak(probe) > 0.01 else { return found }
+    let moved = { (shift: Int) -> Bool in
+        let start = probe.startIndex + shift
+        return start >= 0 && start + probe.count <= expected.count && largestError(probe, expected[start...]) < tolerance
+    }
+    if let shift = (1...24_000).first(where: { moved($0) || moved(-$0) }) {
+        found += ", halfway through them as expected but \(shift) frames \(moved(shift) ? "early" : "late")"
+    }
+    return found
 }
 
 func peak(_ samples: some Sequence<Float>) -> Float {

@@ -56,8 +56,8 @@ struct SkipBlendTests {
             let fadeIn = min(Float(frame + 1) / Float(join), 1)
             return (outgoing[frame] * Float(cos(angle)) + incoming[frame] * Float(sin(angle))) * fadeIn
         }
-        #expect(largestError(output[0..<length], mixed[...]) < 1e-5, "equal-power curves from the join, faded in over its first 48 frames alone")
-        #expect(largestError(output[length..<length + 10_000], incoming[length...]) < 1e-6, "the incoming alone after, from its start")
+        expectClose(output[0..<length], mixed[...], within: 1e-5, "equal-power curves from the join, faded in over its first 48 frames alone")
+        expectClose(output[length..<length + 10_000], incoming[length...], "the incoming alone after, from its start")
         #expect(await playback.state { $0.heard?.item.id == "two" && $0.heard?.hasSounded == true })
         #expect(!playback.events.contains(.advanced(id: "two")) && !playback.events.contains(.finished), "a play, not a crossing")
     }
@@ -83,8 +83,8 @@ struct SkipBlendTests {
             let angle = Double(frame) / Double(length) * .pi / 2
             return outgoing[frame] * Float(cos(angle)) + incoming[frame] * Float(sin(angle))
         }
-        #expect(largestError(output[480..<length], mixed[480...]) < 1e-5, "equal-power curves from where it played into the new place")
-        #expect(largestError(output[length..<length + 10_000], incoming[length...]) < 1e-6, "the new place alone after")
+        expectClose(output[480..<length], mixed[480...], within: 1e-5, "equal-power curves from where it played into the new place")
+        expectClose(output[length..<length + 10_000], incoming[length...], "the new place alone after")
         // Scheduled ahead past the end by now, so it may already follow on
         #expect(await playback.state { [$0.next, $0.producing].contains { $0?.item.id == "two" } }, "the next kept")
         #expect(playback.events.filter { $0 == .started(id: "one") }.count == 1 && !playback.events.contains(.advanced(id: "one")), "announced as nothing new")
@@ -103,7 +103,7 @@ struct SkipBlendTests {
         let (playback, before) = try await skipping(to: "two", files, source: source)
         let output = await playback.heard(seconds: 0.1)
         let outgoing = try DecodableFile("one", in: files).decode()
-        #expect(largestError(output[...], outgoing[before.count...]) < 1e-6, "the outgoing on as scheduled")
+        expectClose(output[...], outgoing[before.count...], "the outgoing on as scheduled")
         await playback.state { $0.cutSkip() }
         #expect(!(await outgoingLeft(playback)))
         #expect(await playback.state { $0.buffering }, "waiting on the incoming as after any cut")
@@ -123,7 +123,7 @@ struct SkipBlendTests {
         await downloaded(playback)
         let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("two", in: files).decode(from: 72_000, limit: 24_000)
-        #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the incoming alone from the seek")
+        expectClose(output[480..<24_000], decoded[480...], "the incoming alone from the seek")
     }
 
     @Test func aPauseWhileTheIncomingOpensResumesOnTheIncoming() async throws {
@@ -135,7 +135,7 @@ struct SkipBlendTests {
         // Past the buffers' fade in, within where a blend would be
         let incoming = try DecodableFile("two", in: files).decode()
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
-        #expect(largestError(output[4_800..<length], incoming[4_800...]) < 1e-6, "paused, it cut rather than blend")
+        expectClose(output[4_800..<length], incoming[4_800...], "paused, it cut rather than blend")
     }
 
     @Test func cutsAwayFromOneSpeed() async throws {
@@ -163,7 +163,7 @@ struct SkipBlendTests {
         #expect(!(await outgoingLeft(playback)), "cut rather than blended")
         let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("two", in: files).decode(limit: 24_000)
-        #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the incoming alone from its start")
+        expectClose(output[480..<24_000], decoded[480...], "the incoming alone from its start")
     }
 
     @Test func aSecondSkipWhileTheFirstWaitsPlaysItAlone() async throws {
@@ -173,7 +173,7 @@ struct SkipBlendTests {
         let (playback, _) = try await skipping(to: "two", files) { $0.play(three, from: 0, paused: false, blending: true, session: 3) }
         let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("three", in: files).decode(limit: 24_000)
-        #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the third alone from its start")
+        expectClose(output[480..<24_000], decoded[480...], "the third alone from its start")
         #expect(!playback.events.contains(.started(id: "two")))
     }
 

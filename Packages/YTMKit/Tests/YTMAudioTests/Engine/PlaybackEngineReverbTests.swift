@@ -21,7 +21,7 @@ struct PlaybackEngineReverbTests {
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile(file).decode()
-        #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "out of the path")
+        expectClose(output[480..<24_000], decoded[480...], "out of the path")
     }
 
     @Test func ringsOnPastTheEndWithinFullScale() async throws {

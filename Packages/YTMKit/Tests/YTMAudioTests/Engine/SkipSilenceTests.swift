@@ -36,8 +36,8 @@ struct SkipSilenceTests {
         #expect(abs(position * Fixtures.rate - Double(first.lowerBound + start.count + playback.held)) < 1_024, "the clock counts from the first sound")
         let output = start + (await playback.render(seconds: 6))
         let join = first.count
-        #expect(largestError(output[480..<join], decodedOne[(first.lowerBound + 480)..<first.upperBound]) < 1e-6, "from the first sound to the last, gap and all")
-        #expect(largestError(output[join..<join + second.count], decodedTwo[second]) < 1e-6, "the next from its first sound")
+        expectClose(output[480..<join], decodedOne[(first.lowerBound + 480)..<first.upperBound], "from the first sound to the last, gap and all")
+        expectClose(output[join..<join + second.count], decodedTwo[second], "the next from its first sound")
         #expect(output[(join + second.count)...].allSatisfy { $0 == 0 }, "nothing after the last sound")
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
@@ -56,6 +56,6 @@ struct SkipSilenceTests {
         playback.engine.send { $0.play(item, from: 0.1, paused: false, session: 1) }
         let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile(file).decode(from: 4_800)
-        #expect(largestError(output[480...], decoded[480...]) < 1e-6, "played from where it was asked")
+        expectClose(output[480...], decoded[480...], "played from where it was asked")
     }
 }
