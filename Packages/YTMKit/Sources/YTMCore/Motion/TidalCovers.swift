@@ -50,7 +50,7 @@ actor TidalCovers {
                 if other.cover != nil { return Self.answer(other) }
             } catch is CancellationError {
                 return nil
-            } catch let error as YTMError where error.kind == .network {
+            } catch let error as YTMError where error.kind == .network || error.status.map(HTTP.isTransient(status:)) == true {
                 // Asked again, as a first ask that couldn't be made is
                 throw error
             } catch {

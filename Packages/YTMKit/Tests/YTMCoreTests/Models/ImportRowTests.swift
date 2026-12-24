@@ -79,6 +79,8 @@ import Testing
                 album: AlbumRef(id: "MPREb_y", name: "@at"), duration: 60
             ),
             Track(id: "lmnopqrstuv", title: "'=quoted", artists: [ArtistRef(id: nil, name: "'Til Tuesday")]),
+            // A joiner makes one Character with the quote before it
+            Track(id: "zyxwvutsrqp", title: "\"a\"\u{200C}b, c", artists: [ArtistRef(id: nil, name: "Band")]),
             Track(id: "abcdefghijk", title: "No length", artists: [ArtistRef(id: nil, name: "Band")]),
         ]
         let data = PlaylistExport.csv.data(of: tracks)
@@ -104,11 +106,17 @@ import Testing
             https://example.com/watch?v=dQw4w9WgXcQ
             #EXTINF:-1,Untitled
             song.mp3
+            #EXTINF:225,
+            Music/Blank Band - Blank Song.mp3
+            #EXTINF:225
+            Music/Bare Band - Bare Song.mp3
             """
         #expect(ImportRow.lines(in: Data(file.utf8), m3u: true).rows == [
             ImportRow(title: "Song", artist: "Band", duration: 225),
             ImportRow(title: "Other Song", artist: "Other Band"),
             ImportRow(title: "", artist: "", videoId: "dQw4w9WgXcQ"),
+            ImportRow(title: "Blank Song", artist: "Blank Band", duration: 225),
+            ImportRow(title: "Bare Song", artist: "Bare Band", duration: 225),
         ])
     }
 

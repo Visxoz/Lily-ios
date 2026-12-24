@@ -296,10 +296,12 @@ import zlib
         let fetched: Date
     }
 
-    @Test(.timeLimit(.minutes(1))) func sendsADayOldIDWhileANewOneIsFetched() async throws {
+    /// Two days old, or saved while the clock was a week ahead
+    @Test(.timeLimit(.minutes(1)), arguments: [-2.0, 7.0])
+    func sendsAStaleIDWhileANewOneIsFetched(savedDaysFromNow days: Double) async throws {
         let issuer = Issuer()
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-visitor-\(UUID().uuidString)"))
-        store.save(Saved(value: "old", fetched: .now.addingTimeInterval(-2 * 86_400)), to: .visitor)
+        store.save(Saved(value: "old", fetched: .now.addingTimeInterval(days * 86_400)), to: .visitor)
         let visitor = VisitorData(store: store) { await issuer.issue() }
         var value = try await visitor.value()
         #expect(value == "old", "no request waits on the refresh")

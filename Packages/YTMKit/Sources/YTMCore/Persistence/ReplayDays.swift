@@ -48,6 +48,7 @@ extension ReplayStats {
     }
 
     /// Anchors day numbers once for a calendar, using civil-day arithmetic on Gregorian calendars to skip ICU lookups
+    /// The anchor is 1 January 2001 on the wall in every zone, as the numbers are saved and must survive a flight
     struct DayEpoch {
         private let calendar: Calendar
         private let start: Date
@@ -55,18 +56,10 @@ extension ReplayStats {
 
         init(_ calendar: Calendar) {
             self.calendar = calendar
-            let start = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
-            self.start = start
-            if calendar.identifier == .gregorian {
-                let parts = calendar.dateComponents([.year, .month, .day], from: start)
-                if let year = parts.year, let month = parts.month, let day = parts.day {
-                    gregorianOrigin = Self.civilDays(year: year, month: month, day: day)
-                } else {
-                    gregorianOrigin = nil
-                }
-            } else {
-                gregorianOrigin = nil
-            }
+            var gregorian = Calendar(identifier: .gregorian)
+            gregorian.timeZone = calendar.timeZone
+            start = gregorian.date(from: DateComponents(year: 2001, month: 1, day: 1)) ?? Date(timeIntervalSinceReferenceDate: 0)
+            gregorianOrigin = calendar.identifier == .gregorian ? Self.civilDays(year: 2001, month: 1, day: 1) : nil
         }
 
         func dayNumber(year: Int?, month: Int?, day: Int?) -> Int? {

@@ -54,7 +54,7 @@ enum RemixVersion {
             guard state.withLock({ $0.checking }) else { return }
             switch await fetch() {
             case .answered(let found): learn(found, store: store)
-            case .constrained: state.withLock { $0.checking = false }
+            case .unreached: state.withLock { $0.checking = false }
             }
         }
     }
@@ -79,7 +79,8 @@ enum RemixVersion {
 
     private enum FetchOutcome {
         case answered(String?)
-        case constrained
+        /// Offline, timed out or kept off this link, so the day's check is still to do
+        case unreached
     }
 
     /// Reads the page only as far as the version, keeping enough tail for a key or value split across chunks
@@ -92,8 +93,8 @@ enum RemixVersion {
                 find(in: window)
             }
             return .answered(found)
-        } catch let error as YTMError where error.constrained {
-            return .constrained
+        } catch let error as YTMError where error.kind == .network {
+            return .unreached
         } catch {
             return .answered(nil)
         }

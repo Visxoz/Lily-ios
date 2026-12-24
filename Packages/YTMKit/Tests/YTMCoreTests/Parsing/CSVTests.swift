@@ -13,6 +13,7 @@ import Testing
 
     @Test func quotedFieldsKeepCommasQuotesAndLineBreaks() {
         #expect(records("a,\"b, c\",\"say \"\"hi\"\"\"\n\"two\nlines\",x,") == [["a", "b, c", "say \"hi\""], ["two\nlines", "x", ""]])
+        #expect(records("\"two\r\nlines\",x\r\n") == [["two\r\nlines", "x"]])
     }
 
     @Test func lineEndingsAndBlankLines() {
@@ -50,11 +51,6 @@ import Testing
         #expect(!whole && read == [["a", "b"]], "nothing from the wide record on")
         #expect(records(String(repeating: ",", count: CSV.maxFields - 1)).first?.count == CSV.maxFields, "the cap itself is read")
         #expect(ImportRow.rows(in: Data(("Title,Artist\nSong,Band\n" + String(repeating: ",", count: 10_000)).utf8)).rows.isEmpty)
-    }
-
-    @Test func writtenRecordsReadBackTheSame() {
-        let fields = ["plain", "a, b", "say \"hi\"", "\"quoted\"", "two\r\nlines", ""]
-        #expect(records(CSV.record(fields) + CSV.record(["x"])) == [fields, ["x"]])
     }
 
     @Test func aWideRecordLeavesLaterOnesSmall() {

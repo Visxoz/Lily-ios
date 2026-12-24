@@ -482,12 +482,12 @@ final class PercentReport: Sendable {
     func callAsFunction(_ done: Int64, of total: Int64) {
         guard total > 0 else { return }
         let percent = Int(min(done, total) * 100 / total)
-        let changed = told.withLock { told in
-            guard percent > told else { return false }
+        // Reports under the lock, so concurrent callers can't swap two percents
+        told.withLock { told in
+            guard percent > told else { return }
             told = percent
-            return true
+            report(Double(percent) / 100)
         }
-        if changed { report(Double(percent) / 100) }
     }
 }
 

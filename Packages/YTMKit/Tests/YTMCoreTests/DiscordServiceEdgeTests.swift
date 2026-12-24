@@ -154,7 +154,8 @@ import Testing
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: false))
         #expect(await DiscordTestHarness.waitForState(.idle, on: service, timeout: .milliseconds(500)))
         #expect(ContinuousClock.now - started < .seconds(2))
-        #expect(s1.closedCodes.contains(1000))
+        // The socket closes just after the state turns idle
+        #expect(await DiscordTestHarness.waitUntil { s1.closedCodes.contains(1000) })
 
         // Toggling enabled OFF -> ON on the same track recovers from gaveUp
         let failingFactory = DiscordTestHarness.FakeSocketFactory(failFirst: 3)
@@ -213,30 +214,33 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func pauseGracePreservesPausedSinceAndBackgroundFlushesBeforeReturning() async throws {
+        let clock = Mutex(ContinuousClock.now)
         let factory = DiscordTestHarness.FakeSocketFactory()
         let service = DiscordPresenceService(
             socketFactory: factory,
             networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
             loadSession: { DiscordTestHarness.sampleSession() },
             saveSession: { _ in },
+            monotonicNow: { clock.withLock { $0 } },
             config: DiscordTestHarness.fastConfig(
-                pauseGraceForeground: .seconds(5),
-                pauseGraceBackground: .milliseconds(70),
+                pauseGraceForeground: .seconds(30),
+                pauseGraceBackground: .seconds(10),
                 idleDisconnectDelay: .seconds(30)
             )
         )
         let prefs = DiscordPreferences(enabled: true, showWhenPaused: true)
         await service.update(track: DiscordTestHarness.sampleTrack(playing: true), preferences: prefs)
         let s1 = try #require(await factory.nextSocket())
-        s1.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        // Longer than the clock jump below, so the heartbeat never looks stale
+        s1.push(#"{"op":10,"d":{"heartbeat_interval":45000}}"#)
         _ = await s1.nextSent(op: 2)
         s1.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"pause1"}}"#)
         #expect(await DiscordTestHarness.waitForState(.connected, on: service))
         _ = await s1.nextSent(op: 3)
 
-        // Pause, wait 30 ms, then tweak a preference (must not reset pausedSince)
+        // Pause, use up all but 35 ms of the background grace, then tweak a preference (must not reset pausedSince)
         await service.update(track: DiscordTestHarness.sampleTrack(playing: false), preferences: prefs)
-        try? await Task.sleep(for: .milliseconds(35))
+        clock.withLock { $0 += .milliseconds(9_965) }
         let tweaked = DiscordPreferences(enabled: true, showWhenPaused: true, showButton: false)
         await service.update(track: DiscordTestHarness.sampleTrack(playing: false), preferences: tweaked)
 
@@ -244,7 +248,7 @@ import Testing
         let bgStarted = ContinuousClock.now
         await service.sceneDidChange(active: false)
         let elapsed = ContinuousClock.now - bgStarted
-        #expect(elapsed < .milliseconds(150), "must not reset pausedSince or wait 30 s idle delay")
+        #expect(elapsed < .seconds(2), "must not reset pausedSince or wait 30 s idle delay")
         #expect(await service.state == .idle)
         #expect(s1.closedCodes.contains(1000))
     }
@@ -390,7 +394,7 @@ import Testing
         // Playback resumes while oldSocket's clear frame is still sending
         await resumeService.update(track: DiscordTestHarness.sampleTrack(playing: true), preferences: DiscordPreferences(enabled: true))
         let newSocket = try #require(await resumeFactory.nextSocket())
-        newSocket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        newSocket.push(#"{"op":10,"d":{"heartbeat_interval":2000}}"#)
         _ = await newSocket.nextSent(op: 2)
         newSocket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"new1"}}"#)
         #expect(await DiscordTestHarness.waitForState(.connected, on: resumeService))
@@ -400,6 +404,41 @@ import Testing
         await disconnectTask.value
         #expect(await resumeService.state == .connected)
         #expect(newSocket.closedCodes.isEmpty)
+        #expect(await newSocket.nextSent(op: 1) != nil, "the old run leaves the new heartbeat going")
         await resumeService.clearAndDisconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFrameLandingDuringSignOutDoesNotReconnect() async throws {
+        let factory = DiscordTestHarness.FakeSocketFactory()
+        let clearEntered = DiscordTestHarness.AsyncQueue<Void>()
+        let releaseClear = DiscordTestHarness.AsyncQueue<Void>()
+        let service = DiscordPresenceService(
+            socketFactory: factory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            revokeOAuth: { _ in },
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            config: DiscordTestHarness.fastConfig(shutdownTimeout: .seconds(10))
+        )
+        await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
+        let socket = try #require(await factory.nextSocket())
+        socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        _ = await socket.nextSent(op: 2)
+        socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"late1"}}"#)
+        #expect(await DiscordTestHarness.waitForState(.connected, on: service))
+        _ = await socket.nextSent(op: 3)
+        #expect(await DiscordTestHarness.settled(service))
+
+        socket.setSendHook { _ in
+            clearEntered.push(())
+            _ = try? await releaseClear.next()
+        }
+        let signOut = Task { await service.signOut() }
+        try await clearEntered.next()
+        socket.push(#"{"op":0,"s":2,"t":"RESUMED"}"#)
+        #expect(await !DiscordTestHarness.waitForState(.connected, on: service, timeout: .milliseconds(200)))
+        releaseClear.push(())
+        await signOut.value
+        #expect(await service.state == .signedOut)
     }
 }

@@ -467,8 +467,9 @@ actor VisitorData {
         store.save(saved, to: .visitor)
     }
 
+    /// Under a day old, a date ahead of the clock counts as stale
     private static func isFresh(_ saved: Saved) -> Bool {
-        -saved.fetched.timeIntervalSinceNow < maxAge
+        (0..<maxAge).contains(-saved.fetched.timeIntervalSinceNow)
     }
 
     /// Builds the masked `visitor_id` POST so YouTube only returns `responseContext.visitorData`

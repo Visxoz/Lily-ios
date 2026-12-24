@@ -30,10 +30,12 @@ import Testing
         ArtistRef(id: nil, name: "ſound"),
         ArtistRef(id: nil, name: "𐐀"),
         ArtistRef(id: nil, name: "ᾳ\u{327}"),
+        ArtistRef(id: nil, name: "Weiss"),
     ]
+    let index = ArtistIndex(artists)
     let blocked = Blocked(artists: artists)
     let tagged = Blocked(spared: artists, tagged: ["t"])
-    let names = ["BEYONCE\u{301}", "Beyonce", "ЗЕМФИРА", "東京", "東京駅", "KELVIN", "STRASSE", "Sound", "𐐨", "Α\u{327}\u{345}", "Pond"]
+    let names = ["BEYONCE\u{301}", "Beyonce", "ЗЕМФИРА", "東京", "東京駅", "KELVIN", "STRASSE", "Sound", "𐐨", "Α\u{327}\u{345}", "Weiß", "Pond"]
     let listed = Blocked(listed: ListedArtists(names.map { $0[...] }), spared: artists)
     for name in names {
         let track = Track(id: "t", title: "", artists: [ArtistRef(id: "UC3", name: name)])
@@ -41,7 +43,10 @@ import Testing
         #expect(blocked.has(track) == matches)
         #expect(tagged.has(track) == !matches)
         #expect(listed.has(track) == !matches)
+        #expect(track.artists.contains(where: index.contains) == matches)
     }
+    #expect(index.contains(ArtistRef(id: "UC3", name: "Weiß")), "a spelling folding to a listed ASCII one")
+    #expect(!ArtistIndex().contains(artists[0]))
     let alias = Track(id: "t", title: "", artists: [ArtistRef(id: nil, name: "Pond"), ArtistRef(id: "UC1", name: "Alias")])
     #expect(blocked.has(alias) && !tagged.has(alias))
     let other = Track(id: "o", title: "", artists: [ArtistRef(id: nil, name: "Beyonce")])

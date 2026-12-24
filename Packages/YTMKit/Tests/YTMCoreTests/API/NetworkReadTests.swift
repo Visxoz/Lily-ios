@@ -7,14 +7,16 @@ import Testing
     static let stub = StubLog()
     var requests: [URLRequest] { Self.stub.seenRequests.withLock { $0 } }
 
-    func withAPI(_ replies: [StubLog.Reply], _ run: (YTMusic) async throws -> Void) async throws {
+    func withAPI(
+        _ replies: [StubLog.Reply], auth: GoogleAuth = GoogleAuth(persists: false), _ run: (YTMusic) async throws -> Void
+    ) async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let session = StubServer<Self>.session
         defer { session.invalidateAndCancel() }
         Self.stub.reset(replies)
         let api = YTMusic(
-            auth: GoogleAuth(persists: false), store: FileStore(directory: directory),
+            auth: auth, store: FileStore(directory: directory),
             pages: PageStore(directory: directory.appending(path: "pages")), session: session
         )
         _ = api.setContentLocale(language: "en", region: "GB")
@@ -23,6 +25,33 @@ import Testing
 
     func reply(_ json: String, status: Int = 200, mask: String? = nil) -> StubLog.Reply {
         StubLog.Reply(status: status, headers: [:], body: Data(json.utf8), mask: mask)
+    }
+
+    @Test func addingPastARefusedBatchCountsTheBatchesBeforeIt() async throws {
+        let auth = GoogleAuth(persists: false)
+        let cookie = try #require(HTTPCookie(properties: [.name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/"]))
+        try await auth.signIn(cookies: [cookie])
+        let ids = (0..<150).map { String(format: "song%07d", $0) }
+        let (added, refused) = (reply(#"{"status":"STATUS_SUCCEEDED"}"#), reply(#"{"status":"STATUS_FAILED"}"#))
+        func holding(_ held: [String]) -> StubLog.Reply {
+            let rows = held.map { #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"\#($0)"}}}"# }.joined(separator: ",")
+            return reply(#"""
+            {"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[
+              {"musicPlaylistShelfRenderer":{"contents":[\#(rows)]}}
+            ]}}}}}
+            """#)
+        }
+
+        try await withAPI([added, refused, holding(Array(ids.prefix(100)) + [ids[120]]), added], auth: auth) { api in
+            let count = try await api.addMissing(to: "PL1", videoIds: ids)
+            #expect(count == 149)
+            #expect(requests.map { $0.url?.lastPathComponent } == ["edit_playlist", "edit_playlist", "browse", "edit_playlist"])
+        }
+        try await withAPI([added, refused, holding(ids)], auth: auth) { api in
+            let count = try await api.addMissing(to: "PL1", videoIds: ids)
+            #expect(count == 100, "the second batch was all there already")
+            #expect(requests.count == 3)
+        }
     }
 
     @Test func aFreshPublicHomeSkipsBothRequestsAndReloadStillRefreshes() async throws {

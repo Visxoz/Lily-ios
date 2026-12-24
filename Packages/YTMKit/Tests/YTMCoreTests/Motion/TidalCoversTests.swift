@@ -147,6 +147,20 @@ import Testing
         }
     }
 
+    @Test(arguments: [(429, true), (503, true), (403, false)])
+    func aSecondEditionsFailureSticksOnlyWhenLasting(status: Int, askedAgain: Bool) async {
+        let answer = await TidalCovers().covers(
+            title: "Formation", artist: "Beyoncé", album: "Lemonade", duration: 206, cellular: false,
+            fetch: { request in
+                if request.url?.host() == "api.deezer.com" { return Data(self.formation.utf8) }
+                guard request.url?.query()?.contains("USSM11603186") == true else { throw YTMError(status: status) }
+                return Data(#"{"items":[{"album":{"title":"Lemonade","videoCover":null}}]}"#.utf8)
+            }
+        )
+        #expect((answer == nil) == askedAgain)
+        #expect(askedAgain || answer?.covers.isEmpty == true && answer?.forAlbum == true, "a refusal is the album's miss")
+    }
+
     @Test func coolsDownForSixtySecondsAfterDeezerQuotaError() async throws {
         let quotaReply = Data(#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#.utf8)
         let otherError = Data(#"{"error":{"type":"Exception","message":"Other","code":500}}"#.utf8)

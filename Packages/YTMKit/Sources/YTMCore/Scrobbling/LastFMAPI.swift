@@ -80,6 +80,8 @@ enum LastFMAPI {
         case 14: return .notYetAllowed
         // An unknown or suspended API key, or a secret that doesn't match it.
         case 10, 13, 26: return .invalidKeys
+        // Its rate limit, which doesn't say how long to wait.
+        case 29: return .rateLimited(.seconds(30))
         // Anything else, 4 on a scrobble among them, is about the account or Last.fm rather than the play, so the
         // plays wait for later.
         default: return .failed(message)

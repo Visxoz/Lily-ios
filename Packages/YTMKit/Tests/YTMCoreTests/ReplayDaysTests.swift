@@ -99,9 +99,42 @@ struct ReplayDaysTests {
         #expect(stats.artist(id: "UCz", name: "Z", top: 5) == nil)
     }
 
+    @Test(arguments: [Calendar.Identifier.gregorian, .buddhist])
+    func aDayHasOneNumberInEveryZone(_ identifier: Calendar.Identifier) throws {
+        let first = identifier == .buddhist ? 2544 : 2001
+        for zone in ["America/New_York", "GMT", "Asia/Tokyo"] {
+            var local = Calendar(identifier: identifier)
+            local.timeZone = try #require(TimeZone(identifier: zone))
+            #expect(ReplayStats.dayNumber(year: first, month: 1, day: 1, calendar: local) == 0, "\(zone)")
+            #expect(ReplayStats.dayNumber(year: first + 1, month: 7, day: 1, calendar: local) == 546, "\(zone)")
+        }
+    }
+
+    @Test func daysNumberedOneTooHighAreRepairedOnce() throws {
+        let first = try #require(ReplayStats.dayNumber(year: 2026, month: 11, day: 1, calendar: calendar))
+        let json = """
+        {"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 3, "seconds": 1020}}, "days": [600, 120, 300]}],
+         "tracks": {"a": {"title": "Song a"}},
+         "daily": [{"key": \(first + 3), "songs": {"a": {"plays": 1, "seconds": 300}}, "total": {"plays": 1, "seconds": 300}},
+                   {"key": \(first + 2), "songs": {"a": {"plays": 1, "seconds": 120}}, "total": {"plays": 1, "seconds": 120}},
+                   {"key": \(first + 1), "songs": {"a": {"plays": 1, "seconds": 600}}, "total": {"plays": 1, "seconds": 600}}]}
+        """
+        var stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
+        let range = try days(moment(2026, 11, 1), moment(2026, 11, 3))
+        #expect(stats.summary(of: range, top: 5).partial)
+        let repaired = stats.repairDayKeys(calendar: calendar)
+        #expect(repaired)
+        let summary = stats.summary(of: range, top: 5)
+        #expect(!summary.partial && summary.plays == 3)
+        let again = stats.repairDayKeys(calendar: calendar)
+        #expect(!again && stats.daily.map(\.key) == [first + 2, first + 1, first])
+    }
+
     @Test func dayNumberMatchesCalendarAcrossLeapYearsPre2001DSTAndNonGregorian() {
         func reference(_ year: Int, _ month: Int, _ day: Int, calendar: Calendar) -> Int? {
-            let start = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
+            var gregorian = Calendar(identifier: .gregorian)
+            gregorian.timeZone = calendar.timeZone
+            guard let start = gregorian.date(from: DateComponents(year: 2001, month: 1, day: 1)) else { return nil }
             return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
                 .flatMap { calendar.dateComponents([.day], from: start, to: $0).day }
         }

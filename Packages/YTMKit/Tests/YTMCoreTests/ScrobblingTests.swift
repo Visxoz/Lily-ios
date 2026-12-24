@@ -36,6 +36,7 @@ import Testing
         #expect(LastFMAPI.failure(code: 14, message: "", method: "auth.getSession") == .notYetAllowed)
         #expect(LastFMAPI.failure(code: 10, message: "", method: "auth.getToken") == .invalidKeys)
         #expect(LastFMAPI.failure(code: 11, message: "", method: "track.scrobble") == .failed("Last.fm error 11: "))
+        #expect(LastFMAPI.failure(code: 29, message: "", method: "user.getRecentTracks") == .rateLimited(.seconds(30)))
     }
 
     @Test func readsWhyPlaysWereIgnored() throws {

@@ -102,7 +102,7 @@ public struct ReplayStats: Codable, Sendable {
     /// A day's songs, uncapped as a day can't hold many, `total` matching the month's seconds means nothing is missing
     struct Day: Codable, Sendable {
         /// From `dayNumber`
-        let key: Int
+        var key: Int
         var songs: [String: Tally] = [:]
         var total = Tally()
     }
@@ -615,6 +615,24 @@ public struct ReplayStats: Codable, Sendable {
             daily.removeLast()
             for id in last.songs.keys { forgetIfUnheld(id) }
         }
+    }
+
+    /// Up to 1.1.0 days were numbered one higher in zones behind UTC, so lowers them all when the months' seconds
+    /// say so, false when nothing changed
+    @discardableResult
+    package mutating func repairDayKeys(calendar: Calendar) -> Bool {
+        guard !daily.isEmpty else { return false }
+        let epoch = Self.DayEpoch(calendar)
+        var seconds: [Int: Int] = [:]
+        for month in months {
+            guard let first = epoch.dayNumber(year: month.key.year, month: month.key.month, day: 1) else { continue }
+            for (index, heard) in month.days.enumerated() where heard > 0 { seconds[first + index] = heard }
+        }
+        // Wraps, as a damaged backup can hold any key
+        let high = daily.count(where: { seconds[$0.key &- 1] == $0.total.seconds })
+        guard high > daily.count(where: { seconds[$0.key] == $0.total.seconds }) else { return false }
+        for index in daily.indices { daily[index].key &-= 1 }
+        return true
     }
 
     /// Dropped songs still count towards the month and may be held by individual days.

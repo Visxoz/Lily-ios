@@ -47,17 +47,22 @@ extension YTMusic {
     /// YouTube refuses an add naming a song the playlist holds, so then only the ones it lacks go, answers how many went
     @concurrent
     public func addMissing(to playlistId: String, videoIds: [String]) async throws -> Int {
-        do {
-            try await addToPlaylist(playlistId, videoIds: videoIds)
-            return videoIds.count
-        } catch let error as YTMError where error.kind == .refused && videoIds.count > 1 {
-            let held = try await playlistVideoIds(playlistId, limit: Self.cap(for: playlistId), asOwner: true, whole: true)
-            let missing = Self.missing(videoIds, from: held)
-            guard missing.count < videoIds.count else { throw error }
-            guard !missing.isEmpty else { return 0 }
-            try await addToPlaylist(playlistId, videoIds: missing)
-            return missing.count
+        let videoIds = try videoIds.map(Self.videoId)
+        for start in stride(from: 0, to: videoIds.count, by: Self.perRequest) {
+            do {
+                try await addToPlaylist(playlistId, videoIds: Array(videoIds[start..<min(start + Self.perRequest, videoIds.count)]))
+            } catch let error as YTMError where error.kind == .refused && videoIds.count > 1 {
+                let held = try await playlistVideoIds(playlistId, limit: Self.cap(for: playlistId), asOwner: true, whole: true)
+                // Songs before `start` went in just now, so they count as added rather than held
+                let rest = Array(videoIds[start...])
+                let missing = Self.missing(rest, from: held)
+                guard missing.count < rest.count else { throw error }
+                guard !missing.isEmpty else { return start }
+                try await addToPlaylist(playlistId, videoIds: missing)
+                return start + missing.count
+            }
         }
+        return videoIds.count
     }
 
     static func missing(_ videoIds: [String], from held: Set<String>) -> [String] {

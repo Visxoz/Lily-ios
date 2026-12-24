@@ -47,33 +47,35 @@ public struct ListedArtists: Sendable {
     }
 }
 
-/// Keeps songs out of queues, radios and shuffles, a list's artists by name alone
-public struct Blocked: Sendable {
-    private struct ArtistLookup: Sendable {
-        let ids: Set<String>
-        let names: [String: [ArtistRef]]
+/// `ArtistRef.matches` over a whole list at once, by ID or folded name
+public struct ArtistIndex: Equatable, Sendable {
+    private let ids: Set<String>
+    private let names: [String: [ArtistRef]]
 
-        init(_ list: [ArtistRef]) {
-            ids = Set(list.lazy.compactMap(\.id))
-            names = Dictionary(grouping: list) { Self.key($0.name) }
-        }
-
-        func contains(_ artist: ArtistRef) -> Bool {
-            if let id = artist.id, ids.contains(id) { return true }
-            // Folding can group distinct names, so keep the same check as a short list
-            return names[Self.key(artist.name)]?.contains(where: artist.matches) == true
-        }
-
-        private static func key(_ name: String) -> String {
-            if name.utf8.allSatisfy({ $0 < 0x80 }) { return name.lowercased() }
-            let folded = name.folding(options: .caseInsensitive, locale: nil)
-            // Case folding can move a combining mark, leave accents to the final comparison
-            return String(folded.decomposedStringWithCanonicalMapping.unicodeScalars.filter {
-                $0.properties.canonicalCombiningClass == .notReordered
-            })
-        }
+    public init(_ list: [ArtistRef] = []) {
+        ids = Set(list.lazy.compactMap(\.id))
+        names = Dictionary(grouping: list) { Self.key($0.name) }
     }
 
+    public func contains(_ artist: ArtistRef) -> Bool {
+        guard !names.isEmpty else { return false }
+        if let id = artist.id, ids.contains(id) { return true }
+        // Folding can group distinct names, so keep the same check as a short list
+        return names[Self.key(artist.name)]?.contains(where: artist.matches) == true
+    }
+
+    private static func key(_ name: String) -> String {
+        if name.utf8.allSatisfy({ $0 < 0x80 }) { return name.lowercased() }
+        let folded = name.folding(options: .caseInsensitive, locale: nil)
+        // Case folding can move a combining mark, leave accents to the final comparison
+        return String(folded.decomposedStringWithCanonicalMapping.unicodeScalars.filter {
+            $0.properties.canonicalCombiningClass == .notReordered
+        })
+    }
+}
+
+/// Keeps songs out of queues, radios and shuffles, a list's artists by name alone
+public struct Blocked: Sendable {
     public let artists: [ArtistRef]
     public let listed: ListedArtists?
     let explicit: Bool
@@ -86,8 +88,8 @@ public struct Blocked: Sendable {
     /// Video IDs YouTube labels AI
     let tagged: Set<String>
     /// Built only past a handful of entries so small configs pay zero setup cost
-    private let artistLookup: ArtistLookup?
-    private let sparedLookup: ArtistLookup?
+    private let artistLookup: ArtistIndex?
+    private let sparedLookup: ArtistIndex?
 
     public init(
         artists: [ArtistRef] = [], listed: ListedArtists? = nil, explicit: Bool = false, songs: Set<String> = [],
@@ -100,8 +102,8 @@ public struct Blocked: Sendable {
         self.disliked = disliked
         self.spared = spared
         self.tagged = tagged
-        artistLookup = artists.count > 4 ? ArtistLookup(artists) : nil
-        sparedLookup = spared.count > 4 ? ArtistLookup(spared) : nil
+        artistLookup = artists.count > 4 ? ArtistIndex(artists) : nil
+        sparedLookup = spared.count > 4 ? ArtistIndex(spared) : nil
     }
 
     public var isEmpty: Bool {

@@ -62,7 +62,8 @@ public enum PlaylistExport: Sendable {
     private static func appendCSVField(_ value: String, to out: inout String) {
         out.append("\"")
         if value.utf8.contains(UInt8(ascii: "\"")) {
-            out.append(value.replacing("\"", with: "\"\""))
+            // By scalar, as a quote and a combining mark after it are one Character
+            out.append(String(value.unicodeScalars.replacing("\"".unicodeScalars, with: "\"\"".unicodeScalars)))
         } else {
             out.append(value)
         }

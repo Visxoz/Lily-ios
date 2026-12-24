@@ -76,14 +76,15 @@ extension DiscordPresenceService {
             lastAckAt = monotonicNow()
 
             let outcome = await runSocketSession(socket: socket, socketID: socketID, accessToken: accessToken)
-            // A lookup outliving its socket would run offline or with a rejected token, a stale run leaves the new one's alone
-            if isCurrentRun(runID, generation: generation) { cancelArtworkLookup() }
+            // A stale run was cleaned up when it was cancelled, the lookup and heartbeat are the new one's
+            guard isCurrentRun(runID, generation: generation) else { return }
+            // A lookup outliving its socket would run offline or with a rejected token
+            cancelArtworkLookup()
             heartbeatTask?.cancel()
             heartbeatTask = nil
             if activeSocketID == socketID { activeSocket = nil }
             heartbeatInterval = nil
             awaitingAck = false
-            guard isCurrentRun(runID, generation: generation) else { return }
             if await !handleOutcome(outcome, usedToken: accessToken) {
                 return
             }
@@ -195,6 +196,8 @@ extension DiscordPresenceService {
                 Self.log.warning("Discord gateway receive failed, \(error.localizedDescription, privacy: .private)")
                 return .failed
             }
+            // A frame can land just as sign-out or a disconnect cancels the run
+            if Task.isCancelled { return .cancelled }
             switch DiscordGateway.parse(message, decoder: gatewayDecoder) {
             case .hello(let intervalMs):
                 let interval = Duration.milliseconds(max(intervalMs, 50))

@@ -79,9 +79,4 @@ enum CSV {
         guard data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) else { return nil }
         return String(data: data, encoding: .utf16) ?? ""
     }
-
-    /// A line `forEachRecord` reads back as `fields`, every field quoted so commas, quotes and line breaks survive
-    static func record(_ fields: [String]) -> String {
-        fields.map { "\"" + $0.replacing("\"", with: "\"\"") + "\"" }.joined(separator: ",") + "\r\n"
-    }
 }

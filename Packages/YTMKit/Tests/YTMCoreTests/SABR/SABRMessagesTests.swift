@@ -28,13 +28,17 @@ import Testing
 
     @Test func refusesHeadersItCannotPlace() {
         let numbered = P.field(1, 3) + P.field(3, 251) + P.field(9, 12)
-        #expect(MediaHeader(numbered) == nil, "no length")
-        #expect(MediaHeader(P.field(1, 3) + P.field(3, 251) + P.field(14, 8_000)) == nil, "neither numbered nor the start")
-        #expect(MediaHeader(P.field(3, 251) + P.field(9, 12) + P.field(14, 8_000)) == nil, "no id")
-        #expect(MediaHeader(P.field(1, 3) + P.field(9, 12) + P.field(14, 8_000)) == nil, "no itag")
-        #expect(MediaHeader(numbered + P.field(14, 0)) == nil, "empty")
-        #expect(MediaHeader(numbered + P.field(14, 8_000) + P.field(6, -1)) == nil, "before the file")
-        #expect(MediaHeader(Data([0x0A, 0x7F])) == nil, "malformed")
+        let start = P.field(6, 40_000)
+        let length = P.field(14, 8_000)
+        #expect(MediaHeader(numbered + start + length) != nil, "each case below is this with one thing wrong")
+        #expect(MediaHeader(numbered + start) == nil, "no length")
+        #expect(MediaHeader(numbered + length) == nil, "no start")
+        #expect(MediaHeader(P.field(1, 3) + P.field(3, 251) + start + length) == nil, "neither numbered nor the start")
+        #expect(MediaHeader(P.field(3, 251) + P.field(9, 12) + start + length) == nil, "no id")
+        #expect(MediaHeader(P.field(1, 3) + P.field(9, 12) + start + length) == nil, "no itag")
+        #expect(MediaHeader(numbered + start + P.field(14, 0)) == nil, "empty")
+        #expect(MediaHeader(numbered + length + P.field(6, -1)) == nil, "before the file")
+        #expect(MediaHeader(numbered + start + length + Data([0x0A, 0x7F])) == nil, "malformed")
     }
 
     // MARK: Requests

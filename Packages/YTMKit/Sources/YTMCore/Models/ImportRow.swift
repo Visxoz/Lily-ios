@@ -51,7 +51,7 @@ public struct ImportRow: Hashable, Sendable {
         // Plain M3U files are often in Windows' Western encoding
         let text = CSV.utf16(data) ?? String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
             ?? String(decoding: data, as: UTF8.self)
-        var rows: [ImportRow] = [], info: (seconds: Double?, name: String)?
+        var rows: [ImportRow] = [], info: (seconds: Double?, name: String?)?
         rows.reserveCapacity(min(256, maxRows))
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = Self.trimBlank(raw)
@@ -90,11 +90,12 @@ public struct ImportRow: Hashable, Sendable {
         return slice.startIndex == text.startIndex && slice.endIndex == text.endIndex ? text : String(slice)
     }
 
-    /// `#EXTINF:` then the length, any attributes, a comma and the name
-    private static func extinf(_ body: Substring) -> (seconds: Double?, name: String) {
+    /// `#EXTINF:` then the length, any attributes, a comma and the name, nil when blank
+    private static func extinf(_ body: Substring) -> (seconds: Double?, name: String?) {
         let comma = body.firstIndex(of: ",")
         let length = body[..<(comma ?? body.endIndex)].prefix { !$0.isWhitespace }
-        return (Double(length), comma.map { String(body[body.index(after: $0)...]) } ?? "")
+        let name = comma.map { body[body.index(after: $0)...] } ?? ""
+        return (Double(length), trimBlank(name).isEmpty ? nil : String(name))
     }
 
     /// "Artist - Title.mp3" from a path or file link

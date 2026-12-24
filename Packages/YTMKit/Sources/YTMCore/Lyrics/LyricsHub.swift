@@ -607,6 +607,7 @@ actor HubPass {
             case .failed(let failure): .failed(failure)
             case .skipped: .checking
             }
+            if case .passed = outcome { unreached = 0 }
             retryAfter = now + Self.backOff
             missedUntil.withLock { $0 = $0.map { min($0, now) } }
         }
