@@ -153,13 +153,17 @@ struct ToneMeterTests {
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
     }
 
-    @Test func treatsDiagonalCamelotKeysAsApart() {
+    @Test func agreesOneStepRoundTheWheelWhateverTheMode() {
+        // D minor and E minor sit a step either side of C, C minor and G minor three and two
         let c = keyTone(0)
-        #expect(harmony(c, keyTone(2, minor: true)) == .apart)
-        #expect(harmony(c, keyTone(4, minor: true)) == .apart)
+        #expect(harmony(c, keyTone(2, minor: true)) == .agree)
+        #expect(harmony(c, keyTone(4, minor: true)) == .agree)
         #expect(harmony(c, keyTone(9, minor: true)) == .agree)
         #expect(harmony(c, keyTone(7)) == .agree)
         #expect(harmony(c, keyTone(5)) == .agree)
+        #expect(harmony(c, keyTone(0, minor: true)) == .apart)
+        #expect(harmony(c, keyTone(7, minor: true)) == .apart)
+        #expect(harmony(c, keyTone(2)) == .apart)
     }
 
     @Test func ignoresNonFiniteSamples() throws {

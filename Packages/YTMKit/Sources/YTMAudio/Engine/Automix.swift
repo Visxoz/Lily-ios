@@ -41,7 +41,7 @@ enum Automix {
     /// The ramp's steepest in BPM per bar, the steeper one where no gentle one fits a phrase, then the steepest, tried
     /// only where every gentler blend buries a word or leaves a deep dip
     private static let slope = 2.5, steepSlope = 5.0, rescueSlope = 10.0
-    /// The most bars a blend runs where either song's singing is unknown or the keys are apart
+    /// The most bars a blend runs where either song's singing is unknown or the keys are apart with no bass to trade
     private static let unsungBars = 4
     /// Beats to a bar
     static let barBeats = 4.0
@@ -522,9 +522,10 @@ enum Automix {
         let canStretch = Stretch.Reader.rates.contains(rate)
         let (outBPM, inBPM) = (60 * rate / po, 60 * rate / pi)
         let gap = max(0, abs(outBPM - inBPM) - 4 * max(outBPM, inBPM).ulp)
+        // Keys apart still run 8 bars where both carry bass, as the trade keeps the low end to one song.
+        let most = !voices.known ? unsungBars : heard != .apart ? phrases[0] : tail.bass && intro.bass ? phrases[1] : unsungBars
         let candidates = layouts(
-            gap: gap, most: voices.known && heard != .apart ? phrases[0] : unsungBars,
-            detuned: heard == .detuned, outroBars: min(tail.outro, maxSeconds * rate) / (barBeats * po)
+            gap: gap, most: most, detuned: heard == .detuned, outroBars: min(tail.outro, maxSeconds * rate) / (barBeats * po)
         )
         let tailHasPhrases = tail.cues?.hasPhrases == true
         let introHasPhrases = intro.cues?.hasPhrases == true

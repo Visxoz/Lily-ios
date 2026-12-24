@@ -92,7 +92,7 @@ extension Automix {
     private static let maxDetune = 35.0
 
     /// For two confident keys, detuned where their tunings sit over `maxDetune` off a whole semitone apart, else agree
-    /// within one step of it on the Camelot wheel or its relative, apart further
+    /// within one step of it on the Camelot wheel, major or minor, apart further
     static func harmony(out: Tone.Key?, next: Tone.Key?) -> Harmony {
         guard let out, let next, out.confident, next.confident else { return .unknown }
         let shift = (Double(out.cents) - Double(next.cents)) / 100
@@ -101,8 +101,8 @@ extension Automix {
         let semitones = shift.rounded()
         guard abs(shift - semitones) * 100 <= maxDetune else { return .detuned }
         let steps = abs(Tone.camelot(out.tonic + Int(semitones), minor: out.minor) - Tone.camelot(next.tonic, minor: next.minor))
-        let agrees = out.minor == next.minor ? min(steps, 12 - steps) <= 1 : steps == 0
-        return agrees ? .agree : .apart
+        // Major or minor is misheard within one song too often to count, the wheel number holds.
+        return min(steps, 12 - steps) <= 1 ? .agree : .apart
     }
 }
 

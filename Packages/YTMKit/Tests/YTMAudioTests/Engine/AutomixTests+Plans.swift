@@ -380,9 +380,9 @@ extension AutomixTests {
     }
 
     @Test func laysOutPairsAsTheyWereHeard() throws {
-        // Keys apart cap 130.1 into 137.9 at 4 bars, so the steeper ramp
+        // Keys apart cap 130.1 into 137.9 at 8 bars, as both carry bass to trade
         let (fast, faster) = kicked(130.1, 137.9, tones: (inTune, apart))
-        #expect(synced(fast, faster, voices: voices(30, 30)).map { sizes($0.layout) } == [1, 2, 1])
+        #expect(synced(fast, faster, voices: voices(30, 30)).map { sizes($0.layout) } == [2, 4, 2])
         // 16 bars of 123.1 into 107.6 span past 30 s, so 8 with the steeper ramp
         let (slow, slower) = kicked(123.1, 107.6, tones: (inTune, keyTone(7)))
         let found = try #require(synced(slow, slower, voices: voices(30, 30)))
@@ -495,8 +495,19 @@ extension AutomixTests {
             return synced(tail, intro, voices: voices).map(barsRun)
         }
         #expect(bars((nil, nil), Automix.Voices()) == 4)
-        #expect(bars((inTune, apart), voices(30, 30)) == 4, "or where the keys are apart")
+        #expect(bars((inTune, apart), voices(30, 30)) == 4, "or where the keys are apart with no bass to trade")
         #expect(bars((inTune, keyTone(7)), voices(30, 30)) == 8, "known and agreeing")
+    }
+
+    @Test func runsEightBarsOfKeysApartWhereBothCarryBass() {
+        let bars = { (tones: (Automix.Tone?, Automix.Tone?), voices: Automix.Voices) in
+            let tail = bassNoiseMeter.analysis(seed: steadyBeats(120, bars: true), tone: tones.0)
+            let intro = bassNoiseMeter.analysis(frames: Int(30 * Fixtures.rate), seed: steadyBeats(121.2, bars: true), tone: tones.1)
+            return synced(tail, intro, voices: voices).map(barsRun)
+        }
+        #expect(bars((inTune, apart), voices(30, 30)) == 8)
+        #expect(bars((inTune, apart), Automix.Voices()) == 4, "the singing unknown")
+        #expect(bars((inTune, detuned), voices(30, 30)) == 3, "detuned as short as ever")
     }
 
     @Test func blendsDetunedKeysOverTheShortestLayout() throws {
