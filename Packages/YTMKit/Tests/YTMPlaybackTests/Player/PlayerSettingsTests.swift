@@ -12,10 +12,10 @@ struct PlayerSettingsTests {
         rig.settings.value.automix = true
         rig.player.apply(rig.settings.value)
         await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
-        await rig.tick(at: 140)
+        await rig.tick(at: 110)
         #expect(rig.audio.next == nil, "not yet")
-        await rig.tick(at: 142)
-        #expect(rig.audio.next?.id.hasPrefix("b#") == true, "queued by the longest blend and the silence it may cut")
+        await rig.tick(at: 112)
+        #expect(rig.audio.next?.id.hasPrefix("b#") == true, "queued by the longest blend, the silence it may cut and the models' time")
         #expect(rig.audio.nextTransition == .automix)
     }
 

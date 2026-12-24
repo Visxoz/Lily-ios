@@ -1,11 +1,12 @@
 import Foundation
+import os
 
 /// Plans the fade into the next item, and hands Automix's windows to the beat model
 extension PlaybackEngine {
     /// Seconds to spare past the tail's analysis before a blend waits no longer for the beat model
     private static let beatWaitSeconds = 3.0
-    /// Song seconds Automix's reach adds so the next item is asked of the beat model early enough to answer in time
-    static let beatModelSeconds = 10.0
+    /// Song seconds Automix's reach adds so a slow phone on mobile data can still resolve, fetch and model both songs
+    static let beatModelSeconds = 40.0
 
     func useAutomixModels(_ files: AudioPlayer.ModelFiles, replacing old: AudioPlayer.ModelFiles) {
         let vocalsChanged = files.events != old.events || files.vocals != old.vocals
@@ -76,6 +77,7 @@ extension PlaybackEngine {
               track.length != nil else { return }
         let limit = Self.trimFrames(rate)
         let (start, length, style, decks): (Int64, Int64, Automix.Style, Automix.Decks?)
+        var made: FadePlan.Made?
         switch nextTransition {
         case .gapless:
             return
@@ -129,10 +131,11 @@ extension PlaybackEngine {
             )
             // The planner counts from the start of the tail.
             (start, length, style, decks) = (found - Int64(tail.frames) + Int64(mix.start), Int64(mix.frames), mix.style, mix.decks)
+            made = (style, tail.beats?.source, intro.beats?.source, Double(found - track.position) / rate)
         }
         plan = FadePlan(
             from: track, start: start, length: length, mixer: Automix.Mixer(frames: Int(length), style: style, rate: rate),
-            decks: decks
+            decks: decks, made: made
         )
     }
 
@@ -286,4 +289,9 @@ extension PlaybackEngine {
         }
         fill()
     }
+}
+
+extension Logger {
+    /// One line per Automix transition, never a song's ID or title
+    static let automix = Logger(subsystem: "Lily", category: "Automix")
 }

@@ -22,15 +22,22 @@ struct GaplessScheduler {
     var queuedFailed = false
     /// The song last tried for queueing, so a failure is not retried every tick.
     private(set) var tried: String?
+    /// How long a failed try waits for its one more, so a network blip doesn't cost the transition
+    var retryAfter = Duration.seconds(5)
+    /// When `tried` is due its second try, nil with none owed
+    private var retryAt: ContinuousClock.Instant?
+    /// `tried` has used up its second try
+    private var retried = false
     /// On mobile data a video gets one chance to find its song version just before the engine needs it
     var versionTried: String?
     /// Where the current and next songs are sung, for Automix.
     var sung = SungSpans()
 
-    /// Album tracks in order are often written to run straight on, so are never blended into.
+    /// Album tracks in order are often written to run straight on, so are never blended into. Only an album's own
+    /// page numbers them, so two of its songs met in a radio, playlist or the library still mix.
     static func inAlbumOrder(_ current: Track?, _ next: Track) -> Bool {
-        guard let current, let album = current.album?.id, album == next.album?.id else { return false }
-        guard let a = current.trackNumber, let b = next.trackNumber else { return true }
+        guard let current, let album = current.album?.id, album == next.album?.id,
+              let a = current.trackNumber, let b = next.trackNumber else { return false }
         return a < .max && a + 1 == b
     }
 
@@ -48,21 +55,32 @@ struct GaplessScheduler {
 
     /// `stale`: the queued song is no longer next; `due`: the song to queue now, and how it follows.
     func plan(
-        position: Double, duration: Double, started: Bool, current: Track?, next: Track?, transition: Transition, speed: Double
+        position: Double, duration: Double, started: Bool, current: Track?, next: Track?, transition: Transition, speed: Double,
+        now: ContinuousClock.Instant = .now
     ) -> (stale: Bool, due: (id: String, transition: Transition)?) {
         let transition = Self.transition(transition, from: current, to: next)
         let stale = queued.map { $0.trackID != next?.id } ?? false
         let nearEnd = started && duration > 0 && duration - position <= Self.lead(transition, speed: speed) && (queued == nil || stale)
-        guard nearEnd, let next, tried != next.id else { return (stale, nil) }
+        guard nearEnd, let next, tried != next.id || retryAt.map({ now >= $0 }) == true else { return (stale, nil) }
         return (stale, (next.id, transition))
     }
 
     mutating func forgetTried() {
         tried = nil
+        retryAt = nil
     }
 
     mutating func markTried(_ id: String) {
+        if tried != id { retried = false }
         tried = id
+        retryAt = nil
+    }
+
+    /// The try of `id` failed, so it gets one more after `retryAfter`.
+    mutating func failed(_ id: String, at now: ContinuousClock.Instant = .now) {
+        guard tried == id, !retried else { return }
+        retried = true
+        retryAt = now + retryAfter
     }
 
     mutating func setQueued(_ queued: Queued) {
@@ -74,7 +92,7 @@ struct GaplessScheduler {
     mutating func forget() {
         queued = nil
         queuedFailed = false
-        tried = nil
+        forgetTried()
         versionTried = nil
     }
 
@@ -157,6 +175,7 @@ extension PlayerController {
             gapless.setQueued(.init(trackID: next.id, itemID: item.id, prefetched: prefetched))
         } catch {
             Logger.playback.debug("could not queue the next track: \(sentence(for: error), privacy: .public)")
+            gapless.failed(next.id)
         }
     }
 
@@ -165,7 +184,8 @@ extension PlayerController {
         queueing?.cancel()
         guard gapless.queued != nil else { return gapless.forget() }
         gapless.unqueue(into: &prefetcher)
-        audio.setNext(nil, .gapless, sung: Sung())
+        // Told Automix still follows, the engine keeps what it has heard of the playing song's end
+        audio.setNext(nil, isAutomixing(to: queue.peekNext(repeat: repeatMode)) ? .automix : .gapless, sung: Sung())
     }
 
     /// The queued song became audible: moves the queue on without loading anything.

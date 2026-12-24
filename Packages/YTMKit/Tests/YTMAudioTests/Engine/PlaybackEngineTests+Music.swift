@@ -309,6 +309,25 @@ extension PlaybackEngineTests {
         #expect(await playback.state { !$0.readingMusic && $0.producing?.beatAsks.isEmpty == true })
     }
 
+    @Test func aChangeOfNextSongKeepsTheTailsScanUnderWay() async throws {
+        let gate = MusicGate()
+        defer { gate.release() }
+        let reader = MusicProbe(gate: gate)
+        let playback = try await musicBlend(reader)
+        let task = try #require(await playback.state { $0.producing?.musicTask })
+        let two = try reader.item("two", in: try stretched())
+        await playback.state { engine in
+            engine.setNext(nil, .automix, session: 1)
+            #expect(engine.producing?.beatAsks[.tail] != nil && engine.producing?.musicTask == task)
+            engine.setNext(two, .automix, session: 1)
+        }
+        gate.release()
+        await task.value
+        #expect(!task.isCancelled && !reader.wasCancelled)
+        let tail = await playback.state { $0.producing?.analyses.tail?.analysis }
+        #expect(tail?.cues?.detail == .phrases, "heard once, and kept for the new next")
+    }
+
     @Test func stoppingCancelsTheVocalScanAndDropsTheQueuedStereoWindow() async throws {
         let gate = MusicGate()
         defer { gate.release() }

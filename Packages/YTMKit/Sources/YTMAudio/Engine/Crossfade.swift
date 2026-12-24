@@ -11,6 +11,9 @@ struct FadePlan {
     let mixer: Automix.Mixer
     /// Both decks, nil plays both as they are
     let decks: Automix.Decks?
+    /// Automix's style, each window's beat source and the song seconds left as it was planned, for the log
+    typealias Made = (style: Automix.Style, tail: Automix.Beats.Source?, intro: Automix.Beats.Source?, left: Double)
+    let made: Made?
 }
 
 struct Fade {

@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 
 extension PlaybackEngine {
     /// Allow for a short last buffer or a late callback, without sending a burst after a stall
@@ -251,7 +252,7 @@ extension PlaybackEngine {
         if incoming.sampleRate != rate, !incoming.matchRate(rate) {
             return
         }
-        var (length, mixer) = (plan.length, plan.mixer)
+        var (length, mixer, made) = (plan.length, plan.mixer, plan.made)
         if length > 0, let decks = plan.decks {
             // Both or neither so the beats never meet halfway, deferring a short crossfade if a deck fails
             if let outgoing = Stretch.Reader(curve: decks.outgoing, from: plan.from.position, rate: rate),
@@ -263,11 +264,12 @@ extension PlaybackEngine {
                 let short = min(remaining, Int64(0.5 * rate))
                 let fallback = Automix.Mixer(frames: Int(short), style: .crossfade, rate: rate)
                 let deferred = plan.start + remaining - short
+                made?.style = .crossfade
                 if plan.from.position < deferred {
                     // Drop the pre-matched resampler so a seek or startAfresh before `deferred` keeps native rate
                     incoming.resetRate()
                     self.plan = FadePlan(
-                        from: plan.from, start: deferred, length: short, mixer: fallback, decks: nil
+                        from: plan.from, start: deferred, length: short, mixer: fallback, decks: nil, made: made
                     )
                     return
                 }
@@ -279,6 +281,19 @@ extension PlaybackEngine {
         if length > 0 {
             fade = Fade(from: plan.from, length: length, mixer: mixer)
         }
+        guard let made else { return }
+        // The case's name alone, whatever cases the planner has
+        let style = String(String(describing: made.style).prefix { $0 != "(" })
+        let beats = [made.tail, made.intro].map { $0.map { String(describing: $0) } ?? "none" }.joined(separator: " into ")
+        // On one beat clock when stretched, or blended as they are with a grid on both sides
+        let synced = incoming.deck != nil || (style == "blend" && made.tail != nil && made.intro != nil)
+        let seconds = Double(length) / rate
+        Logger.automix.debug(
+            """
+            \(style, privacy: .public), synced \(synced), \(seconds, format: .fixed(precision: 1)) s, beats \(beats, privacy: .public), \
+            planned \(made.left, format: .fixed(precision: 1)) s before the end
+            """
+        )
     }
 
     private func followOn() -> Bool {

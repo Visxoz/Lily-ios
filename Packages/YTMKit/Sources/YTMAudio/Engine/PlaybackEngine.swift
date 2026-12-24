@@ -235,7 +235,8 @@ actor PlaybackEngine {
         guard session == self.session, heard != nil else { return }
         dropNext(keeping: item)
         next = item.flatMap { open($0, at: 0, announcingStart: false, upcoming: true) }
-        if nextTransition == .automix, transition != .automix || next == nil { producing?.resetBeats() }
+        // A change of next alone keeps the tail's analysis, done or under way
+        if nextTransition == .automix, transition != .automix { producing?.resetBeats() }
         nextTransition = transition
         nextSung = sung
         // The item heard ended waiting for the next, which is gone.

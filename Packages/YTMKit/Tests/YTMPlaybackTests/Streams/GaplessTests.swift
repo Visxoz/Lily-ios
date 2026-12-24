@@ -12,12 +12,14 @@ struct GaplessTests {
     @Test func runsAnAlbumOnWithoutFading() {
         let first = track("a", 1)
         #expect(GaplessScheduler.inAlbumOrder(first, track("a", 2)))
-        #expect(GaplessScheduler.inAlbumOrder(first, track("a", nil)), "numbers unknown, assumed in order")
     }
 
     @Test func fadesBetweenAnythingElse() {
         let first = track("a", 1)
         #expect(!GaplessScheduler.inAlbumOrder(first, track("a", 5)), "shuffled")
+        #expect(!GaplessScheduler.inAlbumOrder(first, track("a", nil)), "numbers unknown, so not known to be in order")
+        #expect(!GaplessScheduler.inAlbumOrder(track("a", nil), track("a", nil)), "as two of an album met in a radio or playlist")
+        #expect(GaplessScheduler.transition(.automix, from: song("a", album: "x"), to: song("b", album: "x")) == .automix)
         #expect(!GaplessScheduler.inAlbumOrder(first, track("b", 2)))
         #expect(!GaplessScheduler.inAlbumOrder(track(nil, nil), track(nil, nil)))
         #expect(!GaplessScheduler.inAlbumOrder(nil, first))
@@ -28,7 +30,7 @@ struct GaplessTests {
         #expect(GaplessScheduler.lead(.gapless, speed: 1) == 15)
         #expect(GaplessScheduler.lead(.crossfade(6, .equalPower), speed: 1) == 25)
         #expect(GaplessScheduler.lead(.crossfade(12, .smooth), speed: 1) == 31, "the longest fade offered")
-        #expect(GaplessScheduler.lead(.automix, speed: 1) == 59, "the outgoing window, its sound end and the beat model's answer")
+        #expect(GaplessScheduler.lead(.automix, speed: 1) == 89, "the outgoing window, its sound end and both songs' models")
         #expect(abs(GaplessScheduler.lead(.crossfade(6, .equalPower), speed: 1.2) - 28) < 1e-9, "only opening the next takes clock time")
     }
 
@@ -43,6 +45,57 @@ struct GaplessTests {
         #expect(plan(at: 176).due?.transition == .crossfade(6, .equalPower), "songs of different albums fade")
         scheduler.markTried("b")
         #expect(plan(at: 190).due == nil, "a failed attempt is not retried every tick")
+    }
+
+    @Test func retriesAFailedAttemptOnceAfterAShortWait() {
+        var scheduler = GaplessScheduler()
+        let (a, b) = (song("a"), song("b"))
+        let failedAt = ContinuousClock.now
+        func due(after wait: Duration) -> Bool {
+            scheduler.plan(
+                position: 190, duration: 200, started: true, current: a, next: b, transition: .gapless, speed: 1, now: failedAt + wait
+            ).due != nil
+        }
+        scheduler.markTried("b")
+        scheduler.failed("b", at: failedAt)
+        #expect(!due(after: .seconds(1)), "not on the next tick")
+        #expect(due(after: scheduler.retryAfter))
+        scheduler.markTried("b")
+        #expect(!due(after: .seconds(60)), "under way again")
+        scheduler.failed("b", at: failedAt)
+        #expect(!due(after: .seconds(60)), "only the once")
+        scheduler.forget()
+        scheduler.markTried("b")
+        scheduler.failed("b", at: failedAt)
+        #expect(due(after: scheduler.retryAfter), "afresh once it is next again")
+    }
+
+    @Test @MainActor func aNextSongWhoseStreamFailedOnceIsStillQueued() async {
+        let rig = await started()
+        rig.player.gapless.retryAfter = .zero
+        rig.music.set { $0.failing = ["b"] }
+        await rig.play(songs("a", "b"))
+        await rig.tick(at: 186)
+        #expect(rig.audio.next == nil, "its stream failed")
+        rig.music.set { $0.failing = [] }
+        await rig.tick(at: 187)
+        #expect(rig.audio.next?.id.hasPrefix("b#") == true, "one blip no longer costs the transition")
+    }
+
+    @Test @MainActor func aChangeOfNextSongTellsTheEngineWhetherAutomixStillFollows() async {
+        let rig = await started()
+        rig.settings.value.automix = true
+        rig.player.apply(rig.settings.value)
+        await rig.play(songs("a", "b", "c", "d"))
+        await rig.tick(at: 150)
+        #expect(rig.audio.next?.id.hasPrefix("b#") == true && rig.audio.nextTransition == .automix)
+        rig.player.removeFromQueue(atOffsets: [1])
+        await rig.settle()
+        #expect(rig.audio.next == nil && rig.audio.nextTransition == .automix, "so it keeps its analysis of the playing song's end")
+        await rig.tick(at: 151)
+        #expect(rig.audio.next?.id.hasPrefix("c#") == true && rig.audio.nextTransition == .automix)
+        rig.player.setSleepTimer(.endOfSong)
+        #expect(rig.audio.next == nil && rig.audio.nextTransition == .gapless, "nothing follows, so the analysis under way is dropped")
     }
 
     @Test func runsAnAlbumInOrderStraightOnWhateverIsSet() {
