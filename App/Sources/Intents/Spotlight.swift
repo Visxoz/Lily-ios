@@ -62,6 +62,8 @@ enum Spotlight {
         // Sorted, as downloads come from a dictionary whose order changes every launch
         let items = raw.sorted { $0.link < $1.link }
         var hash = SHA256()
+        // Differs from 1.1.0's, whose indexes lost items, so each is checked once
+        hash.update(data: zeroByte)
         for item in items {
             feed(item.link, into: &hash)
             feed(item.title, into: &hash)
@@ -85,7 +87,7 @@ enum Spotlight {
             held = try? await found(in: list)
             // Nothing, though it was written to before, may be a bad answer, so the next change asks again.
             // A new index has an empty state, not nil.
-            if held?.isEmpty == true, state?.isEmpty == false { held = nil }
+            if held?.isEmpty == true, state?.isEmpty == false, last?.items.isEmpty != true { held = nil }
         }
         let changed = items.values.filter { held?[$0.link] != $0 }
         // An answer can lack some, so what the index was given counts too
@@ -93,9 +95,10 @@ enum Spotlight {
         // An emptied list goes whole, so signing out leaves none of the last account's playlists
         queueBatch(changed, removing: items.isEmpty ? nil : Array(gone), in: list, on: index)
         // Without the new digest, the next change or launch tries the whole list again
+        let digest = held == nil ? Data(zeroByte) : listing.digest
         do {
-            try await index.endBatch(withClientState: held == nil ? Data(zeroByte) : listing.digest)
-            return held.map { _ in Written(digest: listing.digest, items: items, isChecked: true) }
+            try await index.endBatch(withClientState: digest)
+            return Written(digest: digest, items: items, isChecked: held != nil)
         } catch {
             return nil
         }
