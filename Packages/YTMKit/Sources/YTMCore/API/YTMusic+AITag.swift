@@ -1,5 +1,3 @@
-import Foundation
-
 extension YTMusic {
     /// Whether YouTube labels the song AI, asked in English as the label's text is read and signed out as it's public
     @concurrent

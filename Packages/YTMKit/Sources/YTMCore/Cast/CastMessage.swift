@@ -19,18 +19,14 @@ struct CastMessage: Equatable, Sendable {
         static let media = "urn:x-cast:com.google.cast.media"
     }
 
-    init(source: String = CastMessage.sender, destination: String, namespace: String, payload: String) {
-        self.source = source
-        self.destination = destination
-        self.namespace = namespace
-        self.payload = payload
-    }
-
     /// Pre-encoded frames for the 5 s heartbeat and initial receiver connect, avoiding JSON and protobuf work
     static let pingFrame = CastMessage(destination: receiver, namespace: Namespace.heartbeat, payload: #"{"type":"PING"}"#).framed
     static let pongReceiverFrame = CastMessage(destination: receiver, namespace: Namespace.heartbeat, payload: #"{"type":"PONG"}"#).framed
     static let connectReceiverFrame = CastMessage(destination: receiver, namespace: Namespace.connection, payload: #"{"type":"CONNECT"}"#).framed
+}
 
+// Apart, so the memberwise init stays
+extension CastMessage {
     /// Nil for a binary payload or bytes that aren't a CastMessage
     init?(body: ArraySlice<UInt8>) {
         var index = body.startIndex

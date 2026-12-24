@@ -23,7 +23,7 @@ private final class UploadServer: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
-        Self.requests.withLock { $0.append((request, Self.body(of: request))) }
+        Self.requests.withLock { $0.append((request, requestBody(of: request))) }
         var headers: [String: String] = [:]
         var status = 200
         var moved: URLRequest?
@@ -42,46 +42,16 @@ private final class UploadServer: URLProtocol {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)
     }
-
-    /// A protocol sees a body as a stream
-    private static func body(of request: URLRequest) -> Data {
-        guard let stream = request.httpBodyStream else { return request.httpBody ?? Data() }
-        stream.open()
-        defer { stream.close() }
-        var body = Data()
-        var buffer = [UInt8](repeating: 0, count: 4_096)
-        while true {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            guard read > 0 else { return body }
-            body.append(buffer, count: read)
-        }
-    }
 }
 
 @Suite(.serialized) struct UploadTests {
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [UploadServer.self]
-        return URLSession(configuration: config)
-    }()
+    private let session = ephemeralStubSession(for: UploadServer.self)
 
-    /// VisitorData's saved file, in the same shape, so no visitor ID is fetched
-    private struct Saved: Codable, Sendable {
-        let value: String
-        let fetched: Date
-    }
-
-    private func client(signedIn: Bool) async throws -> (YTMusic, GoogleAuth) {
-        let auth = GoogleAuth(persists: false)
-        if signedIn {
-            let cookie = try #require(HTTPCookie(properties: [.name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/"]))
-            try await auth.signIn(cookies: [cookie])
-        } else {
-            await auth.signOut()
-        }
+    private func client(signedIn: Bool) async throws -> YTMusic {
+        let auth = try await signedIn ? signedInAuth() : GoogleAuth(persists: false)
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-upload-\(UUID().uuidString)"))
-        store.save(Saved(value: "visitor", fetched: .now), to: .visitor)
-        return (YTMusic(auth: auth, store: store), auth)
+        store.save(SavedVisitor(value: "visitor", fetched: .now), to: .visitor)
+        return YTMusic(auth: auth, store: store)
     }
 
     private func song(_ name: String, _ bytes: Data = Data([1, 2, 3, 4, 5])) throws -> URL {
@@ -93,11 +63,10 @@ private final class UploadServer: URLProtocol {
     }
 
     @Test func startsThenSendsTheFileWithTheAccountsHeaders() async throws {
-        let (api, auth) = try await client(signedIn: true)
+        let api = try await client(signedIn: true)
         let target = "https://upload.youtube.com/upload/usermusic/http?authuser=0&upload_id=abc&upload_protocol=resumable"
         UploadServer.reset(target: target)
         try await api.upload(try song("Song & Co=1+2%.mp3"), session: session) { _ in }
-        await auth.signOut()
 
         let sent = UploadServer.requests.withLock(\.self)
         try #require(sent.count == 2)
@@ -129,23 +98,21 @@ private final class UploadServer: URLProtocol {
         "http://upload.youtube.com/upload?id=1", "https://upload.youtube.com.example.org/upload?id=1",
     ])
     func sendsNothingToAnUploadURLOffYouTube(target: String) async throws {
-        let (api, auth) = try await client(signedIn: true)
+        let api = try await client(signedIn: true)
         UploadServer.reset(target: target)
         await #expect(throws: YTMError.blocked) { try await api.upload(try song("song.mp3"), session: session) { _ in } }
-        await auth.signOut()
         #expect(UploadServer.requests.withLock(\.self).count == 1, "the file and the account's cookies stay")
     }
 
     @Test func failsWhenTheFileIsRefused() async throws {
-        let (api, auth) = try await client(signedIn: true)
+        let api = try await client(signedIn: true)
         UploadServer.reset(target: "https://upload.youtube.com/upload?id=1", finished: 403)
         await #expect(throws: YTMError(status: 403)) { try await api.upload(try song("song.mp3"), session: session) { _ in } }
-        await auth.signOut()
         #expect(UploadServer.requests.withLock(\.self).count == 2)
     }
 
     @Test(.timeLimit(.minutes(1))) func followsARedirectWithinYouTubeOnly() async throws {
-        let (api, auth) = try await client(signedIn: true)
+        let api = try await client(signedIn: true)
         let target = "https://upload.youtube.com/upload?id=1"
         let within = try #require(URL(string: "https://music.youtube.com/upload?id=2"))
         UploadServer.reset(target: target, redirect: within)
@@ -154,7 +121,6 @@ private final class UploadServer: URLProtocol {
 
         UploadServer.reset(target: target, redirect: URL(string: "https://lh3.googleusercontent.com/upload?id=2"))
         await #expect(throws: YTMError(status: 307)) { try await api.upload(try song("song.mp3"), session: session) { _ in } }
-        await auth.signOut()
         #expect(UploadServer.requests.withLock(\.self).count == 2, "the file and the account's cookies stay")
     }
 
@@ -169,10 +135,9 @@ private final class UploadServer: URLProtocol {
     }
 
     @Test func failsWithoutAnUploadURL() async throws {
-        let (api, auth) = try await client(signedIn: true)
+        let api = try await client(signedIn: true)
         UploadServer.reset(target: nil)
         let error = await #expect(throws: YTMError.self) { try await api.upload(try song("song.mp3"), session: session) { _ in } }
-        await auth.signOut()
         #expect(error?.kind == .parse)
         #expect(UploadServer.requests.withLock(\.self).count == 1)
     }
@@ -188,11 +153,10 @@ private final class UploadServer: URLProtocol {
         #expect(throws: YTMError.self) { try YTMusic.checkUpload(URL(filePath: "/a/mp3"), size: 1) }
 
         UploadServer.reset(target: "https://upload.youtube.com/upload?id=1")
-        let (api, auth) = try await client(signedIn: true)
+        let api = try await client(signedIn: true)
         let refused = await #expect(throws: YTMError.self) { try await api.upload(try song("song.wav"), session: session) { _ in } }
-        await auth.signOut()
         #expect(refused?.kind == .refused)
-        let (signedOut, _) = try await client(signedIn: false)
+        let signedOut = try await client(signedIn: false)
         let unsigned = await #expect(throws: YTMError.self) { try await signedOut.upload(try song("song.mp3"), session: session) { _ in } }
         #expect(unsigned?.kind == .notSignedIn)
         #expect(UploadServer.requests.withLock(\.self).isEmpty)

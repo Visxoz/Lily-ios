@@ -30,7 +30,7 @@ public struct ListedArtists: Sendable {
                 allASCII = false
                 break
             }
-            hasher.combine(UInt32(byte >= 65 && byte <= 90 ? byte | 0x20 : byte))
+            hasher.combine(UInt32(byte.asciiLowercased))
         }
         if allASCII { return hasher.finalize() }
         var unicodeHasher = Hasher()
@@ -49,16 +49,22 @@ public struct ListedArtists: Sendable {
 
 /// `ArtistRef.matches` over a whole list at once, by ID or folded name
 public struct ArtistIndex: Equatable, Sendable {
+    /// Up to this many are scanned, quicker than folding each name asked about
+    private static let short = 4
+
+    private let list: [ArtistRef]
     private let ids: Set<String>
     private let names: [String: [ArtistRef]]
 
     public init(_ list: [ArtistRef] = []) {
-        ids = Set(list.lazy.compactMap(\.id))
-        names = Dictionary(grouping: list) { Self.key($0.name) }
+        self.list = list
+        let indexed = list.count > Self.short ? list : []
+        ids = Set(indexed.lazy.compactMap(\.id))
+        names = Dictionary(grouping: indexed) { Self.key($0.name) }
     }
 
     public func contains(_ artist: ArtistRef) -> Bool {
-        guard !names.isEmpty else { return false }
+        if list.count <= Self.short { return list.contains(where: artist.matches) }
         if let id = artist.id, ids.contains(id) { return true }
         // Folding can group distinct names, so keep the same check as a short list
         return names[Self.key(artist.name)]?.contains(where: artist.matches) == true
@@ -83,13 +89,11 @@ public struct Blocked: Sendable {
     let songs: Set<String>
     /// This session's ratings, which beat a row's own, while disliked songs are skipped, nil when they aren't
     let disliked: [String: Rating]?
-    /// Exempt from `listed` and `tagged` alone, so one blocked by hand stays blocked
-    let spared: [ArtistRef]
     /// Video IDs YouTube labels AI
     let tagged: Set<String>
-    /// Built only past a handful of entries so small configs pay zero setup cost
-    private let artistLookup: ArtistIndex?
-    private let sparedLookup: ArtistIndex?
+    private let artistLookup: ArtistIndex
+    /// Exempt from `listed` and `tagged` alone, so one blocked by hand stays blocked
+    private let sparedLookup: ArtistIndex
 
     public init(
         artists: [ArtistRef] = [], listed: ListedArtists? = nil, explicit: Bool = false, songs: Set<String> = [],
@@ -100,10 +104,9 @@ public struct Blocked: Sendable {
         self.explicit = explicit
         self.songs = songs
         self.disliked = disliked
-        self.spared = spared
         self.tagged = tagged
-        artistLookup = artists.count > 4 ? ArtistIndex(artists) : nil
-        sparedLookup = spared.count > 4 ? ArtistIndex(spared) : nil
+        artistLookup = ArtistIndex(artists)
+        sparedLookup = ArtistIndex(spared)
     }
 
     public var isEmpty: Bool {
@@ -115,25 +118,10 @@ public struct Blocked: Sendable {
         if explicit && track.isExplicit { return true }
         if songs.contains(track.id) { return true }
         if let disliked, (disliked[track.id] ?? track.rating) == .dislike { return true }
-        if isBlockedArtist(track) { return true }
-        if tagged.contains(track.id), !isSparedTrack(track) { return true }
+        if track.artists.contains(where: artistLookup.contains) { return true }
+        if tagged.contains(track.id), !track.artists.contains(where: sparedLookup.contains) { return true }
         guard let listed else { return false }
-        return track.artists.contains { artist in listed.has(artist.name) && !isSpared(artist) }
-    }
-
-    private func isBlockedArtist(_ track: Track) -> Bool {
-        if let artistLookup { return track.artists.contains { artistLookup.contains($0) } }
-        return track.isBy(anyOf: artists)
-    }
-
-    private func isSparedTrack(_ track: Track) -> Bool {
-        if let sparedLookup { return track.artists.contains { sparedLookup.contains($0) } }
-        return track.isBy(anyOf: spared)
-    }
-
-    private func isSpared(_ artist: ArtistRef) -> Bool {
-        if let sparedLookup { return sparedLookup.contains(artist) }
-        return spared.contains(where: artist.matches)
+        return track.artists.contains { artist in listed.has(artist.name) && !sparedLookup.contains(artist) }
     }
 }
 

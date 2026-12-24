@@ -5,7 +5,7 @@ extension YTMusic {
     private static let librarySignIn: LocalizedStringResource = "Sign in to see your playlists, albums and artists."
 
     @concurrent
-    func libraryPage(_ sorts: [LibraryList: LibrarySort] = [:], includePodcasts: Bool = true) async throws -> Page {
+    func libraryPage(_ sorts: [LibraryList: LibrarySort], includePodcasts: Bool) async throws -> Page {
         try await requireSignIn(Self.librarySignIn)
         let locale = innerTube.currentLocale()
         let context = ItemContext(language: locale.hl)
@@ -169,7 +169,6 @@ extension Page {
         return Section.cards(String(localized: "Pinned"), listed(pins), layout: .carousel)
     }
 
-    /// Every section's cards
     public var cards: [Card] {
         var cards: [Card] = []
         for case .cards(let section) in sections { cards += section.cards }
@@ -290,7 +289,6 @@ private extension LibrarySort {
         return result
     }
 
-    /// Sorts tracks by the chosen key and flips the result when reversed
     func sortedTracks(_ tracks: [Track], reversed: Bool) -> [Track] {
         guard tracks.count > 1, self != .added || reversed else { return tracks }
         return sorted(
@@ -315,11 +313,6 @@ private extension LibrarySort {
             guard fastEnglish else {
                 prefix = 0
                 flags = 0
-                return
-            }
-            if raw.isEmpty {
-                prefix = 0
-                flags = Self.simpleASCII | Self.fitsInPrefix
                 return
             }
             let scan: (prefix: UInt64, flags: UInt8) = raw.utf8.withContiguousStorageIfAvailable { buf in
@@ -360,11 +353,6 @@ private extension LibrarySort {
         }
     }
 
-    /// Folds ASCII uppercase to lowercase on the fly with zero allocations
-    private static func foldASCII(_ byte: UInt8) -> UInt8 {
-        byte >= 65 && byte <= 90 ? byte | 0x20 : byte
-    }
-
     /// Compares two digit-free ASCII byte runs past their matching 8-byte prefix
     private static func comparePureASCIIBytes<C: Collection>(_ a: C, _ b: C) -> ComparisonResult where C.Element == UInt8 {
         var i = a.index(a.startIndex, offsetBy: 8)
@@ -372,8 +360,8 @@ private extension LibrarySort {
         let endA = a.endIndex
         let endB = b.endIndex
         while i < endA, j < endB {
-            let ca = foldASCII(a[i])
-            let cb = foldASCII(b[j])
+            let ca = a[i].asciiLowercased
+            let cb = b[j].asciiLowercased
             if ca != cb { return ca < cb ? .orderedAscending : .orderedDescending }
             a.formIndex(after: &i)
             b.formIndex(after: &j)
@@ -398,8 +386,8 @@ private extension LibrarySort {
         let endA = a.endIndex
         let endB = b.endIndex
         while i < endA, j < endB {
-            let ca = foldASCII(a[i])
-            let cb = foldASCII(b[j])
+            let ca = a[i].asciiLowercased
+            let cb = b[j].asciiLowercased
             if ca >= 48, ca <= 57, cb >= 48, cb <= 57 {
                 var zerosA = 0
                 while i < endA, a[i] == 48 {
@@ -482,7 +470,6 @@ private extension LibrarySort {
         year: (Item) -> Int?, album: (Item) -> String = { _ in "" }, trackNumber: (Item) -> Int? = { _ in nil },
         length: (Item) -> Int? = { _ in nil }
     ) -> [Item] {
-        guard items.count > 1 else { return Array(items) }
         let count = items.count
         let start = items.startIndex
         func makeLocale() -> (locale: Locale, fastEnglish: Bool) {
@@ -494,11 +481,7 @@ private extension LibrarySort {
             var out: [Item] = []
             out.reserveCapacity(count)
             if reversed {
-                var i = rows.count - 1
-                while i >= 0 {
-                    out.append(items[index(rows[i])])
-                    i -= 1
-                }
+                for row in rows.reversed() { out.append(items[index(row)]) }
             } else {
                 for row in rows { out.append(items[index(row)]) }
             }
@@ -506,7 +489,8 @@ private extension LibrarySort {
         }
         switch self {
         case .added:
-            return reversed ? Array(items.reversed()) : Array(items)
+            // Unreversed never gets here, both callers hand the list back as it is
+            return items.reversed()
         case .duration:
             var rows = ContiguousArray<(number: Int, at: Int)>()
             rows.reserveCapacity(count)
@@ -527,34 +511,14 @@ private extension LibrarySort {
                 return titles == .orderedSame ? a.at < b.at : titles == .orderedAscending
             }
             return materialise(rows, index: \.at)
-        case .artist:
-            let (locale, fastEnglish) = makeLocale()
-            var rows = ContiguousArray<(named: SortKey, title: SortKey, at: Int)>()
-            rows.reserveCapacity(count)
-            for idx in start..<items.endIndex {
-                let item = items[idx]
-                rows.append((
-                    SortKey(artist(item), fastEnglish: fastEnglish),
-                    SortKey(title(item), fastEnglish: fastEnglish),
-                    idx
-                ))
-            }
-            rows.sort { a, b in
-                if a.named.raw.isEmpty != b.named.raw.isEmpty { return b.named.raw.isEmpty }
-                let order = Self.compare(a.named, b.named, locale: locale)
-                if order != .orderedSame { return order == .orderedAscending }
-                let titles = Self.compare(a.title, b.title, locale: locale)
-                return titles == .orderedSame ? a.at < b.at : titles == .orderedAscending
-            }
-            return materialise(rows, index: \.at)
-        case .year:
+        case .artist, .year:
             let (locale, fastEnglish) = makeLocale()
             var rows = ContiguousArray<(year: Int, named: SortKey, title: SortKey, at: Int)>()
             rows.reserveCapacity(count)
             for idx in start..<items.endIndex {
                 let item = items[idx]
                 rows.append((
-                    year(item) ?? Int.min,
+                    self == .year ? year(item) ?? Int.min : 0,
                     SortKey(artist(item), fastEnglish: fastEnglish),
                     SortKey(title(item), fastEnglish: fastEnglish),
                     idx

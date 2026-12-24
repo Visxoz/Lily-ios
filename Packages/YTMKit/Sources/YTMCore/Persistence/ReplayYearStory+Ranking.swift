@@ -8,8 +8,9 @@ extension ReplayStats {
         let tally: Tally
         let id: String
 
-        func beats(_ other: Self) -> Bool {
-            tally != other.tally ? tally > other.tally : id < other.id
+        func beats(_ other: Self?) -> Bool {
+            guard let other else { return true }
+            return tally != other.tally ? tally > other.tally : id < other.id
         }
     }
 
@@ -43,7 +44,7 @@ extension ReplayStats {
         mutating func add(_ rank: SongRank, name: String, channelId: String?, thumbnail: String?) {
             tally += rank.tally
             uniqueSongs += 1
-            if let channelId, bestChannelSong.map({ rank.beats($0) }) ?? true {
+            if let channelId, rank.beats(bestChannelSong) {
                 self.channelId = channelId
                 bestChannelSong = rank
             }
@@ -51,7 +52,7 @@ extension ReplayStats {
                 self.name = name
                 bestSong = rank
             }
-            if let thumbnail, bestArtSong.map({ rank.beats($0) }) ?? true {
+            if let thumbnail, rank.beats(bestArtSong) {
                 self.thumbnail = thumbnail
                 bestArtSong = rank
             }
@@ -77,18 +78,17 @@ extension ReplayStats {
                 self.name = name
                 bestSong = rank
             }
-            if !artistName.isEmpty, bestArtistSong.map({ rank.beats($0) }) ?? true {
+            if !artistName.isEmpty, rank.beats(bestArtistSong) {
                 self.artistName = artistName
                 bestArtistSong = rank
             }
-            if let thumbnail, bestArtSong.map({ rank.beats($0) }) ?? true {
+            if let thumbnail, rank.beats(bestArtSong) {
                 self.thumbnail = thumbnail
                 bestArtSong = rank
             }
         }
     }
 
-    /// Ties go by title then ID without building concatenated tie-breaker strings
     static func songComesBefore(_ a: SongEntry, _ b: SongEntry) -> Bool {
         a.song.title != b.song.title ? a.song.title < b.song.title : a.id < b.id
     }

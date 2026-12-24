@@ -46,7 +46,7 @@ extension YTMusic {
 
     func following(
         token: String?, authenticated: Bool, whole: Bool = false, maxBatches: Int = YTMusic.maxBatches,
-        fieldMask: String? = nil, locale: ContentLocale? = nil, _ take: ([JSON]) -> Void
+        fieldMask: String? = nil, locale: ContentLocale, _ take: ([JSON]) -> Void
     ) async throws {
         var token = token
         var seen = Set<String>()
@@ -61,9 +61,9 @@ extension YTMusic {
 
     func nextBatch(
         _ token: String, endpoint: String = "browse", authenticated: Bool, whole: Bool = false,
-        fieldMask: String? = nil, locale: ContentLocale? = nil
+        fieldMask: String? = nil, locale: ContentLocale
     ) async throws -> (items: [JSON], token: String?)? {
-        let mask = fieldMask ?? (endpoint == "search" ? FieldMasks.searchContinuation : FieldMasks.nextBatch(authenticated: authenticated))
+        let mask = fieldMask ?? FieldMasks.nextBatch(authenticated: authenticated)
         do {
             return Renderers.continuationItems(in: try await sharedBatch(
                 token, endpoint: endpoint, authenticated: authenticated, fieldMask: mask, locale: locale
@@ -78,10 +78,9 @@ extension YTMusic {
     /// A scrolling playlist and the player can share a batch in flight,
     /// each still filters its own rows and a later visit asks afresh
     func sharedBatch(
-        _ token: String, endpoint: String = "browse", authenticated: Bool, fieldMask: String, locale: ContentLocale?
+        _ token: String, endpoint: String = "browse", authenticated: Bool, fieldMask: String, locale: ContentLocale
     ) async throws -> JSON {
         let cache = apiCache
-        let locale = locale ?? innerTube.currentLocale()
         let identity = authenticated ? await auth.identity : nil
         let key = APICache.Batch(token: token, endpoint: endpoint, mask: fieldMask, locale: locale, identity: identity)
         return try await cache.batches.value(for: key) { [innerTube] in

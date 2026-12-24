@@ -3,7 +3,6 @@ import os
 
 /// Persisted negative lookups so artless songs and albums aren't re-queried across launches
 extension MotionArtwork {
-    /// Confirmed misses kept across launches so artless songs and albums aren't re-queried on relaunch
     static let missLimit = 2_000
     static let missTTL: TimeInterval = 14 * 24 * 60 * 60
     /// Coalesces bursts of misses during rapid skipping into one disk write
@@ -20,7 +19,7 @@ extension MotionArtwork {
         missesLoaded = true
         missLoadTask = nil
         // Insert oldest first so newer misses sit at the most-recently-used end
-        for (key, date) in loaded.sorted(by: { $0.value < $1.value }) where misses.peek(key) == nil {
+        for (key, date) in loaded.sorted(by: { $0.value < $1.value }) {
             misses.set(date, for: key)
         }
     }
@@ -35,11 +34,6 @@ extension MotionArtwork {
         }
         _ = misses.value(for: key)
         return true
-    }
-
-    func recordMiss(_ key: String, now: Date = .now) async {
-        await ensureMissesLoaded(now: now)
-        recordLoadedMiss(key, now: now)
     }
 
     /// A search has already read the misses, keep both caches together across a change of account
@@ -69,10 +63,6 @@ extension MotionArtwork {
     private func startMissFlush(ifStill generation: UInt64) {
         guard missGeneration == generation else { return }
         missSaveTask = nil
-        startMissFlush()
-    }
-
-    private func startMissFlush() {
         guard missSavedGeneration != missGeneration, missSaving == nil else { return }
         missSaving = Task { [weak self] in
             await self?.flushMisses()

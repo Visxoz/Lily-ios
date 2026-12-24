@@ -42,8 +42,7 @@ extension LastFMAPI {
         }
 
         func backoff(by wait: Duration) {
-            let clamped = min(max(wait, .zero), .seconds(30))
-            let until = ContinuousClock.now + clamped
+            let until = ContinuousClock.now + min(wait, .seconds(30))
             nextSlot.withLock { slot in
                 if until > slot { slot = until }
             }
@@ -69,7 +68,7 @@ extension LastFMAPI {
     @concurrent
     static func scrobbles(
         progress: @Sendable (Int, Int) async -> Void,
-        pageInterval: Duration = .zero,
+        pageInterval: Duration,
         fetchPage: @escaping @Sendable (Int) async throws -> JSON
     ) async throws -> ListeningHistory {
         var history = ListeningHistory(source: .lastFM)
@@ -86,7 +85,7 @@ extension LastFMAPI {
         await progress(1, max(totalPages ?? 1, 1))
         guard !firstTracks.isEmpty else { return history }
         // Space page 2 past page 1 so the first pair doesn't fire back to back
-        if pageInterval > .zero { pacer.backoff(by: pageInterval) }
+        pacer.backoff(by: pageInterval)
 
         guard let total = totalPages else {
             // Fall back to sequential reads when totalPages is missing

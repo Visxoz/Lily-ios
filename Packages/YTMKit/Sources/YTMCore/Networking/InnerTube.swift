@@ -87,7 +87,7 @@ final class InnerTube: Sendable {
     func post(
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
         authenticated: Bool = true, visitorData: String? = nil, needsVisitorData: Bool = true,
-        retries: Int = InnerTube.retries, allowsConstrained: Bool = true, watchesSession: Bool = true, takesCookies: Bool = true,
+        retries: Int = InnerTube.retries, allowsConstrained: Bool = true, watchesSession: Bool = true,
         fieldMask: String? = nil, locale: ContentLocale? = nil, identity expected: GoogleAuth.Identity? = nil
     ) async throws -> JSON {
         try Task.checkCancellation()
@@ -95,12 +95,11 @@ final class InnerTube: Sendable {
             throw YTMError.unreadable
         }
         guard let url = client.url(endpoint) else {
-            throw YTMError(.parse, String(localized: "The request couldn't be made."))
+            throw YTMError.unsendable
         }
         if client.id == ClientProfile.webRemix.id { RemixVersion.seedIfNeeded(store: store) }
         let accountWeb = client.isWeb && authenticated && client.origin != nil
         let watched = watchesSession && accountWeb
-        let rotatesCookies = takesCookies && accountWeb
         let identity: GoogleAuth.Identity?
         if let expected {
             identity = expected
@@ -124,9 +123,7 @@ final class InnerTube: Sendable {
         }
         let locale = locale ?? currentLocale()
         var body = body
-        var context = body["context"] as? [String: Any] ?? [:]
-        context["client"] = client.context(hl: locale.hl, gl: locale.gl, visitorData: resolvedVisitor)
-            .merging(context["client"] as? [String: Any] ?? [:]) { $1 }
+        var context = ["client": client.context(hl: locale.hl, gl: locale.gl, visitorData: resolvedVisitor)]
         // Only where the cookie goes too. `player` answers a brand channel with a 401, so streams stay the login's,
         // and the channel list is the login's
         if let page = identity?.page, client.origin != nil, endpoint != "player", endpoint != "account/accounts_list" {
@@ -134,7 +131,7 @@ final class InnerTube: Sendable {
         }
         body["context"] = context
         guard JSONSerialization.isValidJSONObject(body) else {
-            throw YTMError(.parse, String(localized: "The request couldn't be made."))
+            throw YTMError.unsendable
         }
 
         var request = URLRequest(url: url)
@@ -170,7 +167,7 @@ final class InnerTube: Sendable {
             },
             // Whatever the status, as a browser takes them in.
             answered: { response in
-                if rotatesCookies, let sent { await auth.take(response, sent: sent) }
+                if accountWeb, let sent { await auth.take(response, sent: sent) }
             }
         )
         let json = try JSON(data: data)
@@ -248,7 +245,7 @@ final class InnerTube: Sendable {
 
     /// RFC 1952 gzip via Darwin zlib, returning nil if compression cannot finish cleanly
     static func gzip(_ data: Data) -> Data? {
-        guard !data.isEmpty, data.count <= 64 << 20 else { return nil }
+        guard data.count <= 64 << 20 else { return nil }
         var stream = z_stream()
         let started = deflateInit2_(
             &stream,
@@ -263,9 +260,7 @@ final class InnerTube: Sendable {
         guard started == Z_OK else { return nil }
         defer { _ = deflateEnd(&stream) }
 
-        let bound = deflateBound(&stream, uLong(data.count))
-        guard bound > 0, bound <= uLong(Int.max), bound <= uLong(uInt.max) else { return nil }
-        var output = Data(count: max(Int(bound), 64))
+        var output = Data(count: Int(deflateBound(&stream, uLong(data.count))))
         let status: Int32 = data.withUnsafeBytes { input in
             guard let inBase = input.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return Z_DATA_ERROR }
             stream.next_in = UnsafeMutablePointer(mutating: inBase)
@@ -277,9 +272,8 @@ final class InnerTube: Sendable {
                 return deflate(&stream, Z_FINISH)
             }
         }
-        let written = Int(stream.total_out)
-        guard status == Z_STREAM_END, written <= output.count else { return nil }
-        output.count = written
+        guard status == Z_STREAM_END else { return nil }
+        output.count = Int(stream.total_out)
         return output
     }
 }
@@ -310,11 +304,6 @@ actor VisitorData {
     private var nextRefresh: ContinuousClock.Instant?
     /// Bumped by `forget`.
     private var generation = 0
-
-    init(store: FileStore, request: @escaping @Sendable () async throws -> String) {
-        self.store = store
-        self.request = { _ in try await request() }
-    }
 
     init(store: FileStore, request: @escaping @Sendable (Bool) async throws -> String) {
         self.store = store
@@ -476,7 +465,7 @@ actor VisitorData {
     static func visitorRequest(allowsConstrained: Bool = true) throws -> URLRequest {
         let client = ClientProfile.webRemix
         guard let url = client.url("visitor_id") else {
-            throw YTMError(.parse, String(localized: "The request couldn't be made."))
+            throw YTMError.unsendable
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -496,7 +485,7 @@ actor VisitorData {
     /// The signed-out music.youtube.com page, as a browser asks for it
     static func homePage(allowsConstrained: Bool = true) throws -> URLRequest {
         guard let home = URL(string: "https://music.youtube.com/") else {
-            throw YTMError(.parse, String(localized: "The request couldn't be made."))
+            throw YTMError.unsendable
         }
         var request = URLRequest(url: home)
         request.assumesHTTP3Capable = true

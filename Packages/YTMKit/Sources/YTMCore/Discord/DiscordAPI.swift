@@ -23,8 +23,6 @@ enum DiscordAPI {
     private static let meURL = URL(string: "https://discord.com/api/v10/users/@me")
     private static let assetsURL = URL(string: "https://discord.com/api/v9/applications/\(DiscordPresenceService.applicationID)/external-assets")
     private static let defaultRateLimit: Duration = .seconds(60)
-    private static let minRateLimitSeconds = 5.0
-    private static let maxRateLimitSeconds = 1800.0
 
     private struct ExternalAssetRequest: Encodable {
         let urls: [String]
@@ -38,18 +36,22 @@ enum DiscordAPI {
         }
     }
 
+    static func request(_ url: URL, token: String? = nil, timeout: TimeInterval = 15) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        request.assumesHTTP3Capable = true
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
     @concurrent
     static func fetchCurrentUser(accessToken: String, session: URLSession = HTTP.api) async throws -> DiscordUser {
         guard DiscordOAuth.isSafeToken(accessToken) else {
             throw YTMError(.refused, String(localized: "Discord didn't accept that sign-in."))
         }
-        guard let url = meURL, HTTP.isAllowed(url) else { throw YTMError.blocked }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        request.assumesHTTP3Capable = true
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        let (data, http) = try await perform(request, session: session)
+        guard let url = meURL else { throw YTMError.blocked }
+        let (data, http) = try await perform(request(url, token: accessToken), session: session)
         switch http.statusCode {
         case 200..<300:
             guard let user = try? JSONDecoder().decode(DiscordUser.self, from: data),
@@ -70,16 +72,12 @@ enum DiscordAPI {
     /// Asks Discord to proxy one artwork URL, sending only the user's token and Lily's own User-Agent
     @concurrent
     static func lookUpExternalAsset(url: String, accessToken: String, session: URLSession = HTTP.api) async -> AssetLookup {
-        guard DiscordOAuth.isSafeToken(accessToken), let endpoint = assetsURL, HTTP.isAllowed(endpoint),
+        guard DiscordOAuth.isSafeToken(accessToken), let endpoint = assetsURL,
               let body = try? JSONEncoder().encode(ExternalAssetRequest(urls: [url]))
         else { return .failed }
-        var request = URLRequest(url: endpoint)
+        var request = Self.request(endpoint, token: accessToken)
         request.httpMethod = "POST"
-        request.timeoutInterval = 15
-        request.assumesHTTP3Capable = true
         request.httpBody = body
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard let (data, http) = try? await HTTP.unredirected(request, session: session) else { return .failed }
         switch http.statusCode {
@@ -103,27 +101,13 @@ enum DiscordAPI {
     }
 
     static func parseRetryAfter(response: HTTPURLResponse, body: Data, now: Date = .now) -> Duration {
-        if let seconds = HTTP.retryAfterSeconds(in: response, now: now) {
-            return clampedRetry(seconds)
-        }
-        if let resetAfter = response.value(forHTTPHeaderField: "X-RateLimit-Reset-After"),
-           let seconds = Double(resetAfter.trimmingCharacters(in: .whitespacesAndNewlines)),
-           seconds.isFinite
-        {
-            return clampedRetry(seconds)
-        }
-        if let seconds = (try? JSON(data: body))?["retry_after"].double, seconds.isFinite {
-            return clampedRetry(seconds)
-        }
-        return defaultRateLimit
+        let seconds = HTTP.retryAfterSeconds(in: response, orReset: "X-RateLimit-Reset-After", now: now)
+            ?? (try? JSON(data: body))?["retry_after"].double
+        guard let seconds, seconds.isFinite else { return defaultRateLimit }
+        return HTTP.wait(seconds, within: 5...1800)
     }
 
-    private static func clampedRetry(_ seconds: Double) -> Duration {
-        let clamped = min(max(seconds, minRateLimitSeconds), maxRateLimitSeconds)
-        return .milliseconds(Int((clamped * 1000).rounded()))
-    }
-
-    private static func perform(_ request: URLRequest, session: URLSession = HTTP.api) async throws -> (Data, HTTPURLResponse) {
+    private static func perform(_ request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
         do {
             return try await HTTP.unredirected(request, session: session)
         } catch let error as URLError {

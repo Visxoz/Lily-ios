@@ -50,14 +50,10 @@ struct TokenStreams: Sendable {
         return stream
     }
 
-    private static let tokenAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-
     /// Appended as is, so the signed parameters before it keep their exact escaping
     static func adding(_ token: String, to url: URL) throws -> URL {
-        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let value = token.addingPercentEncoding(withAllowedCharacters: tokenAllowed)
-        else { throw StreamResolver.noAudio }
-        parts.percentEncodedQueryItems = (parts.percentEncodedQueryItems ?? []) + [URLQueryItem(name: "pot", value: value)]
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw StreamResolver.noAudio }
+        parts.percentEncodedQueryItems = (parts.percentEncodedQueryItems ?? []) + [URLQueryItem(name: "pot", value: PremiumResolver.encoded(token))]
         guard let url = parts.url, HTTP.isStream(url) else { throw StreamResolver.noAudio }
         return url
     }

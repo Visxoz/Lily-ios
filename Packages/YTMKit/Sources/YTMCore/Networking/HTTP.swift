@@ -55,6 +55,20 @@ package enum HTTP {
         return nil
     }
 
+    /// As above, else the seconds in a service's own `resetHeader`
+    static func retryAfterSeconds(in response: HTTPURLResponse, orReset resetHeader: String, now: Date = .now) -> Double? {
+        if let seconds = retryAfterSeconds(in: response, now: now) { return seconds }
+        guard let header = response.value(forHTTPHeaderField: resetHeader),
+              let seconds = Double(header.trimmingCharacters(in: .whitespacesAndNewlines)), seconds.isFinite
+        else { return nil }
+        return seconds
+    }
+
+    /// Finite `seconds` a server asked for, kept to `bounds` and to the millisecond
+    static func wait(_ seconds: Double, within bounds: ClosedRange<Double>) -> Duration {
+        .milliseconds(Int((min(max(seconds, bounds.lowerBound), bounds.upperBound) * 1000).rounded()))
+    }
+
     private static let httpsScheme = Array("https".utf8)
     private static let wssScheme = Array("wss".utf8)
     private static let hexDigits = Array("0123456789ABCDEF".utf8)
@@ -125,13 +139,13 @@ package enum HTTP {
         return !privateSuffixes.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
-    /// WebSocket connections go only to Discord's gateway over TLS on the standard port
+    /// Discord's gateway only, over TLS on the standard port, as Jam's relay has its own check below
     static func isAllowedSocket(_ url: URL) -> Bool {
         plainHost(of: url, scheme: wssScheme).map { HostAllowlist.isHost($0, within: "discord.gg") } ?? false
     }
 
     static func isJamRelay(_ url: URL) -> Bool {
-        guard !JamConfiguration.relayHost.isEmpty, let host = plainHost(of: url, scheme: wssScheme) else { return false }
+        guard let host = plainHost(of: url, scheme: wssScheme) else { return false }
         return isSameHost(host, JamConfiguration.relayHost)
     }
 
@@ -180,9 +194,7 @@ package enum HTTP {
 
     /// The lossless probe, to a host Monochrome picks, so nothing of it, Alt-Svc included, outlives the launch
     static let lossless: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let config = uncached(.ephemeral)
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 60
         return session(config)
@@ -203,9 +215,8 @@ package enum HTTP {
         return session(config, delegate: NoRedirects.shared)
     }()
 
-    private static func uncached() -> URLSessionConfiguration {
-        // Default keeps TLS session tickets and Alt-Svc across launches while caching no bodies or cookies
-        let config = URLSessionConfiguration.default
+    /// Default keeps TLS session tickets and Alt-Svc across launches while caching no bodies or cookies
+    private static func uncached(_ config: URLSessionConfiguration = .default) -> URLSessionConfiguration {
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return config
@@ -481,6 +492,7 @@ extension YTMError {
         return error
     }()
     package static let unreadable = YTMError(.network, String(localized: "The server's answer couldn't be read."))
+    static let unsendable = YTMError(.parse, String(localized: "The request couldn't be made."))
 
     init(_ error: URLError) {
         let message = switch error.code {

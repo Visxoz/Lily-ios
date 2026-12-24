@@ -12,29 +12,23 @@ extension DiscordPresenceService {
             pendingSend = true
         }
         if !latestPreferences.enabled {
-            idleTask?.cancel()
-            idleTask = nil
-            pauseGraceTask?.cancel()
-            pauseGraceTask = nil
-            backgroundWaitTask?.cancel()
-            backgroundWaitTask = nil
-            sendTask?.cancel()
-            sendTask = nil
+            idleTask.cancelAndClear()
+            pauseGraceTask.cancelAndClear()
+            backgroundWaitTask.cancelAndClear()
+            sendTask.cancelAndClear()
             await disconnectForInactive()
             return
         }
         if needsActiveConnection {
-            idleTask?.cancel()
-            idleTask = nil
-            if !gaveUp, gatewayTask == nil {
+            idleTask.cancelAndClear()
+            if !gaveUp {
                 startGateway()
             }
             if connectionState == .connected, pendingSend {
                 schedulePresenceSend()
             }
         } else if !isSceneActive {
-            idleTask?.cancel()
-            idleTask = nil
+            idleTask.cancelAndClear()
             await disconnectForInactive()
         } else {
             if connectionState == .connected {
@@ -58,7 +52,7 @@ extension DiscordPresenceService {
         let largeImage: String? = if case .key(let key) = artwork { key } else { nil }
         let activity = DiscordActivity.build(
             for: track, preferences: latestPreferences, largeImage: largeImage,
-            now: track.capturedAt ?? latestTrackObservedAt ?? now()
+            now: latestTrackObservedAt ?? now()
         )
         return (activity, artwork == .unknown)
     }
@@ -176,26 +170,18 @@ extension DiscordPresenceService {
 
     func schedulePresenceSend() {
         guard sendTask == nil else { return }
-        if let lastSendAt {
-            let elapsed = monotonicNow() - lastSendAt
-            if elapsed < config.minSendInterval {
-                let wait = config.minSendInterval - elapsed
-                sendTask = Task { [weak self] in
-                    try? await Task.sleep(for: wait)
-                    guard !Task.isCancelled else { return }
-                    await self?.sendPresenceNow(force: false)
-                }
-                return
-            }
-        }
+        let wait = lastSendAt.map { config.minSendInterval - (monotonicNow() - $0) } ?? .zero
         sendTask = Task { [weak self] in
+            if wait > .zero {
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled else { return }
+            }
             await self?.sendPresenceNow(force: false)
         }
     }
 
     func sendPresenceNow(force: Bool) async {
-        sendTask?.cancel()
-        sendTask = nil
+        sendTask.cancelAndClear()
         guard connectionState == .connected, let socket = activeSocket, pendingSend, case .send(let activity) = outgoing else { return }
         let socketID = activeSocketID
         if sendingPresenceSocketID == socketID { return }
@@ -213,7 +199,7 @@ extension DiscordPresenceService {
             if sendingPresenceSocketID == socketID { sendingPresenceSocketID = nil }
             guard activeSocketID == socketID, generation == gen else { return }
             Self.log.warning("Discord presence send failed, reconnecting")
-            forceReconnect(code: 4000, socketID: socketID)
+            forceReconnect(socketID: socketID)
             return
         }
         if sendingPresenceSocketID == socketID { sendingPresenceSocketID = nil }

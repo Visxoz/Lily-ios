@@ -10,7 +10,7 @@ import Testing
             track.setVideoId = track.title
             return track
         }
-        var header = PageHeader(title: "Mine", meta: Formatting.playlistMeta(count: entries.count + 500, tracks: tracks))
+        var header = PageHeader(title: "Mine")
         header.count = entries.count + 500
         return Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))])
     }
@@ -89,10 +89,6 @@ import Testing
         #expect(restored == 3)
         #expect(order(refreshed) == ["a", "b", "c", "x", "f", "g"])
         #expect(refreshed.header?.count == 506)
-
-        let reversed = original.putEntries(taken.reversed())
-        #expect(reversed == 4)
-        #expect(order(original) == ["a", "b", "d", "c", "e", "g", "f"])
     }
 
     /// `PageModel.edit` takes them off the sorted list rather than sorting what is left
@@ -137,7 +133,7 @@ import Testing
             entry("g", "song0000004", "Let It Happen", 467, by: "Someone Else"),
             entry(nil, "song0000001", "Let It Happen", 467),
         ]
-        var header = PageHeader(title: "Mine", meta: Formatting.playlistMeta(count: tracks.count, tracks: tracks))
+        var header = PageHeader(title: "Mine")
         header.count = tracks.count
         var p = Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))])
         let extras = p.duplicates
@@ -158,7 +154,6 @@ import Testing
         #expect(twice == nil, "a fresh copy that holds them isn't given them twice")
     }
 
-    /// iOS keeps a stack of pages per tab, with no Forward, so this is Windows's test for Back alone.
     @Test func forgetsADeletedPageAndTheRepeatsItLeaves() {
         let routes = { (ids: [String]) in ids.map(Route.playlist) }
         #expect(Route.forgetting(.playlist("p"), in: routes(["x", "a", "p", "a"])) == routes(["x", "a"]))

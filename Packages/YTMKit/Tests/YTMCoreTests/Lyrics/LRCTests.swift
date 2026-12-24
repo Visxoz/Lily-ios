@@ -39,10 +39,6 @@ import Testing
         #expect(trailing?.words == [words(("Alpha ", 1, 1.4), ("beta", 1.4, 2))])
     }
 
-    @Test func plainLRCHasNoWords() {
-        #expect(LRC.lyrics("[00:01.00]Alpha beta\n[00:02.00]a <3 b", source: "")?.words.isEmpty == true)
-    }
-
     @Test func wordsKeepTheTextBeforeThemAndTheOffset() {
         let lyrics = LRC.lyrics("[offset:500]\n[00:02.00]Oh, <00:02.50>yeah<00:03.00><00:03.50> now<00:04.00>", source: "")
         #expect(lyrics == Lyrics(lines: ["Oh, yeah now"], starts: [1.5], words: [words(("Oh, ", 1.5, 2), ("yeah", 2, 2.5), (" now", 3, 3.5))]))

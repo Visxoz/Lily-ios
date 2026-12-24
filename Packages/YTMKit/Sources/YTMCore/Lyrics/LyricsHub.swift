@@ -207,19 +207,10 @@ public enum LyricsHub {
     /// Each site's data event as chunks arrive, ending early once nothing still to come can beat what has or at `deadline`
     static func found<Chunks: AsyncSequence & Sendable>(
         streamingChunks chunks: Chunks, awaiting providers: Set<String>? = nil,
-        ignoring ignored: Set<String> = [], deadline: Duration? = nil
+        ignoring ignored: Set<String> = [], deadline: Duration = LyricsHub.readDeadline
     ) async -> Found where Chunks.Element == Data {
         let buffer = EventBuffer(ignored: ignored)
-        if let deadline {
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await drain(chunks, into: buffer, awaiting: providers) }
-                group.addTask { try? await Task.sleep(for: deadline) }
-                _ = await group.next()
-                group.cancelAll()
-            }
-        } else {
-            await drain(chunks, into: buffer, awaiting: providers)
-        }
+        _ = await LyricsSite.withinResult(deadline) { await drain(chunks, into: buffer, awaiting: providers) }
         return buffer.found
     }
 
@@ -351,24 +342,10 @@ actor HubPass {
     static let shared = HubPass()
 
     struct Saved: Codable, Equatable, Sendable {
+        /// Named `jwt` still, so a pass kept before stays readable
         var jwt: String
         var issued: Date
         var expiry: Date
-
-        /// Nil unless the JWT says when it was issued and when it lapses.
-        init?(jwt: String) {
-            let parts = jwt.split(separator: ".")
-            guard parts.count == 3 else { return nil }
-            guard let data = Data(base64URLEncoded: parts[1]), let claims = try? JSON(data: data),
-                  let issued = claims["iat"].double, let expiry = claims["exp"].double
-            else { return nil }
-            self.init(jwt: jwt, issued: Date(timeIntervalSince1970: issued), expiry: Date(timeIntervalSince1970: expiry))
-        }
-
-        /// Named `jwt` still, so a pass kept before stays readable
-        init(jwt: String, issued: Date, expiry: Date) {
-            (self.jwt, self.issued, self.expiry) = (jwt, issued, expiry)
-        }
     }
 
     /// After a check that didn't pass, or a pass refused at once, so a failing check isn't run song after song.
@@ -553,7 +530,6 @@ actor HubPass {
               let check = checkState.withLock({ $0 }), !ThirdParty.shared.isHeld(host) else { return }
         renewalID &+= 1
         let id = renewalID
-        let exchange = self.exchange
         renewalDeadline = now + renewalLimit
         renewal = Task {
             let outcome = await check()
@@ -585,16 +561,12 @@ actor HubPass {
             lastMiss = .unreachable
             unreached += 1
             retryAfter = now + (unreached > 1 ? max(unreachableBackOff, checkGap) : unreachableBackOff)
-            missedUntil.withLock { $0 = $0.map { min($0, now) } }
         } else if case .success(let fresh?) = fresh {
             store(fresh)
             unreached = 0
             retryAfter = now + checkGap
             lastMiss = .checking
-            missedUntil.withLock { $0 = $0.map { min($0, now) } }
         } else if outcome == .skipped {
-            // In-flight lookups started before a background skip stay provisional
-            missedUntil.withLock { $0 = max($0 ?? now, now) }
             lastMiss = .checking
         } else {
             // A passed check with no pass is the server turning its token down
@@ -607,8 +579,9 @@ actor HubPass {
             }
             if case .passed = outcome { unreached = 0 }
             retryAfter = now + Self.backOff
-            missedUntil.withLock { $0 = $0.map { min($0, now) } }
         }
+        // In-flight lookups started before a background skip stay provisional
+        missedUntil.withLock { $0 = outcome == .skipped ? max($0 ?? now, now) : $0.map { min($0, now) } }
         wakeWaiters()
     }
 
@@ -635,5 +608,18 @@ actor HubPass {
         guard let data = try await reaching({ try await LyricsSite.send(request) }), let jwt = (try? JSON(data: data))?["jwt"].string
         else { return nil }
         return Saved(jwt: jwt)
+    }
+}
+
+extension HubPass.Saved {
+    // Kept out of the struct body so the memberwise init stays available
+    /// Nil unless the JWT says when it was issued and when it lapses.
+    init?(jwt: String) {
+        let parts = jwt.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        guard let data = Data(base64URLEncoded: parts[1]), let claims = try? JSON(data: data),
+              let issued = claims["iat"].double, let expiry = claims["exp"].double
+        else { return nil }
+        self.init(jwt: jwt, issued: Date(timeIntervalSince1970: issued), expiry: Date(timeIntervalSince1970: expiry))
     }
 }

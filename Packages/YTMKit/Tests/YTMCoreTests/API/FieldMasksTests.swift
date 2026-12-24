@@ -4,8 +4,7 @@ import Testing
 
 @Suite struct FieldMasksTests {
     private static let allMasks: [(name: String, mask: String)] = [
-        ("browse(auth)", FieldMasks.browse(authenticated: true)),
-        ("browse(anon)", FieldMasks.browse(authenticated: false)),
+        ("browse", FieldMasks.browse),
         ("homeContinuation", FieldMasks.homeContinuation),
         ("homeFeed", FieldMasks.homeFeed),
         ("moodsAndGenres", FieldMasks.moodsAndGenres),
@@ -74,6 +73,7 @@ import Testing
         ("lyricsNextWithLength", FieldMasks.lyricsNextWithLength),
         ("timedLyrics", FieldMasks.timedLyrics),
         ("plainLyrics", FieldMasks.plainLyrics),
+        ("captionTracks", FieldMasks.captionTracks),
         ("related", FieldMasks.related),
         ("credits", FieldMasks.credits),
         ("getAddToPlaylist", FieldMasks.getAddToPlaylist),
@@ -84,6 +84,12 @@ import Testing
         ("feedbackResponse", FieldMasks.feedbackResponse),
         ("songLibrary", FieldMasks.songLibrary),
         ("songAlbum", FieldMasks.songAlbum),
+        ("player(plain)", PlayerResponse.plainFieldMask),
+        ("player(sabr)", PlayerResponse.sabrFieldMask),
+        ("player(premiumFormat)", PlayerResponse.premiumFormatMask),
+        ("player(premium)", PlayerResponse.premiumFieldMask),
+        ("player(loudness)", PlayerResponse.loudnessFieldMask),
+        ("playReport", PlayReport.fieldMask),
     ]
 
     /// Extracts every balanced `(...)` body immediately following `prefix`
@@ -140,7 +146,6 @@ import Testing
 
     @Test func unauthenticatedMasksOmitServiceTrackingParams() {
         for mask in [
-            FieldMasks.browse(authenticated: false),
             FieldMasks.moodsAndGenres,
             FieldMasks.genrePage,
             FieldMasks.browsePage(authenticated: false),
@@ -181,7 +186,7 @@ import Testing
         for (name, mask) in Self.allMasks {
             #expect(!mask.contains("visitorData"), "\(name) should leave visitorData for cold requests")
         }
-        #expect(FieldMasks.browse(authenticated: true).hasPrefix("responseContext.serviceTrackingParams,"))
+        #expect(FieldMasks.browse.hasPrefix("responseContext.serviceTrackingParams,"))
         #expect(FieldMasks.radio(authenticated: true).hasPrefix("responseContext.serviceTrackingParams,"))
         #expect(FieldMasks.search(.library).hasPrefix("responseContext.serviceTrackingParams,"))
         #expect(FieldMasks.search(.songs).contains("tabs.tabRenderer(selected,content."))
@@ -220,7 +225,8 @@ import Testing
         ] {
             #expect(!mask.contains("onResponseReceivedActions"))
         }
-        #expect(FieldMasks.rating.contains("likeButtonRenderer.likeStatus"))
+        #expect(FieldMasks.rating.contains("playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer.likeStatus"))
+        #expect(FieldMasks.rating.contains("responseContext.serviceTrackingParams"))
         #expect(FieldMasks.rating.contains("watchNextTabbedResultsRenderer.tabs.tabRenderer(unselectable,endpoint.browseEndpoint"))
         #expect(FieldMasks.radio(authenticated: false).contains("tabs.tabRenderer(unselectable,endpoint.browseEndpoint"))
         #expect(FieldMasks.lyricsNextWithLength.contains("tabs.tabRenderer(unselectable,endpoint.browseEndpoint"))
@@ -256,13 +262,13 @@ import Testing
             #expect(!mask.contains("playNavigationEndpoint.watchEndpoint(videoId,playlistId"), "\(name) asks for playlistId on playNav")
         }
         // Signed-in Home keeps watchEndpoint.playlistId on flexColumns for HomeFeed.isSongMixes
-        for mask in [FieldMasks.browse(authenticated: true), FieldMasks.homeFeed, FieldMasks.homeContinuation] {
+        for mask in [FieldMasks.browse, FieldMasks.homeFeed, FieldMasks.homeContinuation] {
             let homeRows = Self.bodies(after: "musicResponsiveListItemRenderer(", in: mask)
             #expect(!homeRows.isEmpty && homeRows.allSatisfy { $0.contains("watchEndpoint(videoId,playlistId,") })
         }
         // Non-Home rows omit watchEndpoint.playlistId completely
         for mask in [
-            FieldMasks.browse(authenticated: false),
+            FieldMasks.genrePage,
             FieldMasks.playlistTracks(authenticated: true),
             FieldMasks.search(.songs),
             FieldMasks.libraryArtists,
@@ -281,19 +287,19 @@ import Testing
 
     @Test func browseFirstPagesAndHomeContinuationsEachSendOnlyTheirOwnShape() {
         let firstPage = "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer(continuations.nextContinuationData.continuation,"
-        for authenticated in [true, false] {
-            let browse = FieldMasks.browse(authenticated: authenticated)
-            #expect(browse.contains(firstPage), "a first page keeps its shelves and the token to the next")
-            #expect(!browse.contains("continuationContents"))
-            #expect(browse.components(separatedBy: "musicCarouselShelfRenderer(").count == 2, "one shelf list, not two")
+        for page in [FieldMasks.browse, FieldMasks.genrePage] {
+            #expect(page.contains(firstPage), "a first page keeps its shelves and the token to the next")
+            #expect(!page.contains("continuationContents"))
+            #expect(page.components(separatedBy: "musicCarouselShelfRenderer(").count == 2, "one shelf list, not two")
         }
+        #expect(FieldMasks.genrePage.contains("musicShelfRenderer(") && FieldMasks.genrePage.contains("gridRenderer("))
         // Plain Home's first page is the signed-in one with the mood chips over it
         let home = FieldMasks.homeFeed
-        #expect(home.hasPrefix(FieldMasks.browse(authenticated: true).dropLast()), "the same shelves and token")
+        #expect(home.hasPrefix(FieldMasks.browse.dropLast()), "the same shelves and token")
         #expect(home.hasSuffix(
             ",header.chipCloudRenderer.chips.chipCloudChipRenderer(text(simpleText,runs.text),navigationEndpoint.browseEndpoint(browseId,params)))"
         ))
-        #expect(!FieldMasks.browse(authenticated: true).contains("chipCloudRenderer"), "a mood's feed leaves its chips unread")
+        #expect(!FieldMasks.browse.contains("chipCloudRenderer"), "a mood's feed leaves its chips unread")
         let continuation = FieldMasks.homeContinuation
         #expect(continuation.hasPrefix("responseContext.serviceTrackingParams,"))
         #expect(continuation.contains("continuationContents.sectionListContinuation(continuations.nextContinuationData.continuation,"))
@@ -309,10 +315,29 @@ import Testing
         }
     }
 
+    @Test func playlistFirstPagesAndContinuationsEachSendOnlyTheirOwnShape() {
+        let tracks = FieldMasks.playlistTracks(authenticated: true)
+        #expect(tracks.contains("musicPlaylistShelfRenderer"))
+        #expect(tracks.contains("continuationItemRenderer.continuationEndpoint"))
+        for first in [tracks, FieldMasks.videoIdsOnly(authenticated: true)] {
+            #expect(first.contains("twoColumnBrowseResultsRenderer"))
+            #expect(first.contains("singleColumnBrowseResultsRenderer"))
+            #expect(!first.contains("appendContinuationItemsAction"))
+            #expect(!first.contains("continuationContents"))
+        }
+        for more in [FieldMasks.playlistContinuation(authenticated: true), FieldMasks.videoIdsContinuation(authenticated: true)] {
+            #expect(more.contains("appendContinuationItemsAction.continuationItems"))
+            #expect(more.contains("musicPlaylistShelfContinuation"))
+            #expect(more.contains("musicShelfContinuation"))
+            #expect(!more.contains("BrowseResultsRenderer"))
+        }
+    }
+
     @Test func rowsAndQueueItemsAskForTheirLikeOnlyWhenSignedIn() {
         let like = "menu.menuRenderer.topLevelButtons.likeButtonRenderer.likeStatus"
-        #expect(FieldMasks.browse(authenticated: true).contains(",\(like))"))
+        #expect(FieldMasks.browse.contains(",\(like))"))
         #expect(FieldMasks.radio(authenticated: true).contains("musicVideoType,\(like))"))
+        #expect(FieldMasks.radio(authenticated: true).contains("playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer"))
         #expect(!FieldMasks.radio(authenticated: false).contains("likeStatus"))
         #expect(!FieldMasks.jamTrack.contains("likeStatus"))
         // Menu fields share one menu.menuRenderer(...) group when both likeStatus and items are requested

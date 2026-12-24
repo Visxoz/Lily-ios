@@ -102,7 +102,6 @@ final class SocketNetworkWatcher: Sendable {
                 if let update { onChange(update) }
             }
             state.monitor = monitor
-            state.tracker = TransitionState()
             return monitor
         }
         created?.start(queue: queue)

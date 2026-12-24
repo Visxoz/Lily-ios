@@ -1,5 +1,3 @@
-import Foundation
-
 extension Renderers {
     /// The account's own uploaded files
     static let uploadType = "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"

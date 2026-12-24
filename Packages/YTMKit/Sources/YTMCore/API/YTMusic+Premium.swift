@@ -11,15 +11,11 @@ extension YTMusic {
     /// The Premium path (signed in, High): 774/141 via the web clients and the JavaScriptCore solver.
     /// `anyFormat` takes the web client's best when it has no Premium format. `maxKbps` caps that best, for the last
     /// resort at Low and Normal quality; a cap rules out Premium formats.
-    @concurrent
-    public func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int? = nil) async throws -> PremiumOutcome {
-        try await premiumStream(videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps, wantTracking: true)
-    }
-
-    /// Lets downloads, refreshes and rechecks omit play tracking and lets 403 recovery wait for a fresh player script
+    /// Without `wantTracking` play tracking is omitted, for downloads, refreshes and rechecks. `awaitFresh` lets 403
+    /// recovery wait for a fresh player script.
     @concurrent
     public func premiumStream(
-        videoId: String, anyFormat: Bool, maxKbps: Int? = nil, wantTracking: Bool, awaitFresh: Bool = false
+        videoId: String, anyFormat: Bool, maxKbps: Int? = nil, wantTracking: Bool = true, awaitFresh: Bool = false
     ) async throws -> PremiumOutcome {
         let player: PlayerScript
         do {

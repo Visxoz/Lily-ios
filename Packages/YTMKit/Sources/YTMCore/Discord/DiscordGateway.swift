@@ -24,17 +24,11 @@ enum DiscordCloseAction: Equatable, Sendable {
 struct DiscordResumeState: Equatable, Sendable {
     var sessionID: String
     var resumeURL: String?
-    var sequence: Int
 }
 
 /// Gateway frames match Discord Social SDK's v10 schema
 enum DiscordGateway {
     static let defaultURL = URL(string: "wss://gateway.discord.gg/?v=10&encoding=json")
-    static let ackGrace: Duration = .seconds(15)
-    static let rateLimitCooldown: Duration = .seconds(60)
-    static let minBackoff: Duration = .seconds(2)
-    static let maxBackoff: Duration = .seconds(60)
-    static let maxPreReadyFailures = 6
 
     private struct HelloData: Decodable {
         let heartbeatInterval: Int?
@@ -54,19 +48,9 @@ enum DiscordGateway {
         }
     }
 
-    private enum GatewayData {
-        case hello(Int)
-        case ready(sessionID: String, resumeURL: String?)
-        case resumable(Bool)
-        case none
-    }
-
     /// Decodes only the envelope fields Discord presence needs so large READY trees stay unallocated
     private struct GatewayEnvelope: Decodable {
-        let op: Int
-        let seq: Int?
-        let type: String?
-        let data: GatewayData
+        let event: DiscordGatewayEvent
 
         private enum CodingKeys: String, CodingKey {
             case op
@@ -77,30 +61,37 @@ enum DiscordGateway {
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            op = try container.decode(Int.self, forKey: .op)
-            seq = try? container.decodeIfPresent(Int.self, forKey: .seq)
-            type = try? container.decodeIfPresent(String.self, forKey: .type)
+            let op = try container.decode(Int.self, forKey: .op)
             switch op {
+            case 0:
+                let seq = try? container.decodeIfPresent(Int.self, forKey: .seq)
+                let type = try? container.decodeIfPresent(String.self, forKey: .type)
+                if type == "READY",
+                   let ready = try? container.decodeIfPresent(ReadyData.self, forKey: .data),
+                   let sessionID = ready.sessionID, !sessionID.isEmpty
+                {
+                    event = .ready(seq: seq, sessionID: sessionID, resumeURL: ready.resumeURL)
+                } else {
+                    event = type == "RESUMED" ? .resumed(seq: seq) : .dispatch(seq: seq)
+                }
+            case 1:
+                event = .heartbeatRequest
+            case 7:
+                event = .reconnect
+            case 9:
+                event = .invalidSession(resumable: (try? container.decodeIfPresent(Bool.self, forKey: .data)) ?? false)
             case 10:
                 if let hello = try? container.decodeIfPresent(HelloData.self, forKey: .data),
                    let interval = hello.heartbeatInterval, interval > 0
                 {
-                    data = .hello(interval)
+                    event = .hello(intervalMs: interval)
                 } else {
-                    data = .none
+                    event = .ignored
                 }
-            case 0 where type == "READY":
-                if let ready = try? container.decodeIfPresent(ReadyData.self, forKey: .data),
-                   let sessionID = ready.sessionID, !sessionID.isEmpty
-                {
-                    data = .ready(sessionID: sessionID, resumeURL: ready.resumeURL)
-                } else {
-                    data = .none
-                }
-            case 9:
-                data = .resumable((try? container.decodeIfPresent(Bool.self, forKey: .data)) ?? false)
+            case 11:
+                event = .heartbeatAck
             default:
-                data = .none
+                event = .ignored
             }
         }
     }
@@ -109,7 +100,7 @@ enum DiscordGateway {
         let since = 0
         let activities: [DiscordActivity.WirePayload]
         let status: String
-        let afk: Bool
+        let afk = false
     }
 
     private struct PresenceFrame: Encodable {
@@ -178,44 +169,11 @@ enum DiscordGateway {
     }
 
     static func parse(_ message: DiscordSocketMessage, decoder: JSONDecoder = JSONDecoder()) -> DiscordGatewayEvent {
-        if case .text(let text) = message,
-           text == #"{"op":11}"# || text == #"{"t":null,"s":null,"op":11,"d":null}"#
-        {
-            return .heartbeatAck
-        }
         let data: Data = switch message {
         case .text(let text): Data(text.utf8)
         case .data(let raw): raw
         }
-        guard let envelope = try? decoder.decode(GatewayEnvelope.self, from: data) else { return .ignored }
-        switch envelope.op {
-        case 10:
-            guard case .hello(let interval) = envelope.data else { return .ignored }
-            return .hello(intervalMs: interval)
-        case 1:
-            return .heartbeatRequest
-        case 11:
-            return .heartbeatAck
-        case 0:
-            switch envelope.type {
-            case "READY":
-                guard case .ready(let sessionID, let resumeURL) = envelope.data else {
-                    return .dispatch(seq: envelope.seq)
-                }
-                return .ready(seq: envelope.seq, sessionID: sessionID, resumeURL: resumeURL)
-            case "RESUMED":
-                return .resumed(seq: envelope.seq)
-            default:
-                return .dispatch(seq: envelope.seq)
-            }
-        case 7:
-            return .reconnect
-        case 9:
-            guard case .resumable(let resumable) = envelope.data else { return .invalidSession(resumable: false) }
-            return .invalidSession(resumable: resumable)
-        default:
-            return .ignored
-        }
+        return (try? decoder.decode(GatewayEnvelope.self, from: data))?.event ?? .ignored
     }
 
     static func heartbeat(seq: Int?) -> String {
@@ -240,8 +198,7 @@ enum DiscordGateway {
     ) -> String? {
         let presence = PresencePayload(
             activities: activity.map { [$0.wirePayload] } ?? [],
-            status: status.rawValue,
-            afk: false
+            status: status.rawValue
         )
         return encode(PresenceFrame(d: presence), using: encoder)
     }
@@ -256,14 +213,15 @@ enum DiscordGateway {
             .rateLimited
         case 4000:
             .resumeImmediately
-        case 4001, 4002, 4003, 4005, 4006, 4007, 4009:
+        // Discord invalidates sessions on 1000 and 1001, so skip a doomed resume round-trip
+        case 1000, 1001, 4001, 4002, 4003, 4005, 4006, 4007, 4009:
             .freshIdentify
         default:
             .backoff
         }
     }
 
-    static func backoff(attempt: Int, base: Duration = minBackoff, cap: Duration = maxBackoff) -> Duration {
+    static func backoff(attempt: Int, base: Duration, cap: Duration) -> Duration {
         let shift = min(max(attempt, 0), 5)
         return min(base * (1 << shift), cap)
     }

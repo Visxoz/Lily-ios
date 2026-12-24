@@ -51,7 +51,7 @@ enum Solver {
         private var warmed: Warmed?
         private var idleEvict: DispatchWorkItem?
 
-        init(idleTimeout: Duration = Solver.idleTimeout, timeLimit: Duration = Solver.timeLimit) {
+        init(idleTimeout: Duration, timeLimit: Duration = Solver.timeLimit) {
             self.idleTimeout = idleTimeout
             self.timeLimit = timeLimit
             let queue = DispatchQueue(label: "Lily.Solver", qos: .userInitiated)
@@ -108,7 +108,7 @@ enum Solver {
                 self?.evictNow()
             }
             idleEvict = work
-            queue.asyncAfter(deadline: .now() + idleTimeout.dispatchInterval, execute: work)
+            queue.asyncAfter(deadline: .now() + idleTimeout / .seconds(1), execute: work)
         }
 
         private func solveNow(_ code: String, n: String?, signature: String?, cancelled: CancelFlag) throws -> Solution {
@@ -182,18 +182,6 @@ private final class CancelFlag: Sendable {
     }
 }
 
-extension Duration {
-    /// For `DispatchQueue.asyncAfter`, clamped to whole milliseconds without overflowing
-    var dispatchInterval: DispatchTimeInterval {
-        guard self > .zero else { return .milliseconds(0) }
-        let (seconds, attoseconds) = components
-        let (secMs, mulOverflow) = seconds.multipliedReportingOverflow(by: 1000)
-        let (ms, addOverflow) = secMs.addingReportingOverflow(attoseconds / 1_000_000_000_000_000)
-        guard !mulOverflow, !addOverflow else { return .never }
-        return .milliseconds(Int(clamping: ms))
-    }
-}
-
 /// The watchdog's C API is only in JavaScriptCore's private header, so it is looked up at run time, without it nothing
 /// is solved, as a runaway player could never be stopped
 private final class Limits {
@@ -204,7 +192,6 @@ private final class Limits {
 
     private typealias ShouldTerminate = @convention(c) (JSContextRef?, UnsafeMutableRawPointer?) -> Bool
     private typealias SetLimit = @convention(c) (JSContextGroupRef?, Double, ShouldTerminate?, UnsafeMutableRawPointer?) -> Void
-    private typealias ClearLimit = @convention(c) (JSContextGroupRef?) -> Void
 
     let deadline: ContinuousClock.Instant
     let memoryCeiling = Limits.footprint() + Solver.memoryLimit
@@ -216,10 +203,8 @@ private final class Limits {
     /// Minus two is `RTLD_DEFAULT`, which Swift doesn't import
     private static let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "JSContextGroupSetExecutionTimeLimit")
         .map { unsafeBitCast($0, to: SetLimit.self) }
-    private static let foundClear = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "JSContextGroupClearExecutionTimeLimit")
-        .map { unsafeBitCast($0, to: ClearLimit.self) }
 
-    init(timeLimit: Duration = Solver.timeLimit, cancelled: CancelFlag) throws {
+    init(timeLimit: Duration, cancelled: CancelFlag) throws {
         guard let found = Self.found else {
             throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: JavaScriptCore can't limit the player."))
         }
@@ -242,11 +227,7 @@ private final class Limits {
 
     /// Clears the watchdog and its unretained pointer once a solve finishes, so a reused context never keeps a stale hook
     func disarm(_ group: JSContextGroupRef?) {
-        if let clear = Self.foundClear {
-            clear(group)
-        } else {
-            setLimit(group, .infinity, nil, nil)
-        }
+        setLimit(group, .infinity, nil, nil)
     }
 
     private func exceeded() -> Bool {

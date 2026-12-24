@@ -1,5 +1,3 @@
-import Foundation
-
 extension Lyrics {
     /// True when any word contains an asterisk mask that another site could fill
     var hasCensoredWords: Bool {
@@ -132,10 +130,6 @@ private enum Censor {
         return zip(mask.text, word.text).allSatisfy { m, w in
             if m == "*" { return w.isLetter }
             if m == w { return true }
-            if let ma = m.asciiValue, let wa = w.asciiValue {
-                let low = ma | 0x20
-                return low == (wa | 0x20) && low >= 97 && low <= 122
-            }
             return LyricsMatch.folded(String(m)) == LyricsMatch.folded(String(w))
         }
     }

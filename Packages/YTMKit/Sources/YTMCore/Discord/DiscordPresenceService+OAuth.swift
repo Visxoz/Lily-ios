@@ -6,11 +6,7 @@ extension DiscordPresenceService {
         ensureLoaded()
         signInAttempt &+= 1
         do {
-            let (request, challenge) = try DiscordOAuth.makeAuthorizeRequest(
-                applicationID: Self.applicationID,
-                redirectURI: Self.redirectURI,
-                callbackScheme: Self.callbackScheme
-            )
+            let (request, challenge) = try DiscordOAuth.makeAuthorizeRequest()
             pendingChallenge = challenge
             return request
         } catch let error as DiscordOAuthError {
@@ -119,12 +115,12 @@ extension DiscordPresenceService {
 
     func cancelRefreshTask() {
         refreshTaskID &+= 1
-        refreshTask?.cancel()
-        refreshTask = nil
+        refreshTask.cancelAndClear()
     }
 
     func clearSignedOutState() {
-        cancelAllTasks()
+        cancelAuxTasks()
+        disconnectGateway()
         cancelRefreshTask()
         session = nil
         sessionOriginState = nil
@@ -164,13 +160,9 @@ extension DiscordPresenceService {
             }
         }
         let outcome: RefreshOutcome
-        if let existing = refreshTask, refreshTaskGeneration == generation {
-            outcome = await existing.value
+        if let refreshTask {
+            outcome = await refreshTask.value
         } else {
-            guard DiscordOAuth.isSafeToken(current.refreshToken) else {
-                revokeSession()
-                return .revoked
-            }
             let myGen = generation
             refreshTaskID &+= 1
             let taskID = refreshTaskID
@@ -180,7 +172,6 @@ extension DiscordPresenceService {
                 return await self.performTokenRefresh(refreshToken: refreshToken, generation: myGen, taskID: taskID)
             }
             refreshTask = task
-            refreshTaskGeneration = myGen
             outcome = await task.value
         }
         if !forceRefresh, isProactiveFallback(outcome),
@@ -196,13 +187,13 @@ extension DiscordPresenceService {
     }
 
     /// Never hands out a token Discord rejected, rate limits and transient failures retry the replacement instead
-    func nextGatewayToken(runID: UInt64, generation: UInt64) async -> RefreshOutcome {
+    func nextGatewayToken(runID: UInt64) async -> RefreshOutcome {
         let outcome: RefreshOutcome = if let rejected = rejectedGatewayToken {
             await tokenReplacing(rejected)
         } else {
             await ensureFreshAccessToken()
         }
-        guard isCurrentRun(runID, generation: generation) else { return .revoked }
+        guard runID == gatewayRunID else { return .revoked }
         if case .ready(let token) = outcome, rejectedGatewayToken != nil {
             rejectedGatewayToken = nil
             replacementGatewayToken = token
@@ -234,10 +225,6 @@ extension DiscordPresenceService {
             let response = try await refreshOAuth(refreshToken)
             // A refresh of an older session's token, started while a sign-in was installing a new one, must not land on it
             guard myGen == generation, let current = session, current.refreshToken == refreshToken else { return .revoked }
-            guard DiscordOAuth.isSafeToken(response.accessToken) else { return .transientFailure }
-            if !response.refreshToken.isEmpty, !DiscordOAuth.isSafeToken(response.refreshToken) {
-                return .transientFailure
-            }
             let nextRefresh = response.refreshToken.isEmpty ? current.refreshToken : response.refreshToken
             let lifetime = tokenLifetime(for: response.expiresIn)
             let nextExpiry = now().addingTimeInterval(lifetime)
@@ -284,8 +271,7 @@ extension DiscordPresenceService {
     }
 
     private var refreshBufferSeconds: TimeInterval {
-        let parts = config.refreshBuffer.components
-        return Double(parts.seconds) + Double(parts.attoseconds) * 1e-18
+        config.refreshBuffer / .seconds(1)
     }
 
     private func mapSignInError(_ error: DiscordOAuthError) -> any Error {

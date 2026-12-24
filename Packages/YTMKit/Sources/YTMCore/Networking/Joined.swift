@@ -1,5 +1,3 @@
-import Foundation
-
 /// Work under way shared by everyone waiting on it, not a cache
 package actor Joined<Key: Hashable & Sendable, Value: Sendable> {
     package enum Priority: Sendable {

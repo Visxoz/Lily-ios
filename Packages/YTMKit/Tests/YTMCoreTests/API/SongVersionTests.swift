@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 @testable import YTMCore
 
@@ -13,6 +12,7 @@ private func track(_ id: String, _ title: String, _ artists: [(id: String, name:
         #expect(YTMusic.isSongVersion(of: video, song))
         let byName = track("x", "fever ", [("", "FAKEMINK")])
         #expect(YTMusic.isSongVersion(of: video, byName))
+        #expect(YTMusic.isSongVersion(of: track("x", "Halo", [("", "BEYONCÉ")]), track("y", "Halo", [("", "Beyoncé")])))
     }
 
     @Test func keepsEditsAndNamesakes() {

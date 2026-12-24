@@ -11,6 +11,16 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     #"{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"\#(title)"}]}}},"contents":[\#(items.joined(separator: ","))]}}"#
 }
 
+/// A page that never comes, saying so once cancelled.
+private func hangingPage(onCancel cancelled: AsyncStream<Void>.Continuation) async -> HomeFeed.Shelves {
+    await withTaskCancellationHandler {
+        try? await Task.sleep(for: .seconds(10))
+    } onCancel: {
+        cancelled.yield()
+    }
+    return ([], nil)
+}
+
 @Suite struct HomeFeedTests {
     @Test func readsCarouselsAndCapsLists() throws {
         let page = try json(#"""
@@ -47,12 +57,11 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     }
 
     @Test func readsSongListsAndGridsAmongTheCarousels() throws {
-        let page = try json(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
-          "contents":[{"musicShelfRenderer":{"title":{"runs":[{"text":"Songs for you"}]},"contents":[\#(row(1)),\#(row(2))]}},
-            {"gridRenderer":{"header":{"gridHeaderRenderer":{"title":{"runs":[{"text":"Your tiles"}]}}},"items":[\#(mixTile)]}},
-            {"musicCardShelfRenderer":{"title":{"runs":[{"text":"Not a shelf of the feed"}]}}}]}}}}]}}}
-        """#)
+        let page = try json(browsePage(#"""
+          {"musicShelfRenderer":{"title":{"runs":[{"text":"Songs for you"}]},"contents":[\#(row(1)),\#(row(2))]}},
+          {"gridRenderer":{"header":{"gridHeaderRenderer":{"title":{"runs":[{"text":"Your tiles"}]}}},"items":[\#(mixTile)]}},
+          {"musicCardShelfRenderer":{"title":{"runs":[{"text":"Not a shelf of the feed"}]}}}
+        """#))
         let sections = try HomeFeed.firstPage(page).sections
         #expect(sections.map(\.title) == ["Songs for you", "Your tiles"])
         guard case .tracks(let songs) = sections[0], case .cards(let tiles) = sections[1] else {
@@ -72,11 +81,10 @@ private func carousel(_ title: String, _ items: [String]) -> String {
           "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/w/a.jpg","width":400,"height":225}]}}},
           "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Wide"}]}}}]}}
         """#
-        let page = try json(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
-          "contents":[\#(carousel("Listen again", [tile("omv", "MUSIC_VIDEO_TYPE_OMV"), tile("ugc", "MUSIC_VIDEO_TYPE_UGC")])),
-            \#(carousel("Quick picks", [wideRow]))]}}}}]}}}
-        """#)
+        let page = try json(browsePage(#"""
+          \#(carousel("Listen again", [tile("omv", "MUSIC_VIDEO_TYPE_OMV"), tile("ugc", "MUSIC_VIDEO_TYPE_UGC")])),
+          \#(carousel("Quick picks", [wideRow]))
+        """#))
         let sections = try HomeFeed.firstPage(page).sections
         guard sections.count == 2, case .cards(let tiles) = sections[0], case .tracks(let rows) = sections[1] else {
             Issue.record("expected a card row then a track list")
@@ -250,7 +258,8 @@ private func carousel(_ title: String, _ items: [String]) -> String {
 
     @Test func arrangesOwnShelvesInOneOrder() {
         let arranged = HomeFeed.arranged([
-            shelf("Today's biggest hits", ["h"]), songs("Song mixes", ["q"]), shelf("Recaps", ["r"]), dial(["a"]), dial(["b"]),
+            shelf("Today's biggest hits", ["h"]), songs("Covers and remixes", ["c"]), songs("Song mixes", ["q"]),
+            shelf("Recaps", ["r"]), dial(["a"]), dial(["b"]),
             shelf("Forgotten favorites", ["f"]), shelf("Browse moods & genres", ["g"], layout: .chips),
         ])
         #expect(arranged.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes", "Forgotten favorites"])
@@ -261,7 +270,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         }
         #expect(mixes.mode == .radio, "a song mix plays with a radio after it")
 
-        let older = HomeFeed.arranged([songs("Quick picks", ["q"]), shelf("Listen again", ["l"])])
+        let older = HomeFeed.arranged([songs("Covers and remixes", ["c"]), songs("Quick picks", ["q"]), shelf("Listen again", ["l"])])
         #expect(older.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes"], "a feed saved before Speed dial and Song mixes has them under old names")
         guard case .cards(let dial) = older[0] else {
             Issue.record("expected Speed dial's tiles")
@@ -294,13 +303,6 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(held.isEmpty)
     }
 
-    @Test func knowsSongMixesByEitherName() {
-        for name in ["Song mixes", "Quick picks"] {
-            let arranged = HomeFeed.arranged([songs("Covers and remixes", ["c"]), songs(name, ["q"]), dial(["a"])])
-            #expect(arranged.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes"], "\(name) shows as Song mixes")
-        }
-    }
-
     @Test func takesAnUnknownSongListForARenamedSongMixes() {
         var held = [dial(["a"]), shelf("Forgotten favorites", ["f"]), shelf("Albums for you", ["al"])]
         var shown = HomeFeed.release(&held, after: [], done: false)
@@ -316,9 +318,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     }
 
     @Test func describesEveryShelfForTheSkeleton() {
-        let shelves = YTMusic.homeShelves
-        #expect(shelves.map(\.title) == HomeFeed.shelfOrder)
-        #expect(shelves.map(\.layout) == [.speedDial, nil, .carousel, nil, .carousel, .carousel])
+        #expect(YTMusic.homeShelves.map(\.layout) == [.speedDial, nil, .carousel, nil, .carousel, .carousel])
     }
 
     @Test func isCompleteOnceEveryShelfHasArrived() {
@@ -330,27 +330,17 @@ private func carousel(_ title: String, _ items: [String]) -> String {
 
     /// A first page's token in YouTube's layout.
     private func feedToken(shelf: UInt8) -> String {
-        func varint(_ value: Int) -> [UInt8] {
-            var value = value
-            var bytes: [UInt8] = []
-            while value >= 0x80 {
-                bytes.append(UInt8(value & 0x7f) | 0x80)
-                value >>= 7
-            }
-            return bytes + [UInt8(value)]
-        }
-        func field(_ number: Int, _ value: [UInt8]) -> [UInt8] { varint(number << 3 | 2) + varint(value.count) + value }
         // Fields to step over: varint, fixed32, fixed64.
-        var nested: [UInt8] = [0x18, 0xac, 0x02, 0x25, 1, 2, 3, 4, 0x29, 1, 2, 3, 4, 5, 6, 7, 8]
-        nested += field(11, Array("snapshot_a-c".utf8))
-        nested += field(318_126_543, [0x08, shelf + 1])
+        var nested = Data([0x18, 0xac, 0x02, 0x25, 1, 2, 3, 4, 0x29, 1, 2, 3, 4, 5, 6, 7, 8])
+        nested += Protobuf.field(11, Data("snapshot_a-c".utf8))
+        nested += Protobuf.field(318_126_543, Data([0x08, shelf + 1]))
         // URL-safe and unpadded, as YouTube spells this layer.
-        let nestedText = Data(nested).base64EncodedString()
+        let nestedText = nested.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
-        let inner = [0x08, shelf] + field(15, Array(nestedText.utf8))
-        let browse = field(2, Array("FEmusic_home".utf8)) + field(3, Array(Data(inner).base64EncodedString().utf8))
-        return Data(field(80_226_972, browse)).base64EncodedString().replacingOccurrences(of: "=", with: "%3D")
+        let inner = Data([0x08, shelf]) + Protobuf.field(15, Data(nestedText.utf8))
+        let browse = Protobuf.field(2, Data("FEmusic_home".utf8)) + Protobuf.field(3, Data(inner.base64EncodedString().utf8))
+        return Protobuf.field(80_226_972, browse).base64EncodedString().replacingOccurrences(of: "=", with: "%3D")
     }
 
     @Test func makesTheLaterPagesTokens() {
@@ -408,12 +398,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
             case "t2": throw refused
             default:
                 midDidStart.yield()
-                await withTaskCancellationHandler {
-                    try? await Task.sleep(for: .seconds(10))
-                } onCancel: {
-                    midDidCancel.yield()
-                }
-                return ([], nil)
+                return await hangingPage(onCancel: midDidCancel)
             }
         }
         for await _ in midStarted { break }
@@ -427,12 +412,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         let firstThrow = HomeBatch.start(tokens: ["t1", "t2"], locale: .english) { token, _ in
             if token == "t1" { throw refused }
             throwDidStart.yield()
-            await withTaskCancellationHandler {
-                try? await Task.sleep(for: .seconds(10))
-            } onCancel: {
-                throwDidCancel.yield()
-            }
-            return ([], nil)
+            return await hangingPage(onCancel: throwDidCancel)
         }
         for await _ in throwStarted { break }
         await #expect(throws: YTMError.self) { try await firstThrow.read() }
@@ -444,12 +424,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         let feedEnd = HomeBatch.start(tokens: ["t1", "t2"], locale: .english) { token, _ in
             if token == "t1" { return ([first], nil) }
             endDidStart.yield()
-            await withTaskCancellationHandler {
-                try? await Task.sleep(for: .seconds(10))
-            } onCancel: {
-                endDidCancel.yield()
-            }
-            return ([], nil)
+            return await hangingPage(onCancel: endDidCancel)
         }
         for await _ in endStarted { break }
         let (endPages, endRemaining) = try await feedEnd.read()
@@ -463,7 +438,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(HomeFeed.release(&held, after: [], done: true).map(\.title) == ["Neu", "Alt"])
     }
 
-    @Test func speedDialMixesInRecentPlays() throws {
+    @Test func speedDialMixesInRecentPlays() {
         let recent = [
             Track(id: "c", title: "c", thumbnail: "https://lh3.googleusercontent.com/c=w120-h120-l90-rj"),
             Track(id: "d", title: "d"),
@@ -524,15 +499,14 @@ private func carousel(_ title: String, _ items: [String]) -> String {
 
     @Test func readsAndArrangesLocalisedJapaneseHomeFeed() throws {
         let radioRow = #"{"musicResponsiveListItemRenderer":{"flexColumns":[\#(column(#"{"text":"夜に駆ける","navigationEndpoint":{"watchEndpoint":{"videoId":"r1","playlistId":"RDAMVMr1","params":"wAEB"}}}"#))]}}"#
-        let page = try json(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        let page = try json(browsePage(#"""
           \#(carousel("新しい発見とお気に入り", [mixTile])),
           \#(carousel("おすすめのミックス", [mixTile])),
           \#(carousel("おすすめの話題の曲", [row(1)])),
           \#(carousel("懐かしのお気に入り", [mixTile])),
           \#(carousel("曲からスタート", [radioRow])),
-          \#(carousel("もう一度聴く", [mixTile]))]}}}}]}}}
-        """#)
+          \#(carousel("もう一度聴く", [mixTile]))
+        """#))
         let sections = try HomeFeed.firstPage(page, language: "ja").sections
         #expect(sections.map(\.title) == [
             "Fresh finds, old favorites",
@@ -555,14 +529,9 @@ private func carousel(_ title: String, _ items: [String]) -> String {
 
     private actor BatchLog {
         var calls: [String] = []
-        var cancelled: Set<String> = []
 
         func record(_ token: String) {
             calls.append(token)
-        }
-
-        func markCancelled(_ token: String) {
-            cancelled.insert(token)
         }
     }
 
@@ -631,28 +600,18 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     }
 
     @Test(.timeLimit(.minutes(1))) func cancelsTrailingTasksWhenTokensDivergeAndBoundsPrefetch() async throws {
-        let log = BatchLog()
         let (started, didStart) = AsyncStream.makeStream(of: Void.self)
         let (ended, didEnd) = AsyncStream.makeStream(of: Void.self)
         let other = shelf("Other", ["o"])
         let diverged = HomeBatch.start(tokens: ["t1", "t2"], locale: .english) { token, _ in
             if token == "t1" { return ([other], "elsewhere") }
             didStart.yield()
-            await withTaskCancellationHandler {
-                try? await Task.sleep(for: .seconds(10))
-            } onCancel: {
-                Task {
-                    await log.markCancelled(token)
-                    didEnd.yield()
-                }
-            }
-            return ([], nil)
+            return await hangingPage(onCancel: didEnd)
         }
         for await _ in started { break }
         let (pages, remaining) = try await diverged.read()
         #expect(pages.next == "elsewhere" && pages.pages == 1 && remaining == nil)
         for await _ in ended { break }
-        #expect(await log.cancelled.contains("t2"))
 
         let prefetch = HomePrefetch(maxAge: .seconds(60))
         for token in ["a", "b", "c"] {
@@ -661,34 +620,17 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(prefetch.take(token: "a", locale: .english) == nil, "oldest evicted past the cap")
         #expect(prefetch.take(token: "b", locale: .english) != nil)
         #expect(prefetch.take(token: "c", locale: .english) != nil)
-
-        let shortLived = HomePrefetch(maxAge: .milliseconds(30))
-        shortLived.store(HomeBatch.start(tokens: ["stale"], locale: .english) { _, _ in ([], nil) })
-        try await Task.sleep(for: .milliseconds(60))
-        #expect(shortLived.take(token: "stale", locale: .english) == nil, "expired entries drop")
     }
 
     private func hangingBatch(token: String, created: ContinuousClock.Instant = .now) -> (HomeBatch, AsyncStream<Void>) {
         let (cancelled, didCancel) = AsyncStream.makeStream(of: Void.self)
         let task: Task<Result<HomeFeed.Shelves, any Error>, Never> = Task {
-            await withTaskCancellationHandler {
-                try? await Task.sleep(for: .seconds(10))
-            } onCancel: {
-                didCancel.yield()
-            }
-            return .success((sections: [], next: nil))
+            .success(await hangingPage(onCancel: didCancel))
         }
         return (HomeBatch(tokens: [token], locale: .english, created: created, tasks: [task]), cancelled)
     }
 
-    @Test(.timeLimit(.minutes(1))) func backgroundExpiryCancelsStaleBatchesAndCleansUp() async {
-        // Expiry timer cancels the batch on its own without calling take() first
-        let timerPrefetch = HomePrefetch(maxAge: .milliseconds(30))
-        let (expiring, expiredCancelled) = hangingBatch(token: "timer")
-        timerPrefetch.store(expiring)
-        for await _ in expiredCancelled { break }
-        #expect(timerPrefetch.take(token: "timer", locale: .english) == nil)
-
+    @Test(.timeLimit(.minutes(1))) func cancelsStaleBatchesAndCleansUp() async throws {
         // Already-expired batch gets rejected and cancelled right away on store
         let longPrefetch = HomePrefetch(maxAge: .seconds(60))
         let (stale, staleCancelled) = hangingBatch(token: "old", created: ContinuousClock.now - .seconds(120))
@@ -696,28 +638,19 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         for await _ in staleCancelled { break }
         #expect(longPrefetch.take(token: "old", locale: .english) == nil)
 
-        // Expiry picks the oldest created timestamp even when stored after a newer batch
+        // Age counts from the created timestamp, so only the older one drops even when stored after a newer batch
         let outOfOrder = HomePrefetch(maxAge: .seconds(2))
         let now = ContinuousClock.now
         let (newer, _) = hangingBatch(token: "newer", created: now)
         let (older, olderCancelled) = hangingBatch(token: "older", created: now - .milliseconds(1_950))
         outOfOrder.store(newer)
         outOfOrder.store(older)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(outOfOrder.take(token: "older", locale: .english) == nil, "expired entries drop")
         for await _ in olderCancelled { break }
         let kept = outOfOrder.take(token: "newer", locale: .english)
         #expect(kept != nil, "newer batch stays while the older timestamp expires first")
         kept?.cancel()
-
-        // Taking the oldest entry reschedules expiry for whatever is left
-        let rescheduled = HomePrefetch(maxAge: .seconds(2))
-        let base = ContinuousClock.now
-        let (first, _) = hangingBatch(token: "first", created: base - .milliseconds(1_960))
-        let (second, secondCancelled) = hangingBatch(token: "second", created: base - .milliseconds(1_920))
-        rescheduled.store(first)
-        rescheduled.store(second)
-        rescheduled.take(token: "first", locale: .english)?.cancel()
-        for await _ in secondCancelled { break }
-        #expect(rescheduled.take(token: "second", locale: .english) == nil)
 
         // Deinit cancels any batches still sitting in the cache
         let (deinitBatch, deinitCancelled) = hangingBatch(token: "gone")

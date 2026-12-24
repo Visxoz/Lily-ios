@@ -1,5 +1,3 @@
-import Foundation
-
 /// An import row's search result
 public enum SongMatch: Equatable, Sendable {
     case song(Track)

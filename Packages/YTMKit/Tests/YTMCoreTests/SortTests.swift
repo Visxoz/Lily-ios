@@ -30,6 +30,7 @@ import Testing
         #expect(trackIDs(page.sorted([.songs: .album], reversed: [.songs], on: .librarySongs)) == ["b", "a", "d", "c"])
         #expect(trackIDs(page.sorted([.songs: .duration], on: .librarySongs)) == ["c", "a", "d", "b"])
         #expect(trackIDs(page.sorted([.songs: .duration], reversed: [.songs], on: .librarySongs)) == ["b", "d", "a", "c"])
+        #expect(trackIDs(page.sorted(ListSort(id: "PL", by: .added, reversed: false))) == ["a", "b", "c", "d"])
         // Reversing default added order flips the whole list even when sorts is empty
         #expect(trackIDs(page.sorted([:], reversed: [.songs], on: .librarySongs)) == ["d", "c", "b", "a"])
         #expect(trackIDs(page.sorted([.songs: .added], reversed: [.songs], on: .librarySongs)) == ["d", "c", "b", "a"])
@@ -179,6 +180,8 @@ import Testing
             "track 2",
             "Track 1",
             "Track 01",
+            "Track 02",
+            "Track 002",
             "Track 100",
             "Track a",
             "Track 10A",
@@ -214,27 +217,5 @@ import Testing
         }
         .map(\.element.id)
         #expect(trackIDs(sorted) == expected)
-
-        // Also check a purely ASCII set so every single compare stays on the fast path
-        let pureASCII = [
-            "abcdefghj", "abcdefgh", "abcdefghi", "ABCDEFGH", "abcdefg",
-            "The Rolling Stones Live", "The Rolling Stones", "The Rolling Pin",
-            "The Beatles", "The Beach Boys", "a b", "ab", "a ", "a", "",
-            "Track 10", "Track 2", "Track 1", "Track 02", "Track 01", "Track 002",
-            "01", "1", "00", "0", "Track a", "2", "10",
-        ]
-        let asciiTracks = pureASCII.enumerated().map { Track(id: "a\($0.offset)", title: $0.element) }
-        let asciiPage = Page(sections: [.tracks(TrackSection(title: "Songs", tracks: asciiTracks, mode: .section))])
-        let asciiSorted = asciiPage.sorted(ListSort(id: "ascii", by: .title, reversed: false))
-        let asciiExpected = asciiTracks.enumerated().sorted { a, b in
-            let order = a.element.title.compare(
-                b.element.title,
-                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric],
-                locale: locale
-            )
-            return order == .orderedSame ? a.offset < b.offset : order == .orderedAscending
-        }
-        .map(\.element.id)
-        #expect(trackIDs(asciiSorted) == asciiExpected)
     }
 }

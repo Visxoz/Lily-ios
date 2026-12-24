@@ -65,18 +65,13 @@ extension YTMusic {
     /// Refused once another account is signed in, as an old play's URL must not go with its cookie.
     @concurrent
     public func reportWatchTime(_ ping: WatchTime, _ watched: Watched) async throws {
-        let cookie = try await statsCookie()
+        guard let cookie = await auth.sessionCookie else {
+            throw YTMError(.notSignedIn, "Sign in to keep a YouTube history.")
+        }
         guard PlayReport.login(cookie) == ping.login else {
             throw YTMError(.notSignedIn, "Another account is signed in.")
         }
         try await PlayReport.ping(ping.url(for: watched), cookie: cookie)
-    }
-
-    private func statsCookie() async throws -> String {
-        guard let cookie = await auth.sessionCookie else {
-            throw YTMError(.notSignedIn, "Sign in to keep a YouTube history.")
-        }
-        return cookie
     }
 }
 
@@ -93,7 +88,7 @@ public struct WatchTime: Sendable {
     public static let coalescedInterval = 120
 
     /// When ping `n` is due, since the play started, with ping `n - 1` sent at `sent`.
-    public func due(_ n: Int, sent: Duration, coalesced: Bool = false) -> Duration {
+    public func due(_ n: Int, sent: Duration, coalesced: Bool) -> Duration {
         if coalesced {
             return sent + .seconds(max(every, Self.coalescedInterval))
         }

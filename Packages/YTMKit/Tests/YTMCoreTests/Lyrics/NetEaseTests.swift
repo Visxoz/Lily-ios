@@ -32,6 +32,17 @@ import Testing
         #expect(try NetEase.id(in: records, for: track) == "6", "automatic matching still sees all the versions")
     }
 
+    @Test func searchesThenFetchesUnlessBlocked() async throws {
+        let track = Track(id: "a", title: "Tune", artists: [ArtistRef(id: nil, name: "Band")], duration: 186)
+        let songs = Data(#"{"result":{"songs":[{"id":42,"name":"Tune","artists":[{"name":"Band"}],"duration":186000}]},"code":200}"#.utf8)
+        let answer = Data(#"{"lrc":{"lyric":"[00:01.00]Hello\n"},"code":200}"#.utf8)
+        let lyrics = try await NetEase.lyrics(for: track) { path, _ in path == "/api/search/get" ? songs : answer }
+        #expect(lyrics?.lines == ["Hello"])
+        await #expect(throws: YTMError.unreadable, "a block isn't a miss") {
+            try await NetEase.lyrics(for: track) { _, _ in Data(#"{"code":-460,"msg":"Cheating"}"#.utf8) }
+        }
+    }
+
     @Test func readsTimedLinesWithoutTheCredits() throws {
         // Cut down from /api/song/lyric for the song above
         let answer = Data(#"""

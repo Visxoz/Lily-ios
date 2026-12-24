@@ -55,17 +55,6 @@ enum MotionLookup {
         return onAlbum + elsewhere
     }
 
-    static func url(_ host: String, _ path: String, _ query: [URLQueryItem]) -> URL? {
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = host
-        components.path = path
-        components.queryItems = query
-        // Left as it is, a "+" in a name would be read as a space.
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return components.url
-    }
-
     /// `constrained` lets Low Data Mode carry what the user asked for, never art fetched by itself
     static func request(_ url: URL, cellular: Bool, constrained: Bool = false) -> URLRequest {
         var request = URLRequest(url: url)
@@ -83,10 +72,8 @@ enum MotionLookup {
     }
 
     /// Streams response chunks through `ThirdParty` so callers can stop once they find what they need
-    static func chunks(
-        _ url: URL, cellular: Bool, constrained: Bool = false, session: URLSession = HTTP.api
-    ) async throws -> AsyncThrowingStream<Data, any Error> {
-        try await ThirdParty.shared.chunks(for: request(url, cellular: cellular, constrained: constrained), session: session)
+    static func chunks(_ url: URL, cellular: Bool) async throws -> AsyncThrowingStream<Data, any Error> {
+        try await ThirdParty.shared.chunks(for: request(url, cellular: cellular), session: HTTP.clips)
     }
 
     /// Scans a chunk stream with a trailing overlap, stopping as soon as `find` matches or past `limit` bytes
@@ -96,28 +83,19 @@ enum MotionLookup {
         limit: Int,
         find: (_ window: [UInt8], _ isFinal: Bool) -> Match?
     ) async throws -> Match? where Chunks.Element == Data {
-        let tail = max(0, overlap)
         var window: [UInt8] = []
-        window.reserveCapacity(max(0, min(limit, tail + (16 << 10))))
+        window.reserveCapacity(min(limit, overlap + (16 << 10)))
         var total = 0
         do {
             for try await chunk in chunks {
                 guard !chunk.isEmpty else { continue }
                 try Task.checkCancellation()
-                let remaining = limit - total
-                guard remaining > 0 else { return nil }
-                let hitLimit = chunk.count >= remaining
-                if hitLimit {
-                    window.append(contentsOf: chunk.prefix(remaining))
-                    total = limit
-                } else {
-                    window.append(contentsOf: chunk)
-                    total += chunk.count
-                }
+                window.append(contentsOf: chunk.prefix(limit - total))
+                total += chunk.count
                 if let match = find(window, false) { return match }
-                if hitLimit { return nil }
-                if window.count > tail {
-                    window.removeFirst(window.count - tail)
+                if total >= limit { return nil }
+                if window.count > overlap {
+                    window.removeFirst(window.count - overlap)
                 }
             }
         } catch let error as URLError {
@@ -151,7 +129,7 @@ enum MotionLookup {
         if let data = try? Data(contentsOf: file), let value = parse(data) {
             return value
         }
-        guard let legacyFile, legacyFile != file, let data = try? Data(contentsOf: legacyFile) else { return nil }
+        guard let legacyFile, let data = try? Data(contentsOf: legacyFile) else { return nil }
         guard let value = parse(data) else {
             try? FileManager.default.removeItem(at: legacyFile)
             return nil

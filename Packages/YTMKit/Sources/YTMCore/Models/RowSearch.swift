@@ -18,12 +18,17 @@ extension StringProtocol {
         return String(unsafeUninitializedCapacity: utf8.count) { buf in
             var i = 0
             for byte in utf8 {
-                buf[i] = byte >= 65 && byte <= 90 ? byte | 0x20 : byte
+                buf[i] = byte.asciiLowercased
                 i += 1
             }
             return i
         }
     }
+}
+
+extension UInt8 {
+    /// Only A to Z change, so it's safe on any UTF-8 byte
+    var asciiLowercased: UInt8 { self >= 65 && self <= 90 ? self | 0x20 : self }
 }
 
 /// A search typed over rows already loaded, every word must turn up in a row, whatever its case, accents, width,
@@ -169,9 +174,9 @@ public actor RowSearch {
             let old = indexed.indices.contains(offset) && section.sameKind(as: indexed[offset]) ? indexed[offset] : nil
             let oldKeys = old == nil ? [] : rowKeys[offset]
             var keys: [String] = []
-            keys.reserveCapacity(section.rowCount)
+            keys.reserveCapacity(section.itemCount)
             var moved: [String: String]?
-            for i in 0..<section.rowCount {
+            for i in 0..<section.itemCount {
                 if i & 31 == 0, Task.isCancelled { return nil }
                 if let old, oldKeys.indices.contains(i) {
                     if section.sameText(i, in: old) {
@@ -249,13 +254,6 @@ private extension Section {
             return sameBuffer || x.cards == y.cards
         default:
             return false
-        }
-    }
-
-    var rowCount: Int {
-        switch self {
-        case .tracks(let s): s.tracks.count
-        case .cards(let s): s.cards.count
         }
     }
 

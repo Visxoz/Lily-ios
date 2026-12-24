@@ -18,14 +18,14 @@ public enum ReplayStorySlide: CaseIterable, Hashable, Sendable {
 
 /// Precomputed analytics for one year's Replay story so the UI renders with zero main-actor aggregation
 public struct ReplayYearStory: Equatable, Sendable {
-    public struct ArtworkRequest: Equatable, Hashable, Sendable {
+    public struct ArtworkRequest: Hashable, Sendable {
         public let url: String
         public let canonicalKey: String
         /// Matches `ImagePipeline.smallEdge` or `ImagePipeline.cardEdge`
         public let pixelEdge: Int
     }
 
-    public struct RankedTrack: Equatable, Hashable, Sendable, Identifiable {
+    public struct RankedTrack: Hashable, Sendable, Identifiable {
         public let id: String
         public let track: Track
         public let plays: Int
@@ -34,7 +34,7 @@ public struct ReplayYearStory: Equatable, Sendable {
         public let thumbnail: String?
     }
 
-    public struct RankedArtist: Equatable, Hashable, Sendable, Identifiable {
+    public struct RankedArtist: Hashable, Sendable, Identifiable {
         /// Lowercased name, as artists are grouped by name
         public let id: String
         let channelId: String?
@@ -45,7 +45,7 @@ public struct ReplayYearStory: Equatable, Sendable {
         public let thumbnail: String?
     }
 
-    public struct RankedAlbum: Equatable, Hashable, Sendable, Identifiable {
+    public struct RankedAlbum: Hashable, Sendable, Identifiable {
         public let id: String
         public let name: String
         public let artistName: String
@@ -57,7 +57,7 @@ public struct ReplayYearStory: Equatable, Sendable {
     }
 
     public struct OpeningTrack: Equatable, Sendable {
-        public enum Precision: Equatable, Hashable, Sendable {
+        public enum Precision: Hashable, Sendable {
             /// Exact first active day in `month.days` and `daily` holds that day with only one song
             case exactDaySingleTrack
             /// Exact first active day in `month.days` and `daily` holds multiple songs
@@ -77,11 +77,6 @@ public struct ReplayYearStory: Equatable, Sendable {
         public let precision: Precision
     }
 
-    public struct YearOverYear: Equatable, Sendable {
-        /// Fractional delta from `ReplayStats.change`, where 0.24 means twenty-four percent more
-        public let change: Double
-    }
-
     public struct MonthArc: Equatable, Sendable {
         /// Month index from one for January to twelve for December
         let month: Int
@@ -93,7 +88,7 @@ public struct ReplayYearStory: Equatable, Sendable {
     }
 
     public struct ListeningEra: Equatable, Sendable, Identifiable {
-        public enum Kind: Equatable, Hashable, Sendable {
+        public enum Kind: Hashable, Sendable {
             case artist(String)
             case peakSeason
             case heavyRotation
@@ -111,7 +106,7 @@ public struct ReplayYearStory: Equatable, Sendable {
     }
 
     public struct BingeDay: Equatable, Sendable {
-        public enum TrackScope: Equatable, Hashable, Sendable {
+        public enum TrackScope: Hashable, Sendable {
             /// Exact `daily` record matched `month.days` seconds
             case thatDay
             /// Day pruned from `daily`, showing that month's top song cleanly labelled
@@ -144,7 +139,8 @@ public struct ReplayYearStory: Equatable, Sendable {
     }
 
     public struct ListeningRhythm: Equatable, Sendable {
-        public enum Daypart: Hashable, Sendable {
+        /// In clockwise order from midnight, as the dial's arcs and tints go by `rawValue`
+        public enum Daypart: Int, Hashable, Sendable {
             /// Midnight to six in the morning
             case lateNight
             /// Six in the morning to noon
@@ -172,7 +168,7 @@ public struct ReplayYearStory: Equatable, Sendable {
         let lateNightPersonaShare: Double
     }
 
-    public enum PersonaKind: Int, CaseIterable, Hashable, Sendable {
+    public enum PersonaKind: Int, Hashable, Sendable {
         case nightOwl
         case earlyBird
         case obsessiveLooper
@@ -185,7 +181,7 @@ public struct ReplayYearStory: Equatable, Sendable {
     }
 
     /// Strongly-typed metrics so the app localises every proof line cleanly across all languages
-    public enum PersonaEvidence: Equatable, Hashable, Sendable {
+    public enum PersonaEvidence: Hashable, Sendable {
         case lateNightShare(percent: Int, peakHour: Int)
         case morningShare(percent: Int, peakHour: Int)
         case topSongReplay(title: String, plays: Int, sharePercent: Int)
@@ -198,7 +194,7 @@ public struct ReplayYearStory: Equatable, Sendable {
     }
 
     public struct ListenerPersona: Equatable, Sendable {
-        public struct Trait: Equatable, Hashable, Sendable {
+        public struct Trait: Hashable, Sendable {
             public let kind: PersonaKind
             let score: Double
             public let evidence: PersonaEvidence
@@ -216,7 +212,8 @@ public struct ReplayYearStory: Equatable, Sendable {
     public let totalPlays: Int
     public let uniqueSongs: Int
     public let uniqueArtists: Int
-    public let yearOverYear: YearOverYear?
+    /// Fractional delta from `ReplayStats.change`, where 0.24 means twenty-four percent more
+    public let yearOverYear: Double?
 
     public let collageThumbnails: [String]
     public let finaleThumbnails: [String]
@@ -288,7 +285,7 @@ public struct ReplayYearStory: Equatable, Sendable {
         var urls: [String] = []
         urls.reserveCapacity(months.count)
         // Put the peak month first, then add the other active months in calendar order, all at small edge for the mini crests
-        if let busiestMonthIndex, months.indices.contains(busiestMonthIndex), let peak = months[busiestMonthIndex].topTrack?.thumbnail {
+        if let busiestMonthIndex, let peak = months[busiestMonthIndex].topTrack?.thumbnail {
             urls.append(peak)
         }
         for (index, month) in months.enumerated() where index != busiestMonthIndex && month.minutes > 0 {

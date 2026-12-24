@@ -133,28 +133,4 @@ import Testing
             try TokenStreams.adding("t", to: try #require(URL(string: "https://evil.example/videoplayback")))
         }
     }
-
-    @Test func plainStreamSkipsCipheredHigherBitrateFormatForPlainURL() throws {
-        let json = JSON([
-            "playabilityStatus": ["status": "OK"],
-            "streamingData": [
-                "adaptiveFormats": [
-                    [
-                        "itag": 774,
-                        "signatureCipher": "s=abc&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D774",
-                        "mimeType": #"audio/webm; codecs="opus""#,
-                        "bitrate": 260_000,
-                    ],
-                    [
-                        "itag": 251,
-                        "url": "https://rr1.googlevideo.com/videoplayback?itag=251",
-                        "mimeType": #"audio/webm; codecs="opus""#,
-                        "bitrate": 140_000,
-                    ],
-                ],
-            ],
-        ] as [String: Any])
-        let resolved = try StreamResolver.stream(in: json, userAgent: "test", maxKbps: nil)
-        #expect(resolved.itag == 251)
-    }
 }

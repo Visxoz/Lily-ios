@@ -34,7 +34,7 @@ let radioFixture = #"""
 
 @Suite struct RadioTests {
     @Test func readsTheQueuePanel() throws {
-        let tracks = try Renderers.queue(in: JSON(data: Data(radioFixture.utf8)), language: InnerTube.english)
+        let tracks = try Renderers.queue(in: json(radioFixture), language: InnerTube.english)
         #expect(tracks.map(\.id) == ["pRIZohFFOMo", "yPYZpwSpKmA", "a8dzSKRtctU"])
 
         let song = tracks[0]
@@ -57,22 +57,22 @@ let radioFixture = #"""
     }
 
     @Test func noQueueIsNoRadio() throws {
-        #expect(throws: YTMError.self) { try Renderers.queue(in: JSON(data: Data("{}".utf8)), language: InnerTube.english) }
+        #expect(throws: YTMError.self) { try Renderers.queue(in: json("{}"), language: InnerTube.english) }
     }
 
     @Test func findsTheTabs() throws {
-        let tabs = try JSON(data: Data(radioFixture.utf8))
+        let tabs = try json(radioFixture)
         #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(tabs), pageType: Renderers.lyricsTab) == "MPLYt_lyrics")
         #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(tabs), pageType: Renderers.relatedTab) == "MPTRt_related")
-        #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(try JSON(data: Data("{}".utf8))), pageType: Renderers.lyricsTab) == nil)
-        let greyed = try JSON(data: Data(radioFixture.replacingOccurrences(of: #"{"tabRenderer":{"endpoint""#, with: #"{"tabRenderer":{"unselectable":true,"endpoint""#).utf8))
+        #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(try json("{}")), pageType: Renderers.lyricsTab) == nil)
+        let greyed = try json(radioFixture.replacingOccurrences(of: #"{"tabRenderer":{"endpoint""#, with: #"{"tabRenderer":{"unselectable":true,"endpoint""#))
         #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(greyed), pageType: Renderers.lyricsTab) == nil, "a greyed-out tab is no tab")
-        let blank = try JSON(data: Data(radioFixture.replacingOccurrences(of: "MPTRt_related", with: "").utf8))
+        let blank = try json(radioFixture.replacingOccurrences(of: "MPTRt_related", with: ""))
         #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(blank), pageType: Renderers.relatedTab) == nil, "nor is an empty ID")
     }
 
     @Test func readsRelatedShelves() throws {
-        let json = #"""
+        let related = try json(#"""
         {"contents":{"sectionListRenderer":{"contents":[
           {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"You might also like"}]}}},
             "contents":[{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"TjsfgUkT0eg"},
@@ -85,8 +85,8 @@ let radioFixture = #"""
               "navigationEndpoint":{"browseEndpoint":{"browseId":"UCu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}]}},
           {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Empty"}]}}},"contents":[]}},
           {"musicDescriptionShelfRenderer":{"header":{"runs":[{"text":"About the artist"}]}}}]}}}
-        """#
-        let shelves = Renderers.related(in: try JSON(data: Data(json.utf8)), language: InnerTube.english)
+        """#)
+        let shelves = Renderers.related(in: related, language: InnerTube.english)
         #expect(shelves.map(\.title) == ["You might also like", "Similar artists"])
         guard case .tracks(let songs) = shelves.first else { Issue.record("expected songs"); return }
         #expect(songs.tracks.map(\.id) == ["TjsfgUkT0eg"], "the odd row is skipped")

@@ -34,7 +34,7 @@ extension HTTP {
                 // Cancelled before the continuation was there to answer
                 if Task.isCancelled { return answer(nil) }
                 DispatchQueue.global(qos: .userInitiated).async { answer(resolve(host)) }
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + limit.dispatchInterval) { answer(nil) }
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + limit / .seconds(1)) { answer(nil) }
             }
         } onCancel: {
             answer(nil)

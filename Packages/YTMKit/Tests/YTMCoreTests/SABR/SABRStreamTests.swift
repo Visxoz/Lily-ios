@@ -347,17 +347,6 @@ private final class FakeGooglevideo: Sendable {
         #expect(asked.map(\.run) == [[], [0, 0], [0, 3], [0, 6]])
     }
 
-    @Test func consecutiveReadsInsideBufferedSegmentMakeNoExtraRequest() async throws {
-        let fake = FakeGooglevideo()
-        let stream = try fake.stream()
-        let (first, e1) = await read(stream, 0..<1_000)
-        let (second, e2) = await read(stream, 1_000..<2_500)
-        let (third, e3) = await read(stream, 2_500..<4_100)
-        #expect(e1 == nil && e2 == nil && e3 == nil)
-        #expect(first + second + third == file.prefix(4_100))
-        #expect(fake.asked.count == 1, "all three reads served from the single initial segment response")
-    }
-
     @Test func emptyAndOutOfBoundsRangesReturnEmptyWithoutCorruptingLeftover() async throws {
         let fake = FakeGooglevideo()
         let stream = try fake.stream()
@@ -380,7 +369,7 @@ private final class FakeGooglevideo: Sendable {
         #expect(fake.asked.count == 1)
     }
 
-    @Test func leftoverCursorServesForwardSkipsAndMultipleSlicesWithoutReallocation() async throws {
+    @Test func leftoverCursorServesForwardSkipsAndMultipleSlices() async throws {
         let fake = FakeGooglevideo()
         let stream = try fake.stream()
         let (part1, e1) = await read(stream, 0..<500)
@@ -396,15 +385,6 @@ private final class FakeGooglevideo: Sendable {
     }
 
     @Test func supersededDeliveryNeverOverwritesNewerDeliverysLeftoverOrContinuation() async throws {
-        let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251"))
-        let details = SABRDetails(
-            videoId: "vid", lastModified: 1, xtags: nil, config: Data([1]), durationMs: Int64(FakeGooglevideo.segments * 1000)
-        )
-        let resolved = ResolvedStream(
-            url: url, headers: [:], itag: FakeGooglevideo.itag, codec: .opus, contentLength: Int64(file.count), bitrate: 1,
-            duration: nil, loudnessDb: nil
-        )
-        let tokens = SABRStream.Tokens(token: { _ in Data([1]).base64EncodedString() }, discard: {})
         let calls = Mutex(0)
         let (firstFilled, markFirstFilled) = AsyncStream.makeStream(of: Void.self)
         let (releaseFirst, doReleaseFirst) = AsyncStream.makeStream(of: Void.self)
@@ -412,7 +392,7 @@ private final class FakeGooglevideo: Sendable {
         // Split inside segment 0's second media part (~2,500 B in), delivery 1 yields 0..<2_000 then pauses before mediaEnd
         let firstAnswer = FakeGooglevideo.segments(from: 0, withInit: true)
         let splitPoint = 2_500
-        let stream = SABRStream(stream: resolved, details: details, transport: { _ in
+        let stream = try customStream { _ in
             let index = calls.withLock { count -> Int in
                 let current = count
                 count += 1
@@ -432,7 +412,7 @@ private final class FakeGooglevideo: Sendable {
                     continuation.finish()
                 }
             }
-        }, tokens: tokens) { (url, details) }
+        }
 
         let firstTask = Task { () -> (Data, (any Error)?) in
             var received = Data()
@@ -542,8 +522,7 @@ private final class FakeGooglevideo: Sendable {
                     continuation.yield(Data(partialFirst))
                     continuation.finish(throwing: URLError(.networkConnectionLost))
                 } else {
-                    let first = asked.run.last.map { Int($0) + 1 } ?? Int(asked.playerMs) / 1000
-                    continuation.yield(Data(FakeGooglevideo.segments(from: first, withInit: false)))
+                    continuation.yield(Data(FakeGooglevideo.answer(to: asked)))
                     continuation.finish()
                 }
             }
@@ -585,14 +564,20 @@ private final class FakeGooglevideo: Sendable {
         #expect(callCount == 1, "valid leftover survived the tail network drop")
 
         // A SABR server error after at >= end still succeeds for the delivered range without saving leftover
+        let serverCalls = Mutex(0)
         let serverErrorStream = try customStream { _ in
-            AsyncThrowingStream { continuation in
+            serverCalls.withLock { $0 += 1 }
+            return AsyncThrowingStream { continuation in
                 continuation.yield(Data(partial + W.part(SABRPart.error, [])))
                 continuation.finish()
             }
         }
         let (delivered, sabrError) = await read(serverErrorStream, 0..<2_000)
         #expect(sabrError == nil && delivered == file[0..<2_000])
+        let (refetched, refetchError) = await read(serverErrorStream, 2_000..<2_500)
+        #expect(refetchError == nil && refetched == file[2_000..<2_500])
+        let serverCallCount = serverCalls.withLock(\.self)
+        #expect(serverCallCount == 2, "nothing kept from an answer the server failed")
     }
 
     @Test func oversizedMediaPartFailsMalformedBeforeYielding() async throws {

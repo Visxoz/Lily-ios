@@ -74,7 +74,7 @@ public enum ArtworkPalette {
             ? min(max(s, minSaturation + 0.1), 0.7)
             : minSaturation
         // Bright hues such as yellow are darkened further to keep white text at 4.5:1.
-        return readable(fromHSL(h, saturation, 0.32), light: true)
+        return readable(fromHSL(h, saturation, 0.32), look: .light)
     }
 
     /// Each cell's mean, no more colourful than the area and within the accent's band of lightness, so white text
@@ -96,7 +96,7 @@ public enum ArtworkPalette {
             let (h, _, l) = hsl(mean)
             // Chroma rather than saturation, which runs high for near-black with a cast.
             let chroma = max(mean.r, mean.g, mean.b) - min(mean.r, mean.g, mean.b)
-            return readable(rgb(h, min(chroma * 1.5, 0.8), 0.25 + l * 0.1), light: true)
+            return readable(rgb(h, min(chroma * 1.5, 0.8), 0.25 + l * 0.1), look: .light)
         }
     }
 
@@ -111,11 +111,7 @@ public enum ArtworkPalette {
     /// Just light or dark enough to read as text on the look's background, and in the dark looks behind white icons
     /// (WCAG 4.5:1, 3:1).
     public static func readable(_ colour: RGB, look: Look) -> RGB {
-        readable(colour, light: look == .light)
-    }
-
-    static func readable(_ colour: RGB, light: Bool) -> RGB {
-        let range = light ? 0.0...0.18 : 0.175...0.3
+        let range = look == .light ? 0.0...0.18 : 0.175...0.3
         let lum = luminance(colour)
         if range.contains(lum) { return colour }
         // A little inside the range, which rounding to 8-bit channels could otherwise step out of.
@@ -128,6 +124,12 @@ public enum ArtworkPalette {
             if luminance(rgb(h, s, mid)) < target { low = mid } else { high = mid }
         }
         return fromHSL(h, s, (low + high) / 2)
+    }
+
+    /// The hue turned by `degrees`, as saturated and light as it was.
+    public static func turned(_ colour: RGB, by degrees: Double) -> RGB {
+        let (h, s, l) = hsl(colour)
+        return rgb((h + degrees).euclideanRemainder(360), s, l)
     }
 
     /// WCAG's.

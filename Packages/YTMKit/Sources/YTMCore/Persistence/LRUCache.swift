@@ -1,5 +1,3 @@
-import Foundation
-
 private struct LRUEntry<Key, Value> {
     let key: Key
     var value: Value
@@ -30,7 +28,7 @@ package struct LRUCache<Key: Hashable, Value> {
     private var freeHead: Int?
 
     package init(limit: Int) {
-        self.limit = max(1, limit)
+        self.limit = limit
     }
 
     package var count: Int { index.count }
@@ -92,7 +90,7 @@ package struct LRUCache<Key: Hashable, Value> {
     @discardableResult
     package mutating func remove(_ key: Key) -> Value? {
         guard let slot = index[key] else { return nil }
-        return release(slot)?.1
+        return release(slot)
     }
 
     package mutating func removeAll() {
@@ -160,14 +158,14 @@ package struct LRUCache<Key: Hashable, Value> {
         tail = slot
     }
 
-    private mutating func release(_ slot: Int) -> (Key, Value)? {
+    private mutating func release(_ slot: Int) -> Value? {
         unlink(slot)
         guard let entry = nodes[slot].entry else { return nil }
         nodes[slot].entry = nil
         nodes[slot].next = freeHead
         freeHead = slot
         index.removeValue(forKey: entry.key)
-        return (entry.key, entry.value)
+        return entry.value
     }
 }
 

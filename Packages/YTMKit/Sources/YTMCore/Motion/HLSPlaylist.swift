@@ -46,7 +46,7 @@ enum HLSPlaylist {
 
     /// The variant to download, resolved against the master's URL: prefers HEVC SDR video-only <= 35 fps within the
     /// shape and network caps, widening step-by-step and falling back to the lowest-bandwidth variant overall
-    static func variant(inMaster text: String, at url: URL, shape: MotionShape = .tall, cellular: Bool = false) -> URL? {
+    static func variant(inMaster text: String, at url: URL, shape: MotionShape, cellular: Bool) -> URL? {
         let all = variants(in: text)
         guard !all.isEmpty else { return nil }
         // Prefer variants with a video resolution so unlabelled audio streams never win cellular fallback
@@ -149,7 +149,7 @@ enum HLSPlaylist {
         guard files.count == 1, let file = files.first,
               let resolved = URL(string: String(file), relativeTo: url)?.absoluteURL
         else { return nil }
-        return MediaFile(url: resolved, byteEnd: segmentCount > 0 && allRanged && maxEnd > 0 ? maxEnd : nil)
+        return MediaFile(url: resolved, byteEnd: segmentCount > 0 && allRanged ? maxEnd : nil)
     }
 
     /// Parses `<length>[@<offset>]`, returning the exclusive end byte `offset + length`, or nil if malformed
@@ -161,7 +161,7 @@ enum HLSPlaylist {
         if parts.count == 2 {
             guard let parsed = Int64(parts[1]), parsed >= 0 else { return nil }
             offset = parsed
-        } else if let defaultOffset, defaultOffset >= 0 {
+        } else if let defaultOffset {
             offset = defaultOffset
         } else {
             return nil

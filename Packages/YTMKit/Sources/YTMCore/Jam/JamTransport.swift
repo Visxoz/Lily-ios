@@ -11,7 +11,7 @@ struct JamSocket: JamTransport {
     private let socket: LiveSocket
 
     init(room: Data) throws {
-        guard JamConfiguration.enabled, room.count == 16,
+        guard room.count == 16,
               let url = URL(string: "wss://\(JamConfiguration.relayHost)/v1/room/\(room.hex)"), HTTP.isJamRelay(url)
         else { throw YTMError.blocked }
         // iOS would name the app's version and the phone's language and system

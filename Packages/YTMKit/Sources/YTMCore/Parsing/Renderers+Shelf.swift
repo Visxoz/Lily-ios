@@ -70,14 +70,12 @@ extension Renderers {
         if twoColumn.exists { return twoColumn }
         let search = tab(contents["tabbedSearchResultsRenderer"])
         if search.exists { return search }
-        let continuation = response["continuationContents", "sectionListContinuation"]
-        return continuation.exists ? continuation : .missing
+        return response["continuationContents", "sectionListContinuation"]
     }
 
     /// The next-page token of a shelf, grid or section list's unwrapped body.
     static func continuation(_ renderer: JSON) -> String? {
-        let data = renderer["continuations"][0].first("nextContinuationData", "nextRadioContinuationData")
-        if let token = data["continuation"].string, !token.isEmpty { return token }
+        if let token = renderer["continuations"][0]["nextContinuationData", "continuation"].string, !token.isEmpty { return token }
         return trailingToken(renderer.first("contents", "items"))
     }
 

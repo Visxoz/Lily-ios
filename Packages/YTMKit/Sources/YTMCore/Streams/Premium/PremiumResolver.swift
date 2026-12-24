@@ -170,7 +170,7 @@ struct PremiumResolver: Sendable {
     }
 
     /// All but unreserved characters, so a value is safe anywhere in a query.
-    private static func encoded(_ value: String) -> String {
+    static func encoded(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
     }
 

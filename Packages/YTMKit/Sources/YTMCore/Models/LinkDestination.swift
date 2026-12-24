@@ -24,12 +24,13 @@ public enum LinkDestination: Hashable, Sendable {
         // Fast path for plain Lily/YTM song links without query extras
         if text.hasPrefix(musicWatchPrefix) {
             let tail = text.dropFirst(musicWatchPrefix.count)
-            if tail.utf8.count == 11, tail.isYouTubeIDText {
+            if tail.isYouTubeVideoID {
                 return .song(String(tail), start: 0)
             }
         }
         if lily, let invite = JamInvite.link(text) { return .jam(invite) }
-        guard containsASCII(text, needle: "youtu") || (lily && containsASCII(text, needle: "lily")) else { return nil }
+        let lowered = text.lowercased()
+        guard lowered.contains("youtu") || (lily && lowered.contains("lily")) else { return nil }
         let raw = String(text)
         guard !JamInvite.isPrivateText(raw) else { return nil }
         // Pasted links often come without a scheme
@@ -56,35 +57,6 @@ public enum LinkDestination: Hashable, Sendable {
         default:
             return nil
         }
-    }
-
-    private static func containsASCII(_ text: some StringProtocol, needle: StaticString) -> Bool {
-        let utf8 = text.utf8
-        let needleCount = needle.utf8CodeUnitCount
-        guard utf8.count >= needleCount else { return false }
-        let first = needle.withUTF8Buffer { $0[0] }
-        var start = utf8.startIndex
-        var remaining = utf8.count
-        while remaining >= needleCount {
-            var byte = utf8[start]
-            if byte >= 65, byte <= 90 { byte |= 0x20 }
-            if byte == first {
-                let matched = needle.withUTF8Buffer { nb in
-                    var i = utf8.index(after: start)
-                    for j in 1..<needleCount {
-                        var next = utf8[i]
-                        if next >= 65, next <= 90 { next |= 0x20 }
-                        if next != nb[j] { return false }
-                        utf8.formIndex(after: &i)
-                    }
-                    return true
-                }
-                if matched { return true }
-            }
-            utf8.formIndex(after: &start)
-            remaining -= 1
-        }
-        return false
     }
 
     private static func destination(_ path: [String], _ parts: URLComponents) -> LinkDestination? {

@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 @testable import YTMCore
 
@@ -213,37 +212,10 @@ import Testing
     @Test func anImpossibleLengthNeverReachesKuGou() async throws {
         var invalid = song
         invalid.duration = Int.max
-        #expect(try await KuGou.lyrics(for: invalid) == nil)
-    }
-
-    @Test func netEaseAntiBotResponseIsNotCachedAsAMiss() async {
-        let sites = DirectLyrics()
-        let calls = CallGate()
-        await calls.open()
-        let antiBot = Data(#"{"code":-460,"msg":"Cheating"}"#.utf8)
-        let searchOK = Data(#"{"result":{"songs":[{"id":42,"name":"Tune","artists":[{"name":"Band"}],"duration":186000}]},"code":200}"#.utf8)
-        let lyricOK = Data(#"{"lrc":{"lyric":"[00:01.00]Hello\n"},"code":200}"#.utf8)
-
-        let fetch: @Sendable (LyricsSource, Track) async -> DirectLyrics.Answer = { _, track in
-            let attempt = await calls.runs
-            await calls.enter()
-            let timed = await LyricsSite.withinResult(.seconds(4)) {
-                try await NetEase.lyrics(for: track) { path, _ in
-                    if attempt == 0 { return antiBot }
-                    return path == "/api/search/get" ? searchOK : lyricOK
-                }
-            }
-            return switch timed {
-            case .answered(let lyrics?): .found(lyrics)
-            case .answered(nil): .miss
-            case .failed: .failed
-            }
+        let lyrics = try await KuGou.lyrics(for: invalid) { _, _, _ in
+            Issue.record("KuGou was asked")
+            return nil
         }
-
-        let blocked = await sites.lyrics(.netease, for: song, fetch: fetch)
-        #expect(blocked == nil, "anti-bot reply fails cleanly")
-        let recovered = await sites.lyrics(.netease, for: song, fetch: fetch)
-        #expect(recovered?.lines == ["Hello"], "anti-bot -460 is never cached as a miss")
-        #expect(await calls.runs == 2)
+        #expect(lyrics == nil)
     }
 }

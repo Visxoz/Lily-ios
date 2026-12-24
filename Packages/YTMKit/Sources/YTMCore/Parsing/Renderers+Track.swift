@@ -1,5 +1,3 @@
-import Foundation
-
 extension Renderers {
     /// A song or video from a `musicResponsiveListItemRenderer`'s body, nil for rows that open a page, live streams,
     /// and rows without an ID or title.
@@ -22,7 +20,6 @@ extension Renderers {
         var foundAlbum: AlbumRef?
         var inlineDuration: Int?
         var hasMultiRunSegment = false
-        var details: [JSON]?
         if !isEpisode, flexColumns.count > 1 {
             // Single pass extracts linked artists, album and trailing duration without building intermediate arrays
             for i in 1..<flexColumns.count {
@@ -46,7 +43,7 @@ extension Renderers {
                     if let name = runText {
                         let browse = run["navigationEndpoint", "browseEndpoint"]
                         if let browseId = browse["browseId"].string, !browseId.isEmpty {
-                            let kind = PageKind(pageType: browse["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string)
+                            let kind = PageKind(pageType: pageType(browse))
                             if kind == .artist || (kind == nil && browseId.hasPrefix("UC")) {
                                 linkedArtists.append(ArtistRef(id: browseId, name: name))
                             } else if foundAlbum == nil, kind == .album,
@@ -63,52 +60,29 @@ extension Renderers {
                 }
             }
         }
-        func getDetails() -> [JSON] {
-            if let details { return details }
-            var flat: [JSON] = []
-            if flexColumns.count > 1 {
-                flat.reserveCapacity(flexColumns.count * 3)
-                for i in 1..<flexColumns.count {
-                    for run in columnText(flexColumns[i])["runs"].elements { flat.append(run) }
-                }
-            }
-            details = flat
-            return flat
-        }
-        var builtSegments: [[JSON]]?
-        func getSegments() -> [[JSON]] {
-            if let builtSegments { return builtSegments }
-            var built: [[JSON]] = []
-            if flexColumns.count > 1 {
-                for i in 1..<flexColumns.count {
-                    built += Renderers.segments(columnText(flexColumns[i]).runs)
-                }
-            }
-            builtSegments = built
-            return built
-        }
-        let dated = isEpisode ? episodeDetails(getSegments(), language: context.language) : nil
+        lazy var details: [JSON] = flexColumns.dropFirst().flatMap { columnText($0).runs }
+        lazy var segments: [[JSON]] = flexColumns.dropFirst().flatMap { Self.segments(columnText($0).runs) }
+        let dated = isEpisode ? episodeDetails(segments, language: context.language) : nil
         let episode = dated?.text
         var artists: [ArtistRef]
         if episode != nil {
-            let episodeRuns = getDetails()
-            artists = shows(episodeRuns)
-            if artists.isEmpty { artists = Self.linkedArtists(episodeRuns) }
+            artists = shows(details)
+            if artists.isEmpty { artists = Self.linkedArtists(details) }
         } else {
             artists = linkedArtists
-            if artists.isEmpty { artists = unlinkedArtists(getSegments(), language: context.language) }
+            if artists.isEmpty { artists = unlinkedArtists(segments, language: context.language) }
             if artists.isEmpty { artists = context.artists }
         }
         let fixed = renderer["fixedColumns"][0]
         let duration = columnText(fixed).text.flatMap(Formatting.seconds)
             ?? inlineDuration
-            ?? (isEpisode || hasMultiRunSegment ? getSegments().reversed().lazy.compactMap { Formatting.seconds(text($0)) }.first : nil)
+            ?? (isEpisode || hasMultiRunSegment ? segments.reversed().lazy.compactMap { Formatting.seconds(text($0)) }.first : nil)
 
         let thumbnails = Thumbnail.list(in: renderer)
         // Without a video type, a wide thumbnail means a video, album tracks are songs.
         let first = thumbnails[0]
         let isVideo = isVideo(type: type, context: context) ?? (context.album == nil && first.exists && first["width"].int != first["height"].int)
-        let resolvedAlbum = isEpisode ? album(getDetails()) ?? context.album : foundAlbum ?? context.album
+        let resolvedAlbum = isEpisode ? album(details) ?? context.album : foundAlbum ?? context.album
 
         var track = Track(
             id: id,
@@ -122,7 +96,7 @@ extension Renderers {
             isUpload: type == uploadType,
             isExplicit: isExplicit(badges),
             episode: episode,
-            showId: episode == nil ? nil : showId(getDetails())
+            showId: episode == nil ? nil : showId(details)
         )
         if context.entries { track.setVideoId = renderer["playlistItemData", "playlistSetVideoId"].string }
         if track.isUpload { track.uploadEntity = uploadEntity(in: renderer) }
@@ -152,10 +126,6 @@ extension Renderers {
     }
 
     /// Rows and queue items carry it in badges, song tiles in subtitleBadges
-    static func isExplicit(_ badges: [JSON]) -> Bool {
-        badges.contains { iconType($0) == "MUSIC_EXPLICIT_BADGE" }
-    }
-
     static func isExplicit(_ badges: JSON.Elements) -> Bool {
         badges.contains { iconType($0) == "MUSIC_EXPLICIT_BADGE" }
     }

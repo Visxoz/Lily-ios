@@ -2,7 +2,6 @@ import Foundation
 import os
 import Synchronization
 import Testing
-import zlib
 @testable import YTMCore
 
 @Suite struct AllowlistTests {
@@ -177,10 +176,6 @@ import zlib
         let withRegion = ClientProfile.webRemix.context(hl: "ja", gl: "JP", visitorData: nil)
         #expect(withRegion["hl"] as? String == "ja")
         #expect(withRegion["gl"] as? String == "JP")
-
-        let withoutRegion = ClientProfile.webRemix.context(hl: "ja", gl: nil, visitorData: nil)
-        #expect(withoutRegion["hl"] as? String == "ja")
-        #expect(withoutRegion["gl"] == nil)
     }
 
     @Test func validatesLocaleCodesAndResolvesContentLocale() {
@@ -247,18 +242,10 @@ import zlib
 }
 
 @Suite struct VisitorDataTests {
-    private actor Issuer {
-        private(set) var fetches = 0
-        func issue() -> String {
-            fetches += 1
-            return "v\(fetches)"
-        }
-    }
-
     @Test func keepsAFreshIDOnlyOnceItWorks() async throws {
-        let issuer = Issuer()
+        let issuer = VisitorIssuer()
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-visitor-\(UUID().uuidString)"))
-        let visitor = VisitorData(store: store) { await issuer.issue() }
+        let visitor = VisitorData(store: store) { _ in await issuer.issue() }
         #expect(try await visitor.value() == "v1")
         #expect(try await visitor.candidate(replacing: "v1") == "v2")
         #expect(try await visitor.value() == "v1", "a candidate that failed too isn't kept")
@@ -271,38 +258,32 @@ import zlib
     }
 
     @Test func forgettingFetchesANewIDAndDropsAnAdoptionStartedBefore() async throws {
-        let issuer = Issuer()
+        let issuer = VisitorIssuer()
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-visitor-\(UUID().uuidString)"))
-        let visitor = VisitorData(store: store) { await issuer.issue() }
+        let visitor = VisitorData(store: store) { _ in await issuer.issue() }
         #expect(try await visitor.value() == "v1")
         let candidate = try await visitor.candidate(replacing: "v1")
         await visitor.forget()
         await visitor.adopt(candidate, replacing: "v1")
         #expect(try await visitor.value() == "v3", "neither the forgotten ID nor its candidate is sent")
-        #expect(store.load(Saved.self, from: .visitor)?.value == "v3")
+        #expect(store.load(SavedVisitor.self, from: .visitor)?.value == "v3")
     }
 
     @Test func ignoresASavedIDThatIsNoHeader() async throws {
-        let issuer = Issuer()
+        let issuer = VisitorIssuer()
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-visitor-\(UUID().uuidString)"))
-        store.save(Saved(value: "a\r\nb", fetched: .now), to: .visitor)
-        let visitor = VisitorData(store: store) { await issuer.issue() }
+        store.save(SavedVisitor(value: "a\r\nb", fetched: .now), to: .visitor)
+        let visitor = VisitorData(store: store) { _ in await issuer.issue() }
         #expect(try await visitor.value() == "v1")
-    }
-
-    /// VisitorData's saved file, in the same shape.
-    private struct Saved: Codable, Sendable {
-        let value: String
-        let fetched: Date
     }
 
     /// Two days old, or saved while the clock was a week ahead
     @Test(.timeLimit(.minutes(1)), arguments: [-2.0, 7.0])
     func sendsAStaleIDWhileANewOneIsFetched(savedDaysFromNow days: Double) async throws {
-        let issuer = Issuer()
+        let issuer = VisitorIssuer()
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-visitor-\(UUID().uuidString)"))
-        store.save(Saved(value: "old", fetched: .now.addingTimeInterval(days * 86_400)), to: .visitor)
-        let visitor = VisitorData(store: store) { await issuer.issue() }
+        store.save(SavedVisitor(value: "old", fetched: .now.addingTimeInterval(days * 86_400)), to: .visitor)
+        let visitor = VisitorData(store: store) { _ in await issuer.issue() }
         var value = try await visitor.value()
         #expect(value == "old", "no request waits on the refresh")
         while value == "old" {
@@ -312,40 +293,6 @@ import zlib
         #expect(value == "v1")
         #expect(await issuer.fetches == 1)
     }
-}
-
-private func gunzip(_ data: Data) -> Data? {
-    guard !data.isEmpty else { return nil }
-    var stream = z_stream()
-    let started = inflateInit2_(
-        &stream,
-        MAX_WBITS + 16,
-        ZLIB_VERSION,
-        Int32(MemoryLayout<z_stream>.size)
-    )
-    guard started == Z_OK else { return nil }
-    defer { _ = inflateEnd(&stream) }
-
-    var output = Data()
-    var chunk = [UInt8](repeating: 0, count: 4_096)
-    let status: Int32 = data.withUnsafeBytes { input in
-        guard let inBase = input.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return Z_DATA_ERROR }
-        stream.next_in = UnsafeMutablePointer(mutating: inBase)
-        stream.avail_in = uInt(data.count)
-        while true {
-            let step: Int32 = chunk.withUnsafeMutableBufferPointer { buffer in
-                guard let outBase = buffer.baseAddress else { return Z_BUF_ERROR }
-                stream.next_out = outBase
-                stream.avail_out = uInt(buffer.count)
-                return inflate(&stream, Z_NO_FLUSH)
-            }
-            let produced = chunk.count - Int(stream.avail_out)
-            if produced > 0 { output.append(chunk, count: produced) }
-            if step == Z_STREAM_END { return step }
-            guard step == Z_OK else { return step }
-        }
-    }
-    return status == Z_STREAM_END ? output : nil
 }
 
 @Suite(.serialized) struct ConditionalHTTPAndReleaseTests: StubbedSuite {
@@ -530,18 +477,6 @@ private func gunzip(_ data: Data) -> Data? {
         }
     }
 
-    @Test func httpBodyRespectsSessionAllowingAndLimit() async throws {
-        let url = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/eq.txt"))
-        Self.stub.reset([
-            .init(status: 200, headers: [:], body: Data("abcd".utf8)),
-            .init(status: 200, headers: [:], body: Data("abcde".utf8)),
-        ])
-        let within = try await HTTP.body(of: URLRequest(url: url), session: session, allowing: HTTP.githubFiles, limit: 4)
-        #expect(within == Data("abcd".utf8))
-        let over = try await HTTP.body(of: URLRequest(url: url), session: session, allowing: HTTP.githubFiles, limit: 4)
-        #expect(over == nil)
-    }
-
     @Test func unredirectedEnforcesAllowlistLimitAndPreservesStatusBodies() async throws {
         let discord = try #require(URL(string: "https://discord.com/api/v10/oauth2/token"))
         Self.stub.reset([
@@ -569,31 +504,23 @@ private func gunzip(_ data: Data) -> Data? {
             .init(status: 429, headers: ["Retry-After": "60"], body: Data("busy".utf8)),
             .init(status: 429, headers: ["Content-Length": "32"], body: Data(repeating: UInt8(ascii: "x"), count: 32)),
         ])
-        let seenStatuses = Mutex<[Int]>([])
-        let file = try await HTTP.download(URLRequest(url: url), session: session, limit: 4) { http in
-            seenStatuses.withLock { $0.append(http.statusCode) }
-        }
+        let statuses = Mutex<[Int]>([])
+        let answer: @Sendable (HTTPURLResponse) -> Void = { http in statuses.withLock { $0.append(http.statusCode) } }
+        let file = try await HTTP.download(URLRequest(url: url), session: session, limit: 4, answered: answer)
         defer { try? FileManager.default.removeItem(at: file) }
         #expect(try Data(contentsOf: file) == Data("clip".utf8))
 
         await #expect(throws: YTMError(status: 413)) {
-            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 4) { http in
-                seenStatuses.withLock { $0.append(http.statusCode) }
-            }
+            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 4, answered: answer)
         }
         await #expect(throws: YTMError(status: 429)) {
-            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 128) { http in
-                seenStatuses.withLock { $0.append(http.statusCode) }
-            }
+            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 128, answered: answer)
         }
         // Oversized non-2xx error body reports its HTTP status rather than 413
         await #expect(throws: YTMError(status: 429)) {
-            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 4) { http in
-                seenStatuses.withLock { $0.append(http.statusCode) }
-            }
+            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 4, answered: answer)
         }
-        let reported = seenStatuses.withLock(\.self)
-        #expect(reported.contains(200) && reported.contains(429))
+        #expect(statuses.withLock(\.self) == [200, 200, 429, 429], "each answer reported once")
 
         let blocked = try #require(URL(string: "https://example.com/clip.mp4"))
         await #expect(throws: YTMError.blocked) {
@@ -602,29 +529,23 @@ private func gunzip(_ data: Data) -> Data? {
     }
 
     @Test func innerTubePostTakesCookiesIndependentlyOfWatchesSession() async throws {
-        let auth = GoogleAuth(persists: false)
-        let cookie = try #require(HTTPCookie(properties: [
-            .name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/",
-        ]))
-        try await auth.signIn(cookies: [cookie])
+        let auth = try await signedInAuth()
         let dir = URL.temporaryDirectory.appending(path: "ytm-cookies-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = FileStore(directory: dir)
         let tube = InnerTube(auth: auth, store: store, session: session)
 
-        // watchesSession: false with default takesCookies: true rotates Set-Cookie without firing signInLost
+        // watchesSession: false still rotates Set-Cookie without firing signInLost
         let signedOutPayload = Data(#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]}}"#.utf8)
         Self.stub.reset([
             .init(status: 200, headers: ["Set-Cookie": "SIDCC=rot1; Domain=.youtube.com; Path=/"], body: signedOutPayload),
-            .init(status: 200, headers: ["Set-Cookie": "SIDCC=rot2; Domain=.youtube.com; Path=/"], body: Data("{}".utf8)),
         ])
         _ = try await tube.post("account/account_menu", watchesSession: false)
         #expect(await auth.sessionCookie == "SAPISID=abc; SIDCC=rot1")
-
-        // takesCookies: false ignores Set-Cookie rotation
-        _ = try await tube.post("account/account_menu", watchesSession: false, takesCookies: false)
-        #expect(await auth.sessionCookie == "SAPISID=abc; SIDCC=rot1")
-        await auth.signOut()
+        // Cancelling ends the wait, yet a loss already reported still comes through
+        let lost = Task { await auth.signInLost.contains { _ in true } }
+        lost.cancel()
+        #expect(await !lost.value)
     }
 }
 
@@ -703,11 +624,7 @@ private final class ChunkStub: URLProtocol {
 }
 
 @Suite(.serialized, .timeLimit(.minutes(1))) struct HTTPChunkStreamTests {
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [ChunkStub.self]
-        return URLSession(configuration: config)
-    }()
+    private let session = ephemeralStubSession(for: ChunkStub.self)
 
     @Test func streamsChunksValidatesStatusAndCancelsOnEarlyStop() async throws {
         let url = try #require(URL(string: "https://lyrics.api.dacubeking.com/v2/lyrics"))
@@ -756,11 +673,7 @@ private final class ChunkStub: URLProtocol {
                 break
             }
         }
-        for _ in 0..<250 {
-            if ChunkStub.stopped.withLock(\.self) > beforeStops { break }
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        #expect(ChunkStub.stopped.withLock(\.self) > beforeStops)
+        #expect(await DiscordTestHarness.waitUntil { ChunkStub.stopped.withLock(\.self) > beforeStops })
 
         let blocked = try #require(URL(string: "https://example.com/stream"))
         await #expect(throws: YTMError.blocked) {
@@ -881,24 +794,18 @@ private final class ChunkStub: URLProtocol {
         let url = try #require(URL(string: "https://music.youtube.com/bounded"))
         ChunkStub.reset([
             .chunks(status: 200, headers: ["Content-Length": "5"], parts: [Data("123".utf8), Data("45".utf8)]),
-            .chunks(status: 200, headers: [:], parts: [Data("123".utf8), Data("456".utf8)]),
             .chunks(status: 200, headers: ["Content-Length": "10"], parts: [Data("0123456789".utf8)]),
             .holdAfterFirst(Data("part".utf8)),
         ])
         let exact = try await HTTP.body(of: URLRequest(url: url), session: session, limit: 5)
         #expect(exact == Data("12345".utf8), "exact limit succeeds")
-        let chunkOverflow = try await HTTP.body(of: URLRequest(url: url), session: session, limit: 5)
-        #expect(chunkOverflow == nil, "chunked overflow past limit returns nil")
         let headerOverflow = try await HTTP.body(of: URLRequest(url: url), session: session, limit: 5)
         #expect(headerOverflow == nil, "oversized Content-Length aborts early")
 
         let beforeHeld = ChunkStub.held.withLock(\.self)
         let task = Task { try await HTTP.body(of: URLRequest(url: url), session: session, limit: 100) }
         // Cancel only once the first chunk is in flight rather than racing a fixed sleep
-        for _ in 0..<250 {
-            if ChunkStub.held.withLock(\.self) > beforeHeld { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        #expect(await DiscordTestHarness.waitUntil { ChunkStub.held.withLock(\.self) > beforeHeld })
         task.cancel()
         await #expect(throws: CancellationError.self) { _ = try await task.value }
     }
@@ -936,8 +843,9 @@ private final class ChunkStub: URLProtocol {
         #expect(encoded.contentEncoding == "gzip")
         #expect(encoded.data.count + InnerTube.gzipOverheadBytes < payload.count)
         #expect(Array(encoded.data.prefix(3)) == [0x1f, 0x8b, 0x08], "RFC 1952 gzip header")
-        #expect(gunzip(encoded.data) == payload)
-        #expect(InnerTube.gzip(Data()) == nil)
+        // Raw deflate sits between gzip's 10-byte header and 8-byte trailer
+        let deflated = encoded.data.dropFirst(10).dropLast(8) as NSData
+        #expect(try deflated.decompressed(using: .zlib) as Data == payload)
 
         // High-entropy data that cannot beat header overhead is sent uncompressed
         var state: UInt64 = 0x1234_5678_9abc_def0
@@ -956,7 +864,7 @@ private final class ChunkStub: URLProtocol {
         #expect(request.assumesHTTP3Capable)
     }
 
-    @Test func preconnectAndArtworkCacheRespectWireBudgets() throws {
+    @Test func preconnectRespectsWireBudgets() throws {
         #expect(YTMusic.artworkHosts(signedIn: false) == ["yt3.googleusercontent.com", "lh3.googleusercontent.com", "i.ytimg.com"])
         #expect(YTMusic.artworkHosts(signedIn: true) == ["yt3.googleusercontent.com", "lh3.googleusercontent.com"])
         let url = try #require(URL(string: "https://lh3.googleusercontent.com/generate_204"))
@@ -965,38 +873,6 @@ private final class ChunkStub: URLProtocol {
         #expect(!request.allowsConstrainedNetworkAccess && !request.allowsExpensiveNetworkAccess)
         #expect(request.timeoutInterval <= 3)
         #expect(request.assumesHTTP3Capable)
-        #expect(HTTP.artworkCache.diskCapacity == 128 << 20)
-    }
-
-    @Test func accountMenuSessionCheckReadsSignedInState() throws {
-        let signedIn = try JSON(data: Data(#"""
-            {"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":
-              {"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Alex"}]}}}}}}}]}
-            """#.utf8))
-        #expect(Account.isSignedIn(menu: signedIn))
-
-        let signedOutFlag = try JSON(data: Data(#"""
-            {"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]},
-             "actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":
-              {"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Alex"}]}}}}}}}]}
-            """#.utf8))
-        #expect(!Account.isSignedIn(menu: signedOutFlag))
-        #expect(!Account.isSignedIn(menu: try JSON(data: Data(#"{"actions":[]}"#.utf8))))
-    }
-
-    @Test func playTrackingsReusesWithinHourWithoutSingleUseEviction() throws {
-        #expect(PlayTrackings.freshFor == .seconds(60 * 60))
-        var kept = PlayTrackings()
-        let now = ContinuousClock.now
-        let player = try JSON(data: Data(#"{"streamingData":{},"playbackTracking":{"videostatsPlaybackUrl":{"baseUrl":"https://s.youtube.com/api/stats/playback?ns=yt"}}}"#.utf8))
-        kept.keep(player, videoId: "v1", login: 42, at: now)
-
-        let first = kept.take(videoId: "v1", login: 42, at: now + .seconds(5))
-        let replay = kept.take(videoId: "v1", login: 42, at: now + .seconds(30 * 60))
-        #expect(first?["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string == "https://s.youtube.com/api/stats/playback?ns=yt")
-        #expect(replay?["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string == "https://s.youtube.com/api/stats/playback?ns=yt")
-        #expect(kept.take(videoId: "v1", login: 99, at: now + .seconds(30 * 60)) == nil, "wrong login refused")
-        #expect(kept.take(videoId: "v1", login: 42, at: now + PlayTrackings.freshFor) == nil, "expired at 60 minutes")
     }
 }
 

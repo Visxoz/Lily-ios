@@ -10,9 +10,9 @@ struct PlayerScript: Codable, Sendable {
     /// `PlayerTrimmer`'s script.
     let code: String
     /// Wall time `iframe_api` last confirmed this version, nil for files saved by older builds
-    var checkedAt: Date? = nil
+    var checkedAt: Date?
     /// ETag returned by `iframe_api` so later checks can take a 304
-    var iframeEtag: String? = nil
+    var iframeEtag: String?
 
     /// Runs in the solver's warmed context for this script, reused across songs
     func solve(n: String?, signature: String?) async throws -> Solver.Solution {
@@ -20,7 +20,6 @@ struct PlayerScript: Codable, Sendable {
     }
 
     private static let iframeAPI = "https://www.youtube.com/iframe_api"
-    private static let unreadableCap = 16
     /// The phone's build scrambles as the desktop's does in two thirds of the download, which stands in should it change
     private static let builds = ["player-plasma-ias-phone-en_US.vflset", "player_ias.vflset/en_US"]
 
@@ -72,7 +71,7 @@ struct PlayerScript: Codable, Sendable {
             store.save(kept, to: .player)
             return kept
         }
-        if isUnreadable(id, in: store) { throw YTMError(.parse, String(localized: "This version of YouTube's player can't be read.")) }
+        if store.isUnreadablePlayer(id) { throw YTMError(.parse, String(localized: "This version of YouTube's player can't be read.")) }
 
         var failure = wrongAnswer
         var isUnreadable = false, isUnsure = false
@@ -93,7 +92,7 @@ struct PlayerScript: Codable, Sendable {
                 }
             }
         }
-        if isUnreadable, !isUnsure { markUnreadable(id, in: store) }
+        if isUnreadable, !isUnsure { store.markUnreadablePlayer(id) }
         throw failure
     }
 
@@ -131,14 +130,6 @@ struct PlayerScript: Codable, Sendable {
         } catch is YTMError {
             return nil
         }
-    }
-
-    static func isUnreadable(_ id: String, in store: FileStore) -> Bool {
-        store.isUnreadablePlayer(id)
-    }
-
-    static func markUnreadable(_ id: String, in store: FileStore) {
-        store.markUnreadablePlayer(id, cap: unreadableCap)
     }
 
     static func playerId(inIframeAPI text: String) -> String? {
@@ -258,8 +249,6 @@ actor PlayerScripts {
         }
         do {
             return try await wait(for: active.id)
-        } catch is CancellationError {
-            throw CancellationError()
         } catch where active.speculative && !speculative && Self.isConstrained(error) {
             // Playback can use a link the warm-up had to skip
             return try await player(store: store)

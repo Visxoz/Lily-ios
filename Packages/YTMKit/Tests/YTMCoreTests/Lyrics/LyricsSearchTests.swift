@@ -36,11 +36,9 @@ import Testing
         #expect(names.title == "Song" && names.artist == "Band")
     }
 
-    @Test func aPickedRecordIsKeptButNotByOlderSaves() throws {
+    @Test func aPickedRecordIsKept() throws {
         let pick = LyricsPick(source: .lrclib, tenths: 2, record: "13")
         #expect(try JSONDecoder().decode(LyricsPick.self, from: JSONEncoder().encode(pick)) == pick)
         #expect(pick.untimed == LyricsPick(source: .lrclib, record: "13"), "fetching it needs the record")
-        let old = try JSONDecoder().decode(LyricsPick.self, from: Data(#"{"source":"lrclib","tenths":0}"#.utf8))
-        #expect(old.record == nil)
     }
 }

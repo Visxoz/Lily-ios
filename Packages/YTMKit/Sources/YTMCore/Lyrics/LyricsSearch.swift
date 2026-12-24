@@ -1,5 +1,3 @@
-import Foundation
-
 /// Lyrics found by a title and artist typed in, from the sites that search by text
 public enum LyricsSearch {
     public struct Result: Identifiable, Sendable {
@@ -14,7 +12,7 @@ public enum LyricsSearch {
         public var id: String { "\(source.rawValue)/\(record)" }
     }
 
-    private typealias Site = @Sendable (_ title: String, _ artist: String) async throws -> [Result]
+    typealias Site = @Sendable (_ title: String, _ artist: String) async throws -> [Result]
 
     /// Each searching site, its results listed in this order, a new one is one more line
     private static let sites: [Site] = [
@@ -30,6 +28,11 @@ public enum LyricsSearch {
     /// Every site's results, throwing only when every site failed
     @concurrent
     public static func results(title: String, artist: String) async throws -> [Result] {
+        try await results(title: title, artist: artist, from: sites)
+    }
+
+    /// `sites` lets tests stand in for the real ones
+    static func results(title: String, artist: String, from sites: [Site]) async throws -> [Result] {
         guard !JamInvite.isPrivateText(title), !JamInvite.isPrivateText(artist) else { return [] }
         typealias Answer = Swift.Result<[Result], any Error>
         let answers = await withTaskGroup(of: (Int, Answer).self) { group in

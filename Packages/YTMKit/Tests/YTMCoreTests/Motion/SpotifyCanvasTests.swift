@@ -54,15 +54,6 @@ import Testing
         #expect(SpotifyCanvas.config(inScript: Data(#"{secret:'unterminated"#.utf8)) == nil)
     }
 
-    @Test func findsTheMainScriptInThePage() {
-        let page = #"""
-            <link href="https://open.spotifycdn.com/cdn/build/web-player/web-player.9f8e7d6c.css"/>
-            <script src="https://open.spotifycdn.com/cdn/build/web-player/web-player.1a2b3c4d.js"></script>
-            """#
-        #expect(SpotifyCanvas.scriptURL(inPage: page)?.absoluteString == "https://open.spotifycdn.com/cdn/build/web-player/web-player.1a2b3c4d.js")
-        #expect(SpotifyCanvas.scriptURL(inPage: #"web-player.1a2b.css"#) == nil)
-    }
-
     // MARK: - Protobuf
 
     @Test func encodesTheCanvasRequest() {

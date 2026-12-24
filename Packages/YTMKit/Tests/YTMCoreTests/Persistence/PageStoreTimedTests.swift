@@ -16,16 +16,6 @@ import Testing
         )
     }
 
-    @Test func savesAndLoadsEnvelopeWithFetchedTimestamp() async throws {
-        let store = PageStore(directory: directory)
-        let savedAt = Date(timeIntervalSince1970: 1_780_000_000)
-        store.save(samplePage("Discovery"), for: .album("MPREb1"), fetchedAt: savedAt)
-
-        let loaded = try #require(await store.loadTimed(.album("MPREb1")))
-        #expect(loaded.page.header?.title == "Discovery")
-        #expect(loaded.fetchedAt == savedAt)
-    }
-
     @Test func aCancelledReadLeavesTheSavedPageAlone() async {
         let store = PageStore(directory: directory)
         let route = Route.album("MPREb1")
@@ -39,7 +29,7 @@ import Testing
         #expect(await store.loadTimed(route)?.page == page)
     }
 
-    @Test func publicHomeKeepsItsOwnAgeAndLocaleAndNeverReadsAPersonalFeed() async throws {
+    @Test func publicHomeKeepsItsOwnAgeAndLocaleAndNeverReadsAPersonalFeed() async {
         let store = PageStore(directory: directory)
         let now = Date(timeIntervalSince1970: 1_780_000_000)
         let locale = ContentLocale(language: "en", region: "GB")
@@ -89,7 +79,6 @@ import Testing
         let loaded = try #require(await store.loadTimed(route))
         #expect(loaded.fetchedAt == savedAt)
         #expect(loaded.page == page.kept)
-        #expect(page.headerTracks.first?.historyToken != nil)
         let packed = try Data(contentsOf: url)
         let json = try #require(PageData.unpack(packed))
         #expect(packed.count < json.count / 2)
@@ -101,7 +90,7 @@ import Testing
         #expect(await store.loadTimed(route)?.page.header?.title == "Fresh")
     }
 
-    @Test func unpackRejectsBadSizesAndTruncatedHeaders() throws {
+    @Test func unpackRejectsBadSizesAndTruncatedHeaders() {
         let plain = Data("{}".utf8)
         #expect(PageData.pack(plain) == plain)
         #expect(PageData.unpack(plain) == plain)

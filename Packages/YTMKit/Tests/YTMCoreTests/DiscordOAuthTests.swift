@@ -1,10 +1,8 @@
-import CryptoKit
 import Foundation
 import Synchronization
 import Testing
 @testable import YTMCore
 
-/// Isolated URLProtocol stub for Discord OAuth token and revoke endpoint tests
 private final class FakeOAuthURLProtocol: URLProtocol {
     typealias Handler = @Sendable (URLRequest, String) -> (status: Int, headers: [String: String], body: Data)
 
@@ -23,8 +21,7 @@ private final class FakeOAuthURLProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        let bodyData = readBody(from: request)
-        let bodyText = String(decoding: bodyData, as: UTF8.self)
+        let bodyText = String(decoding: requestBody(of: request), as: UTF8.self)
         let reply = handler(request, bodyText)
         guard let response = HTTPURLResponse(
             url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers
@@ -38,37 +35,10 @@ private final class FakeOAuthURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
-
-    private func readBody(from request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1024)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            if count <= 0 { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
 }
 
 @Suite(.serialized) struct DiscordOAuthTests {
     private func stubSession() -> URLSession { ephemeralStubSession(for: FakeOAuthURLProtocol.self) }
-
-    private func formParams(from body: String) -> [String: String] {
-        var result: [String: String] = [:]
-        for pair in body.split(separator: "&") {
-            let parts = pair.split(separator: "=", maxSplits: 1)
-            guard parts.count == 2 else { continue }
-            let key = String(parts[0]).replacing("+", with: " ").removingPercentEncoding ?? String(parts[0])
-            let value = String(parts[1]).replacing("+", with: " ").removingPercentEncoding ?? String(parts[1])
-            result[key] = value
-        }
-        return result
-    }
 
     @Test func generatesRFC7636PKCEAndAuthorizeURL() throws {
         let (req1, ch1) = try DiscordOAuth.makeAuthorizeRequest()
@@ -100,11 +70,11 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         #expect(query["scope"] == "openid sdk.social_layer_presence")
         #expect(query["state"] == ch1.state)
         #expect(query["code_challenge_method"] == "S256")
-
-        let expectedChallenge = Data(SHA256.hash(data: Data(ch1.verifier.utf8))).base64URLEncodedString()
-        #expect(query["code_challenge"] == expectedChallenge)
-        #expect(expectedChallenge.count == 43)
-        #expect(!expectedChallenge.contains("+") && !expectedChallenge.contains("/") && !expectedChallenge.contains("="))
+        #expect(query["code_challenge"] == DiscordOAuth.codeChallenge(for: ch1.verifier))
+        // The pair published in RFC 7636 appendix B
+        #expect(
+            DiscordOAuth.codeChallenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        )
     }
 
     @Test func parsesAndValidatesOAuthCallbacks() throws {
@@ -117,42 +87,9 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         let valid = try #require(URL(string: "lily-auth://discord/callback?code=abc123&state=expected-state-123"))
         #expect(try DiscordOAuth.parseCallback(valid, expected: challenge) == "abc123")
 
-        let wrongScheme = try #require(URL(string: "https://discord/callback?code=abc123&state=expected-state-123"))
-        #expect(throws: DiscordOAuthError.stateMismatch) {
-            try DiscordOAuth.parseCallback(wrongScheme, expected: challenge)
-        }
-
-        let wrongHost = try #require(URL(string: "lily-auth://evil/callback?code=abc123&state=expected-state-123"))
-        #expect(throws: DiscordOAuthError.stateMismatch) {
-            try DiscordOAuth.parseCallback(wrongHost, expected: challenge)
-        }
-
-        let wrongPath = try #require(URL(string: "lily-auth://discord/other?code=abc123&state=expected-state-123"))
-        #expect(throws: DiscordOAuthError.stateMismatch) {
-            try DiscordOAuth.parseCallback(wrongPath, expected: challenge)
-        }
-
-        let wrongState = try #require(URL(string: "lily-auth://discord/callback?code=abc123&state=wrong-state"))
-        #expect(throws: DiscordOAuthError.stateMismatch) {
-            try DiscordOAuth.parseCallback(wrongState, expected: challenge)
-        }
-
-        let missingState = try #require(URL(string: "lily-auth://discord/callback?code=abc123"))
-        #expect(throws: DiscordOAuthError.stateMismatch) {
-            try DiscordOAuth.parseCallback(missingState, expected: challenge)
-        }
-
         let denied = try #require(URL(string: "lily-auth://discord/callback?error=access_denied&error_description=User+cancelled"))
         #expect(throws: DiscordOAuthError.accessDenied) {
             try DiscordOAuth.parseCallback(denied, expected: challenge)
-        }
-
-        let missingCode = try #require(URL(string: "lily-auth://discord/callback?state=expected-state-123"))
-        do {
-            _ = try DiscordOAuth.parseCallback(missingCode, expected: challenge)
-            Issue.record("Expected missing code error")
-        } catch DiscordOAuthError.network {
-            // Expected
         }
     }
 
@@ -164,6 +101,11 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         )
 
         let stateMismatchURLs = [
+            "https://discord/callback?code=abc123&state=expected-state-123",
+            "lily-auth://evil/callback?code=abc123&state=expected-state-123",
+            "lily-auth://discord/other?code=abc123&state=expected-state-123",
+            "lily-auth://discord/callback?code=abc123&state=wrong-state",
+            "lily-auth://discord/callback?code=abc123",
             "lily-auth://discord/callback?code=a&code=b&state=expected-state-123",
             "lily-auth://discord/callback?code=abc123&state=expected-state-123&state=other",
             "lily-auth://discord/callback?error=&error=access_denied&state=expected-state-123",
@@ -180,16 +122,15 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         }
 
         for raw in [
+            "lily-auth://discord/callback?state=expected-state-123",
             "lily-auth://discord/callback?code=%0D%0Aabc123%0A&state=expected-state-123",
             "lily-auth://discord/callback?code=%20abc123%20&state=expected-state-123",
         ] {
             let url = try #require(URL(string: raw))
             do {
                 _ = try DiscordOAuth.parseCallback(url, expected: challenge)
-                Issue.record("Expected unsafe whitespace code to be rejected")
-            } catch DiscordOAuthError.network {
-                // Expected
-            }
+                Issue.record("Expected a missing or unsafe code to be rejected: \(raw)")
+            } catch DiscordOAuthError.network {}
         }
 
         let phishingError = try #require(
@@ -214,7 +155,6 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         let session = stubSession()
         defer { FakeOAuthURLProtocol.handler.withLock { $0 = nil } }
 
-        // 1. Authorisation code exchange (200)
         let lastBody = Mutex("")
         let lastContentType = Mutex<String?>(nil)
         FakeOAuthURLProtocol.handler.withLock {
@@ -229,14 +169,13 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         )
         #expect(exchanged == DiscordTokenResponse(accessToken: "acc.1", refreshToken: "ref.1", expiresIn: 604_800))
         #expect(lastContentType.withLock { $0 } == "application/x-www-form-urlencoded")
-        let exchangeParams = formParams(from: lastBody.withLock { $0 })
+        let exchangeParams = PremiumResolver.formFields(lastBody.withLock { $0 })
         #expect(exchangeParams["client_id"] == "1580443928241504298")
         #expect(exchangeParams["grant_type"] == "authorization_code")
         #expect(exchangeParams["code"] == "code.1")
         #expect(exchangeParams["redirect_uri"] == "lily-auth://discord/callback")
         #expect(exchangeParams["code_verifier"] == "ver.1")
 
-        // 2. Refresh token grant (200)
         FakeOAuthURLProtocol.handler.withLock {
             $0 = { _, body in
                 lastBody.withLock { $0 = body }
@@ -245,12 +184,11 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         }
         let refreshed = try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
         #expect(refreshed == DiscordTokenResponse(accessToken: "acc.2", refreshToken: "ref.2", expiresIn: 604_800))
-        let refreshParams = formParams(from: lastBody.withLock { $0 })
+        let refreshParams = PremiumResolver.formFields(lastBody.withLock { $0 })
         #expect(refreshParams["client_id"] == "1580443928241504298")
         #expect(refreshParams["grant_type"] == "refresh_token")
         #expect(refreshParams["refresh_token"] == "ref.1")
 
-        // 3. 400 and 401 invalid_grant -> .invalidGrant
         for status in [400, 401] {
             FakeOAuthURLProtocol.handler.withLock {
                 $0 = { _, _ in (status, [:], Data(#"{"error":"invalid_grant"}"#.utf8)) }
@@ -260,7 +198,7 @@ private final class FakeOAuthURLProtocol: URLProtocol {
             }
         }
 
-        // 4. 429 parses Retry-After header and JSON retry_after body
+        // 429 parses Retry-After header and JSON retry_after body
         FakeOAuthURLProtocol.handler.withLock {
             $0 = { _, _ in (429, [:], Data(#"{"retry_after":30}"#.utf8)) }
         }
@@ -274,18 +212,15 @@ private final class FakeOAuthURLProtocol: URLProtocol {
             try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
         }
 
-        // 5. 500 -> .network(...)
         FakeOAuthURLProtocol.handler.withLock {
             $0 = { _, _ in (500, [:], Data(#"{}"#.utf8)) }
         }
         do {
             _ = try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
             Issue.record("Expected network error on 500")
-        } catch DiscordOAuthError.network {
-            // Expected
-        }
+        } catch DiscordOAuthError.network {}
 
-        // 6. Best-effort revoke posts form body and ignores errors
+        // Best-effort revoke posts form body and ignores errors
         let revokePath = Mutex<String?>(nil)
         FakeOAuthURLProtocol.handler.withLock {
             $0 = { request, body in
@@ -296,7 +231,7 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         }
         await DiscordOAuth.revoke(token: "ref.2", session: session)
         #expect(revokePath.withLock { $0 } == "/api/v10/oauth2/token/revoke")
-        let revokeParams = formParams(from: lastBody.withLock { $0 })
+        let revokeParams = PremiumResolver.formFields(lastBody.withLock { $0 })
         #expect(revokeParams["client_id"] == "1580443928241504298")
         #expect(revokeParams["token"] == "ref.2")
         #expect(revokeParams["token_type_hint"] == nil)
@@ -315,9 +250,7 @@ private final class FakeOAuthURLProtocol: URLProtocol {
             do {
                 _ = try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
                 Issue.record("Expected unsafe refresh_token in response to be rejected")
-            } catch DiscordOAuthError.network {
-                // Expected
-            }
+            } catch DiscordOAuthError.network {}
         }
 
         let networkCalls = Mutex(0)

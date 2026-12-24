@@ -11,9 +11,6 @@ enum Thumbnail {
     /// Quality 80 cuts wire bytes ~40% at high edges with faster ImageIO decode and no visible loss
     static let quality = 80
 
-    private static let googleUserContent = Array("googleusercontent.com".utf8)
-    private static let ggpht = Array("ggpht.com".utf8)
-
     static func normalised(_ url: String) -> String {
         url.hasPrefix("//") ? "https:" + url : url
     }
@@ -22,31 +19,15 @@ enum Thumbnail {
     static func fifeIndex(in url: String) -> String.Index? {
         let utf8 = url.utf8
         // Fast-path reject URLs without a trailing `=` parameter suffix before inspecting the host
-        var eq: String.Index?
-        var cursor = utf8.endIndex
-        while cursor > utf8.startIndex {
-            utf8.formIndex(before: &cursor)
-            let byte = utf8[cursor]
-            if byte == UInt8(ascii: "=") {
-                eq = cursor
-                break
-            }
-            if byte == UInt8(ascii: "/") || byte == UInt8(ascii: "?") || byte == UInt8(ascii: "#") {
-                return nil
-            }
-        }
-        guard let eq, utf8.index(after: eq) < utf8.endIndex else { return nil }
+        guard let eq = utf8.lastIndex(where: { $0 == UInt8(ascii: "=") || isAuthorityEnd($0) }),
+              utf8[eq] == UInt8(ascii: "="), utf8.index(after: eq) < utf8.endIndex
+        else { return nil }
         guard let (host, authorityEnd) = authority(in: utf8, before: eq),
               authorityEnd < eq,
               utf8[authorityEnd] == UInt8(ascii: "/"),
-              isResizableHostSlice(host)
+              isResizable(host: host),
+              !utf8[authorityEnd..<eq].contains(where: { $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") })
         else { return nil }
-        var scan = authorityEnd
-        while scan < eq {
-            let byte = utf8[scan]
-            if byte == UInt8(ascii: "?") || byte == UInt8(ascii: "#") { return nil }
-            utf8.formIndex(after: &scan)
-        }
         return eq
     }
 
@@ -153,10 +134,10 @@ enum Thumbnail {
         return wrapper.first("musicThumbnailRenderer", "croppedSquareThumbnailRenderer")["thumbnail", "thumbnails"]
     }
 
-    /// Extracts the host UTF-8 slice and authority end from an absolute or `//` URL without constructing `URL`
+    /// Extracts the host and authority end from an absolute or `//` URL without constructing `URL`
     private static func authority(
         in utf8: String.UTF8View, before end: String.Index
-    ) -> (host: Substring.UTF8View, end: String.Index)? {
+    ) -> (host: Substring, end: String.Index)? {
         var cursor = utf8.startIndex
         guard cursor < end else { return nil }
         let first = utf8[cursor]
@@ -187,12 +168,7 @@ enum Thumbnail {
             utf8.formIndex(after: &cursor)
         }
         let authorityStart = cursor
-        var authorityEnd = cursor
-        while authorityEnd < end {
-            let byte = utf8[authorityEnd]
-            if byte == UInt8(ascii: "/") || byte == UInt8(ascii: "?") || byte == UInt8(ascii: "#") { break }
-            utf8.formIndex(after: &authorityEnd)
-        }
+        let authorityEnd = utf8[authorityStart..<end].firstIndex(where: isAuthorityEnd) ?? end
         var hostStart = authorityStart
         var hostEnd = authorityEnd
         var scan = authorityStart
@@ -207,30 +183,15 @@ enum Thumbnail {
             utf8.formIndex(after: &scan)
         }
         guard hostStart < hostEnd else { return nil }
-        return (utf8[hostStart..<hostEnd], authorityEnd)
+        return (Substring(utf8[hostStart..<hostEnd]), authorityEnd)
     }
 
-    private static func isResizableHostSlice(_ host: Substring.UTF8View) -> Bool {
-        hostMatches(host, domain: googleUserContent) || hostMatches(host, domain: ggpht)
+    private static func isAuthorityEnd(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: "/") || byte == UInt8(ascii: "?") || byte == UInt8(ascii: "#")
     }
 
-    /// Case-insensitive ASCII match for `domain` or a subdomain without allocating lowercased copies
-    private static func hostMatches(_ host: Substring.UTF8View, domain: [UInt8]) -> Bool {
-        let hostCount = host.count
-        let domainCount = domain.count
-        guard hostCount >= domainCount else { return false }
-        var hostIndex = host.endIndex
-        var domainIndex = domainCount
-        while domainIndex > 0 {
-            host.formIndex(before: &hostIndex)
-            domainIndex -= 1
-            var byte = host[hostIndex]
-            if byte >= UInt8(ascii: "A"), byte <= UInt8(ascii: "Z") { byte += 32 }
-            guard byte == domain[domainIndex] else { return false }
-        }
-        if hostCount == domainCount { return true }
-        host.formIndex(before: &hostIndex)
-        return hostIndex > host.startIndex && host[hostIndex] == UInt8(ascii: ".")
+    private static func isResizable(host: Substring) -> Bool {
+        HostAllowlist.isHost(host, within: "googleusercontent.com") || HostAllowlist.isHost(host, within: "ggpht.com")
     }
 
     private static func parseDimension(_ utf8: String.UTF8View, from cursor: inout String.Index, prefix: UInt8) -> Int? {

@@ -94,24 +94,12 @@ public enum Formatting {
             guard let month = md.month, let day = md.day else { return nil }
             return resolveYearless(month: month, day: day, now: now)
         }
-        enum CacheResult: Sendable {
-            case hit((date: Date, hasYear: Bool)?)
-            case miss
-        }
-        let lookup: CacheResult = formatterCache.withLock { cache in
-            guard let entry = cache, entry.language == language else { return .miss }
-            return .hit(parseLocalizedDate(text, dated: entry.dated, yearless: entry.yearless))
-        }
-        let parsed: (date: Date, hasYear: Bool)?
-        switch lookup {
-        case .hit(let result):
-            parsed = result
-        case .miss:
-            let built = makeDateFormatters(language: language)
-            parsed = parseLocalizedDate(text, dated: built.dated, yearless: built.yearless)
-            formatterCache.withLock { cache in
+        let parsed = formatterCache.withLock { cache in
+            if cache?.language != language {
+                let built = makeDateFormatters(language: language)
                 cache = (language, built.dated, built.yearless)
             }
+            return cache.flatMap { parseLocalizedDate(text, dated: $0.dated, yearless: $0.yearless) }
         }
         guard let parsed else { return nil }
         if parsed.hasYear { return parsed.date }
@@ -266,26 +254,12 @@ public enum Formatting {
     }
 
     static func seconds(_ text: String) -> Int? {
-        let utf8 = text.utf8
-        guard utf8.contains(UInt8(ascii: ":")) else { return nil }
-        var start = utf8.startIndex
-        var end = utf8.endIndex
-        while start < end, isASCIIWhitespace(utf8[start]) {
-            utf8.formIndex(after: &start)
-        }
-        while end > start {
-            let prev = utf8.index(before: end)
-            guard isASCIIWhitespace(utf8[prev]) else { break }
-            end = prev
-        }
-        guard start < end else { return nil }
+        guard text.utf8.contains(UInt8(ascii: ":")) else { return nil }
         var total = 0
         var parts = 0
         var partValue = 0
         var partDigits = 0
-        var i = start
-        while i < end {
-            let b = utf8[i]
+        for b in text[...].trimmed.utf8 {
             if b == UInt8(ascii: ":") {
                 guard parts < 2, parts == 0 ? (1...6).contains(partDigits) : partDigits == 2 else { return nil }
                 total = total * 60 + partValue
@@ -299,7 +273,6 @@ public enum Formatting {
             } else {
                 return nil
             }
-            utf8.formIndex(after: &i)
         }
         guard parts == 1 || parts == 2, partDigits == 2 else { return nil }
         return total * 60 + partValue
@@ -403,7 +376,7 @@ public enum Formatting {
     }
 
     private static func appendDigit(_ c: Character, to value: inout Int) -> Bool {
-        guard let d = c.asciiDigitValue else { return false }
+        guard let d = c.wholeNumberValue else { return false }
         let (scaled, o1) = value.multipliedReportingOverflow(by: 10)
         let (next, o2) = scaled.addingReportingOverflow(d)
         guard !o1, !o2 else { return false }
@@ -415,10 +388,6 @@ public enum Formatting {
         c == "," || c == "." || c.isNonBreakingSpace || (allowSpace && c == " ")
     }
 
-    private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
-        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
-    }
-
     private static func twoDigits(_ n: Int) -> String {
         n < 10 ? "0\(n)" : "\(n)"
     }
@@ -428,11 +397,6 @@ extension Character {
     var isASCIIDigit: Bool { isASCII && isNumber }
 
     var isNonBreakingSpace: Bool { self == "\u{00A0}" || self == "\u{202F}" }
-
-    var asciiDigitValue: Int? {
-        guard isASCII, let value = asciiValue, value >= 48, value <= 57 else { return nil }
-        return Int(value - 48)
-    }
 }
 
 extension Substring {

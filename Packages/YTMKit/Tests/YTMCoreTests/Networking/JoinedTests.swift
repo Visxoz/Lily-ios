@@ -3,19 +3,6 @@ import Testing
 @testable import YTMCore
 
 @Suite(.timeLimit(.minutes(1))) struct JoinedTests {
-    /// Runs on the actor right before `value`, so a subsequent actor turn executes only after the waiter is registered
-    private static func joinOnActor(
-        _ joined: isolated Joined<String, Int>, key: String,
-        entered: AsyncStream<Void>.Continuation,
-        work: @escaping @Sendable () async throws -> Int
-    ) async throws -> Int {
-        entered.yield()
-        return try await joined.value(for: key, work)
-    }
-
-    /// Serialises behind any synchronous work already running on the actor
-    private static func syncOnActor(_ joined: isolated Joined<String, Int>) {}
-
     /// Two waiters, the second joining the first's call under way
     private func twoWaiters(_ joined: Joined<String, Int>, _ gate: CallGate) async -> (Task<Int, any Error>, Task<Int, any Error>) {
         let work: @Sendable () async throws -> Int = {
@@ -26,11 +13,8 @@ import Testing
         }
         let first = Task { try await joined.value(for: "key", work) }
         await gate.waitUntilEntered()
-        let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
-        let second = Task { try await Self.joinOnActor(joined, key: "key", entered: markEntered, work: work) }
-        var iterator = entered.makeAsyncIterator()
-        _ = await iterator.next()
-        await Self.syncOnActor(joined)
+        let second = Task { try await joined.value(for: "key", work) }
+        while await joined.waiterCount < 2 { await Task.yield() }
         return (first, second)
     }
 

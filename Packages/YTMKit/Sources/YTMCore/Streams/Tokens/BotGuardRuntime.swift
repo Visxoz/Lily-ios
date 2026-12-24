@@ -61,10 +61,6 @@ final class BotGuardRuntime: NSObject, WKNavigationDelegate {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 // Still on MainActor, so onCancel's Task cannot run before loading is set
-                guard !Task.isCancelled else {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
                 loading = continuation
                 view.loadHTMLString("<!DOCTYPE html><html><head></head><body></body></html>", baseURL: origin)
             }

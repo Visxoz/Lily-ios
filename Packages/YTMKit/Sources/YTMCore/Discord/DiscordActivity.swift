@@ -17,9 +17,7 @@ public struct DiscordActivity: Equatable, Sendable {
     private static let filler = "\u{3164}"
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
-    let applicationID: String
     let name: String
-    let type: Int
     let createdAt: Int64
     let statusDisplayType: Int
     let details: String
@@ -29,8 +27,7 @@ public struct DiscordActivity: Equatable, Sendable {
     let largeText: String?
     let startTimestamp: Int64?
     let endTimestamp: Int64?
-    let buttons: [String]
-    let buttonURLs: [String]
+    let buttonLabel: String?
 
     private struct Formatted {
         let name: String
@@ -53,11 +50,11 @@ public struct DiscordActivity: Equatable, Sendable {
     /// Clamps text to Discord's UTF-16 field limits without splitting surrogate pairs
     static func clampUTF16(_ text: String, maxUnits: Int = maxFieldUnits, minUnits: Int = 2) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, maxUnits > 0 else { return "" }
+        guard !trimmed.isEmpty else { return "" }
         var output = trimmed
         var units = output.utf16.count
         if units > maxUnits {
-            let prefix = utf16Prefix(output, maxUnits: max(maxUnits - 1, 0))
+            let prefix = utf16Prefix(output, maxUnits: maxUnits - 1)
             output = prefix.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
             units = output.utf16.count
         }
@@ -69,7 +66,6 @@ public struct DiscordActivity: Equatable, Sendable {
     }
 
     private static func utf16Prefix(_ text: String, maxUnits: Int) -> String {
-        guard maxUnits > 0 else { return "" }
         var units = 0
         var index = text.startIndex
         while index < text.endIndex {
@@ -145,21 +141,9 @@ public struct DiscordActivity: Equatable, Sendable {
     ) -> DiscordActivity? {
         guard isEligible(track: track, preferences: preferences) else { return nil }
         let formatted = format(track: track, preferences: preferences)
-        guard !formatted.details.isEmpty else { return nil }
         let timestamps = formatted.showsTimestamps ? computeTimestamps(for: track, now: now) : nil
-        let buttons: [String]
-        let buttonURLs: [String]
-        if let label = formatted.buttonLabel, let url = formatted.detailsURL {
-            buttons = [label]
-            buttonURLs = [url]
-        } else {
-            buttons = []
-            buttonURLs = []
-        }
         return DiscordActivity(
-            applicationID: DiscordPresenceService.applicationID,
             name: formatted.name,
-            type: 2,
             createdAt: Int64((now.timeIntervalSince1970 * 1000).rounded()),
             statusDisplayType: formatted.statusDisplayType,
             details: formatted.details,
@@ -169,8 +153,7 @@ public struct DiscordActivity: Equatable, Sendable {
             largeText: formatted.largeText,
             startTimestamp: timestamps?.start,
             endTimestamp: timestamps?.end,
-            buttons: buttons,
-            buttonURLs: buttonURLs
+            buttonLabel: formatted.buttonLabel
         )
     }
 
@@ -193,25 +176,22 @@ public struct DiscordActivity: Equatable, Sendable {
     }
 
     /// Treats two activities as equal when only their timestamps drifted by a couple of seconds
-    static func equivalent(_ lhs: DiscordActivity?, _ rhs: DiscordActivity?, driftSeconds: Double = 2.0) -> Bool {
+    static func equivalent(_ lhs: DiscordActivity?, _ rhs: DiscordActivity?) -> Bool {
         guard let lhs, let rhs else { return lhs == nil && rhs == nil }
-        guard lhs.applicationID == rhs.applicationID,
-              lhs.name == rhs.name,
-              lhs.type == rhs.type,
+        guard lhs.name == rhs.name,
               lhs.statusDisplayType == rhs.statusDisplayType,
               lhs.details == rhs.details,
               lhs.detailsURL == rhs.detailsURL,
               lhs.state == rhs.state,
               lhs.largeImage == rhs.largeImage,
               lhs.largeText == rhs.largeText,
-              lhs.buttons == rhs.buttons,
-              lhs.buttonURLs == rhs.buttonURLs
+              lhs.buttonLabel == rhs.buttonLabel
         else { return false }
         switch (lhs.startTimestamp, lhs.endTimestamp, rhs.startTimestamp, rhs.endTimestamp) {
         case (nil, nil, nil, nil):
             return true
         case (let lStart?, let lEnd?, let rStart?, let rEnd?):
-            let tolerance = Int64((max(driftSeconds, 0) * 1000).rounded())
+            let tolerance: Int64 = 2000
             return abs(lStart - rStart) <= tolerance && abs(lEnd - rEnd) <= tolerance
         default:
             return false
@@ -233,13 +213,7 @@ public struct DiscordActivity: Equatable, Sendable {
             details = ""
         } else if let speedBadge = formatSpeed(track.speed) {
             let badge = " [\(speedBadge)x]"
-            let titleBudget = 128 - badge.utf16.count
-            if titleBudget >= 2 {
-                let clampedTitle = clampUTF16(trimmedTitle, maxUnits: titleBudget, minUnits: 1)
-                details = clampUTF16(clampedTitle + badge)
-            } else {
-                details = clampUTF16(trimmedTitle)
-            }
+            details = clampUTF16(trimmedTitle, maxUnits: maxFieldUnits - badge.utf16.count, minUnits: 1) + badge
         } else {
             details = clampUTF16(trimmedTitle)
         }
@@ -284,7 +258,6 @@ public struct DiscordActivity: Equatable, Sendable {
     }
 
     private static func computeTimestamps(for track: DiscordTrack, now: Date) -> (start: Int64, end: Int64)? {
-        guard !track.isBuffering, track.duration > 0, track.duration.isFinite else { return nil }
         let rawRate = track.speed > 0 && track.speed.isFinite ? track.speed : 1.0
         let rate = min(max(rawRate, 0.25), 4.0)
         let position = track.position.isFinite ? min(max(track.position, 0), track.duration) : 0
@@ -294,8 +267,7 @@ public struct DiscordActivity: Equatable, Sendable {
         let endMs = (endSeconds * 1000).rounded()
         let minBound = Double(Int64.min / 2)
         let maxBound = Double(Int64.max / 2)
-        guard startMs.isFinite, endMs.isFinite,
-              startMs >= minBound, startMs <= maxBound,
+        guard startMs >= minBound, startMs <= maxBound,
               endMs >= minBound, endMs <= maxBound
         else { return nil }
         return (Int64(startMs), Int64(endMs))
@@ -368,11 +340,17 @@ extension DiscordActivity {
         } else {
             nil
         }
-        let hasButtons = !buttons.isEmpty && buttons.count == buttonURLs.count
+        var buttons: [String]?
+        var metadata: WirePayload.Metadata?
+        if let buttonLabel, let detailsURL {
+            buttons = [buttonLabel]
+            metadata = WirePayload.Metadata(buttonURLs: [detailsURL])
+        }
         return WirePayload(
-            applicationID: applicationID,
+            applicationID: DiscordPresenceService.applicationID,
             name: name,
-            type: type,
+            // Listening
+            type: 2,
             createdAt: createdAt,
             statusDisplayType: statusDisplayType,
             details: details,
@@ -380,8 +358,8 @@ extension DiscordActivity {
             state: state,
             timestamps: timestamps,
             assets: assets,
-            buttons: hasButtons ? buttons : nil,
-            metadata: hasButtons ? WirePayload.Metadata(buttonURLs: buttonURLs) : nil
+            buttons: buttons,
+            metadata: metadata
         )
     }
 }

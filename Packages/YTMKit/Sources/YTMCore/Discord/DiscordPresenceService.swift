@@ -26,13 +26,13 @@ public actor DiscordPresenceService {
         var pauseGraceBackground: Duration = .seconds(15)
         var idleDisconnectDelay: Duration = .seconds(30)
         var handshakeTimeout: Duration = .seconds(15)
-        var ackGrace: Duration = DiscordGateway.ackGrace
-        var rateLimitCooldown: Duration = DiscordGateway.rateLimitCooldown
-        var minBackoff: Duration = DiscordGateway.minBackoff
-        var maxBackoff: Duration = DiscordGateway.maxBackoff
+        var ackGrace: Duration = .seconds(15)
+        var rateLimitCooldown: Duration = .seconds(60)
+        var minBackoff: Duration = .seconds(2)
+        var maxBackoff: Duration = .seconds(60)
         var shutdownTimeout: Duration = .milliseconds(1500)
         var refreshBuffer: Duration = .seconds(3600)
-        var maxPreReadyFailures = DiscordGateway.maxPreReadyFailures
+        var maxPreReadyFailures = 6
         var invalidSessionDelay: @Sendable () -> Duration = { .milliseconds(Int.random(in: 1000...3000)) }
         var heartbeatJitter: @Sendable (Duration) -> Duration = { interval in
             interval * Double.random(in: 0.1...0.9)
@@ -40,8 +40,6 @@ public actor DiscordPresenceService {
         /// A session must stay up this long after READY before its failure counters reset
         var stableConnection: Duration = .seconds(60)
         var backoffJitter: @Sendable (Duration) -> Duration = { wait in wait * Double.random(in: 0.5...1) }
-
-        static let live = Config()
     }
 
     enum SessionOutcome {
@@ -115,14 +113,12 @@ public actor DiscordPresenceService {
     var latestTrack: DiscordTrack?
     var latestTrackObservedAt: Date?
     var latestPreferences = DiscordPreferences(enabled: false)
-    private var lastTrackID: String?
     var settingsVisible = false
     var isSceneActive = true
     var pausedSince: ContinuousClock.Instant?
     var pauseGraceExpired = false
 
     var assetCache = DiscordAssetCache()
-    var assetCacheLoaded = false
     var assetCacheSaveTask: Task<Void, Never>?
     /// Cached validated artwork URL for the last thumbnail so pause, seek and settings changes skip URL parsing
     private var cachedArtworkSource: String?
@@ -174,7 +170,6 @@ public actor DiscordPresenceService {
     var backgroundWaitTask: Task<Void, Never>?
     var refreshTask: Task<RefreshOutcome, Never>?
     var refreshTaskID: UInt64 = 0
-    var refreshTaskGeneration: UInt64 = 0
 
     init(
         socketFactory: any DiscordSocketFactory = LiveDiscordSocketFactory(),
@@ -200,7 +195,7 @@ public actor DiscordPresenceService {
         },
         now: @escaping @Sendable () -> Date = { .now },
         monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-        config: Config = .live,
+        config: Config = Config(),
         assetCacheURL: URL? = nil,
         writesSessionHint: Bool = false
     ) {
@@ -267,6 +262,7 @@ public actor DiscordPresenceService {
         ensureLoaded()
         let enabledToggled = latestPreferences.enabled != preferences.enabled
         let enabledTurnedOn = !latestPreferences.enabled && preferences.enabled
+        let trackChanged = track?.id != latestTrack?.id
         latestTrack = track
         latestTrackObservedAt = track?.capturedAt ?? (track != nil ? now() : nil)
         latestPreferences = preferences
@@ -274,22 +270,14 @@ public actor DiscordPresenceService {
         if let lookup = assetLookup, lookup.url != resolvedArtworkURL(for: track?.thumbnail) {
             cancelArtworkLookup()
         }
-        if track?.id != lastTrackID {
-            lastTrackID = track?.id
-            if gaveUp, !gaveUpBecauseFatal {
-                resetFailureState()
-            }
-        }
-        if enabledTurnedOn {
+        if enabledTurnedOn || (trackChanged && gaveUp && !gaveUpBecauseFatal) {
             resetFailureState()
         }
         if track?.isPlaying == true || !preferences.enabled || !preferences.showWhenPaused {
-            backgroundWaitTask?.cancel()
-            backgroundWaitTask = nil
+            backgroundWaitTask.cancelAndClear()
         }
-        debounceTask?.cancel()
-        debounceTask = nil
-        if session == nil || (!preferences.enabled && !enabledToggled && !hasActiveGateway && connectionState == .idle) {
+        debounceTask.cancelAndClear()
+        if session == nil || (!preferences.enabled && !enabledToggled && gatewayTask == nil && connectionState == .idle) {
             return
         }
         updatePauseGraceTimer()
@@ -319,13 +307,12 @@ public actor DiscordPresenceService {
         ensureLoaded()
         isSceneActive = active
         if active {
-            backgroundWaitTask?.cancel()
-            backgroundWaitTask = nil
+            backgroundWaitTask.cancelAndClear()
             if connectionState == .connected, let interval = heartbeatInterval,
                monotonicNow() - lastAckAt > interval + config.ackGrace
             {
                 Self.log.info("Discord heartbeat went stale while suspended, reconnecting")
-                forceReconnect(code: 4000)
+                forceReconnect()
             } else {
                 wakeBackoff()
             }
@@ -350,8 +337,7 @@ public actor DiscordPresenceService {
         resetFailureState()
         quickResumeFailures = 0
         if connectionState == .connected {
-            debounceTask?.cancel()
-            debounceTask = nil
+            debounceTask.cancelAndClear()
             // Forgetting the sent status makes the refresh resend through the send interval, so taps coalesce
             lastSentStatus = nil
         } else {
@@ -402,7 +388,7 @@ public actor DiscordPresenceService {
             session = found
             updateSessionHint(found != nil)
             if let found {
-                loadPersistedAssetsIfNeeded(for: found.user.id)
+                loadPersistedAssets(for: found.user.id)
                 if connectionState == .signedOut {
                     setState(.idle)
                 }
@@ -413,10 +399,9 @@ public actor DiscordPresenceService {
         }
     }
 
-    func loadPersistedAssetsIfNeeded(for accountID: String) {
-        guard !assetCacheLoaded, let url = assetCacheURL else { return }
-        assetCacheLoaded = true
-        guard let data = try? Data(contentsOf: url),
+    private func loadPersistedAssets(for accountID: String) {
+        guard let url = assetCacheURL,
+              let data = try? Data(contentsOf: url),
               let persisted = try? JSONDecoder().decode(DiscordAssetCache.Persisted.self, from: data)
         else { return }
         assetCache.load(persisted, for: accountID, now: now())

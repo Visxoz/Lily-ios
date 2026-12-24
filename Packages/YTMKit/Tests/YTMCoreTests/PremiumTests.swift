@@ -128,7 +128,7 @@ private func trimmed(_ player: String) throws -> String {
     /// `\u{FFFD}` is longer than the byte it stands for
     @Test func readsANameOfBrokenText() throws {
         let player = Array(testPlayer.replacing("var helper", with: "var ~,helper").utf8).map { $0 == UInt8(ascii: "~") ? 0xFF : $0 }
-        _ = try? PlayerTrimmer(player)
+        #expect(try PlayerTrimmer(player).whole.contains("var \u{FFFD};\nvar helper"))
     }
 
     /// A list is kept in full, as its other names may do something the scrambler needs, without what those use later.
@@ -184,6 +184,14 @@ private func trimmed(_ player: String) throws -> String {
 }
 
 @Suite struct PlayerScriptTests {
+    /// A store holding a player last checked `age` seconds ago, whose directory the caller removes
+    private func savedPlayer(_ id: String, age: TimeInterval) -> (store: FileStore, directory: URL) {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-player-\(UUID().uuidString)")
+        let store = FileStore(directory: directory)
+        store.save(PlayerScript(id: id, signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-age)), to: .player)
+        return (store, directory)
+    }
+
     @Test func findsPlayerVersionAndTimestamp() {
         #expect(PlayerScript.playerId(inIframeAPI: #"...trustedScriptURL("https:\/\/www.youtube.com\/s\/player\/67288f35\/www-widgetapi.vflset")"#) == "67288f35")
         #expect(PlayerScript.playerId(inIframeAPI: "nothing here") == nil)
@@ -191,7 +199,7 @@ private func trimmed(_ player: String) throws -> String {
         #expect(PlayerScript.signatureTimestamp(in: Data("a={sts:19876}".utf8)) == 19876)
     }
 
-    @Test func checksThePlayerHourlyOrSoonerAfterAFailure() {
+    @Test func checksThePlayerDailyOrSoonerAfterAFailure() {
         let loaded = ContinuousClock.now
         var check = PlayerScripts.Check(checked: loaded)
         let fresh = check.take(at: loaded)
@@ -210,7 +218,6 @@ private func trimmed(_ player: String) throws -> String {
         #expect(!cleared, "the check cleared the failure")
         let daily = check.take(at: first + PlayerScripts.recheck)
         #expect(daily, "due daily regardless")
-        #expect(PlayerScripts.recheck == .seconds(24 * 60 * 60))
     }
 
     @Test func decodesOlderPlayerScriptWithoutCheckMetadata() throws {
@@ -224,9 +231,8 @@ private func trimmed(_ player: String) throws -> String {
     }
 
     @Test func skipsIframeRecheckWithin24HoursAndRefreshesOnSuspectOrExpiry() async throws {
-        let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-ttl-\(UUID().uuidString)"))
-        let saved = PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-3600), iframeEtag: "\"e1\"")
-        store.save(saved, to: .player)
+        let (store, dir) = savedPlayer("0000abcd", age: 3600)
+        defer { try? FileManager.default.removeItem(at: dir) }
         let fetchCount = Mutex(0)
         let (checks, markCheck) = AsyncStream.makeStream(of: String.self)
         let scripts = PlayerScripts { _, known, _ in
@@ -245,9 +251,8 @@ private func trimmed(_ player: String) throws -> String {
         #expect(fetchCount.withLock { $0 } == 1)
 
         // A stale script (>= 24 h old) refreshes immediately on cold launch
-        let staleStore = FileStore(directory: .temporaryDirectory.appending(path: "ytm-stale-\(UUID().uuidString)"))
-        let stale = PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-25 * 3600))
-        staleStore.save(stale, to: .player)
+        let (staleStore, staleDir) = savedPlayer("0000old1", age: 25 * 3600)
+        defer { try? FileManager.default.removeItem(at: staleDir) }
         let (staleChecks, markStale) = AsyncStream.makeStream(of: String.self)
         let staleScripts = PlayerScripts { _, known, _ in
             markStale.yield(known?.id ?? "none")
@@ -263,28 +268,28 @@ private func trimmed(_ player: String) throws -> String {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
         for index in 0..<20 {
-            PlayerScript.markUnreadable(String(format: "%08x", index), in: store)
+            store.markUnreadablePlayer(String(format: "%08x", index))
         }
         // Flush queued writes before simulating a fresh launch with a new FileStore
         #expect(store.exists(.playerUnreadable))
         let relaunched = FileStore(directory: directory)
-        #expect(!PlayerScript.isUnreadable("00000000", in: relaunched), "oldest entries evicted past cap 16")
-        #expect(!PlayerScript.isUnreadable("00000003", in: relaunched))
-        #expect(PlayerScript.isUnreadable("00000004", in: relaunched), "most recent 16 entries persisted")
-        #expect(PlayerScript.isUnreadable("00000013", in: relaunched))
+        #expect(!relaunched.isUnreadablePlayer("00000000"), "oldest entries evicted past cap 16")
+        #expect(!relaunched.isUnreadablePlayer("00000003"))
+        #expect(relaunched.isUnreadablePlayer("00000004"), "most recent 16 entries persisted")
+        #expect(relaunched.isUnreadablePlayer("00000013"))
     }
 
     @Test func unreadablePlayersHoldOnlyForTheBuildThatFoundThem() throws {
         let directory = URL.temporaryDirectory.appending(path: "ytm-unreadable-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory, build: "1.0")
-        PlayerScript.markUnreadable("0000abcd", in: store)
+        store.markUnreadablePlayer("0000abcd")
         #expect(store.exists(.playerUnreadable))
-        #expect(PlayerScript.isUnreadable("0000abcd", in: FileStore(directory: directory, build: "1.0")))
-        #expect(!PlayerScript.isUnreadable("0000abcd", in: FileStore(directory: directory, build: "1.1")), "an update's trimmer may read it")
+        #expect(FileStore(directory: directory, build: "1.0").isUnreadablePlayer("0000abcd"))
+        #expect(!FileStore(directory: directory, build: "1.1").isUnreadablePlayer("0000abcd"), "an update's trimmer may read it")
 
         try JSONEncoder().encode(["0000abcd"]).write(to: directory.appending(path: "player-unreadable.json"))
-        #expect(!PlayerScript.isUnreadable("0000abcd", in: FileStore(directory: directory, build: "1.0")), "an unstamped older list is dropped")
+        #expect(!FileStore(directory: directory, build: "1.0").isUnreadablePlayer("0000abcd"), "an unstamped older list is dropped")
     }
 
     @Test(arguments: [URLError.NetworkUnavailableReason.constrained, .expensive])
@@ -341,10 +346,8 @@ private func trimmed(_ player: String) throws -> String {
         #expect(onDemand.allowsExpensiveNetworkAccess && !speculative.allowsExpensiveNetworkAccess)
 
         // Suspect-triggered refresh during playback never marks the refresh speculative
-        let dir = URL.temporaryDirectory.appending(path: "ytm-ldm-\(UUID().uuidString)")
+        let (store, dir) = savedPlayer("0000abcd", age: 0)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = FileStore(directory: dir)
-        store.save(PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "", checkedAt: .now), to: .player)
         let (flags, markFlag) = AsyncStream.makeStream(of: Bool.self)
         let scripts = PlayerScripts { _, _, isSpeculative in
             markFlag.yield(isSpeculative)
@@ -357,13 +360,8 @@ private func trimmed(_ player: String) throws -> String {
         #expect(await flagIter.next() == false, "suspect refresh stays allowed on Low Data Mode")
 
         // Stale saved copy on launch, speculative prepare opts out, on-demand playback stays allowed
-        let staleDir = URL.temporaryDirectory.appending(path: "ytm-ldm-stale-\(UUID().uuidString)")
+        let (staleStore, staleDir) = savedPlayer("0000old1", age: 25 * 3600)
         defer { try? FileManager.default.removeItem(at: staleDir) }
-        let staleStore = FileStore(directory: staleDir)
-        staleStore.save(
-            PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-25 * 3600)),
-            to: .player
-        )
         let (prepFlags, markPrep) = AsyncStream.makeStream(of: Bool.self)
         let prepScripts = PlayerScripts { _, _, isSpeculative in
             markPrep.yield(isSpeculative)
@@ -384,13 +382,8 @@ private func trimmed(_ player: String) throws -> String {
     }
 
     @Test func awaitFreshWaitsForSuspectRefreshAndFallsBackOnError() async throws {
-        let dir = URL.temporaryDirectory.appending(path: "ytm-fresh-\(UUID().uuidString)")
+        let (store, dir) = savedPlayer("0000abcd", age: 60)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = FileStore(directory: dir)
-        store.save(
-            PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-60)),
-            to: .player
-        )
         let scripts = PlayerScripts { _, _, _ in
             try await Task.sleep(for: .milliseconds(15))
             return PlayerScript(id: "1111beef", signatureTimestamp: 20_001, code: "", checkedAt: .now)
@@ -403,13 +396,8 @@ private func trimmed(_ player: String) throws -> String {
         #expect(refreshed.id == "1111beef", "403 recovery gets the refreshed script immediately")
 
         // If the refresh itself fails, awaitFresh falls back to the held script
-        let failingDir = URL.temporaryDirectory.appending(path: "ytm-fresh-fail-\(UUID().uuidString)")
+        let (failingStore, failingDir) = savedPlayer("0000old1", age: 60)
         defer { try? FileManager.default.removeItem(at: failingDir) }
-        let failingStore = FileStore(directory: failingDir)
-        failingStore.save(
-            PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-60)),
-            to: .player
-        )
         let failingScripts = PlayerScripts { _, _, _ in throw YTMError(.network, "offline") }
         #expect(try await failingScripts.player(store: failingStore).id == "0000old1")
         await failingScripts.suspect()
@@ -418,13 +406,8 @@ private func trimmed(_ player: String) throws -> String {
     }
 
     @Test func speculativeConstrainedFailurePreservesOverdueRecheckForPlayback() async throws {
-        let dir = URL.temporaryDirectory.appending(path: "ytm-recheck-ldm-\(UUID().uuidString)")
+        let (store, dir) = savedPlayer("0000old1", age: 25 * 3600)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = FileStore(directory: dir)
-        store.save(
-            PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-25 * 3600)),
-            to: .player
-        )
         let constrained = HTTP.surfaced(URLError(.notConnectedToInternet, userInfo: [
             NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.constrained.rawValue,
         ]))
@@ -537,7 +520,7 @@ private func trimmed(_ player: String) throws -> String {
                 "/iframe_api", "/s/player/1234abcd/player-plasma-ias-phone-en_US.vflset/base.js",
                 "/s/player/1234abcd/player_ias.vflset/en_US/base.js",
             ])
-            #expect(!PlayerScript.isUnreadable("1234abcd", in: store))
+            #expect(!store.isUnreadablePlayer("1234abcd"))
         }
     }
 
@@ -549,7 +532,7 @@ private func trimmed(_ player: String) throws -> String {
             let store = FileStore(directory: dir)
             Self.stub.reset([reply(200, iframe), phone, reply(200, "sts:1 not a player")])
             await #expect(throws: YTMError.self) { try await PlayerScript.load(store: store, session: session) }
-            #expect(PlayerScript.isUnreadable("1234abcd", in: store))
+            #expect(store.isUnreadablePlayer("1234abcd"))
         }
     }
 
@@ -561,7 +544,7 @@ private func trimmed(_ player: String) throws -> String {
             let store = FileStore(directory: dir)
             Self.stub.reset([reply(200, iframe), phone, desktop])
             await #expect(throws: YTMError.self) { try await PlayerScript.load(store: store, session: session) }
-            #expect(!PlayerScript.isUnreadable("1234abcd", in: store))
+            #expect(!store.isUnreadablePlayer("1234abcd"))
         }
     }
 
@@ -885,15 +868,6 @@ private final class OfflinePremiumProtocol: URLProtocol {
     static let stub = StubLog()
     private let session = StubServer<PremiumResolverNetworkTests>.session
 
-    private func signedInAuth() async throws -> GoogleAuth {
-        let auth = GoogleAuth(persists: false)
-        let cookie = try #require(HTTPCookie(properties: [
-            .name: "SAPISID", .value: "premiumtest", .domain: ".youtube.com", .path: "/",
-        ]))
-        try await auth.signIn(cookies: [cookie])
-        return auth
-    }
-
     private func premiumPayload() -> Data {
         Data(#"""
             {"playabilityStatus":{"status":"OK"},
@@ -945,12 +919,10 @@ private final class OfflinePremiumProtocol: URLProtocol {
         let player = try PlayerScript(id: "test", signatureTimestamp: 1, code: trimmed(testPlayer))
         let resolver = PremiumResolver(innerTube: tube, player: player)
 
-        do {
-            _ = try await resolver.resolve(videoId: "vid1", signedIn: true, anyFormat: false, maxKbps: nil)
-            Issue.record("expected network error")
-        } catch let error as YTMError {
-            #expect(error.kind == .network)
+        let error = await #expect(throws: YTMError.self) {
+            try await resolver.resolve(videoId: "vid1", signedIn: true, anyFormat: false, maxKbps: nil)
         }
+        #expect(error?.kind == .network)
         let attemptCount = OfflinePremiumProtocol.attempts.withLock(\.self)
         #expect(attemptCount == 1, "does not retry webCreator on dead network")
         await auth.signOut()

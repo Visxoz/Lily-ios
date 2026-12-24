@@ -1,5 +1,3 @@
-import Foundation
-
 package struct JamClock: Sendable {
     private static let origin = ContinuousClock.now
     private var offset: Int64?
@@ -12,13 +10,10 @@ package struct JamClock: Sendable {
 
     mutating func reset(seed: Int64? = nil, at now: Int64) {
         best = .max
-        if let seed, seed >= 0, now >= 0 {
-            offset = seed - now
-        }
+        if let seed { offset = seed - now }
     }
 
     mutating func sample(sent: Int64, received: Int64, relay: Int64) {
-        guard sent >= 0, received >= sent, relay >= 0 else { return }
         let trip = received - sent
         guard trip <= 1_000, trip < best else { return }
         best = trip
@@ -26,7 +21,7 @@ package struct JamClock: Sendable {
     }
 
     func relayTime(at now: Int64) -> Int64? {
-        guard let offset, now >= 0 else { return nil }
+        guard let offset else { return nil }
         let (time, overflow) = now.addingReportingOverflow(offset)
         return overflow ? .max : max(0, time)
     }
@@ -45,8 +40,7 @@ package struct JamBucket: Sendable {
     }
 
     package mutating func take(at now: Int64) -> Bool {
-        guard now >= last else { return false }
-        credit = min(capacity, credit + min(capacity, now - last))
+        credit = min(capacity, credit + now - last)
         last = now
         guard credit >= interval else { return false }
         credit -= interval
@@ -61,12 +55,12 @@ package struct JamMinute: Sendable {
     private var oldest = 0
 
     package init(_ limit: Int) {
-        self.limit = max(1, limit)
+        self.limit = limit
     }
 
     package var nextMs: Int64 {
         guard times.count == limit else { return 0 }
-        return min(Int64.max - 60_000, times[oldest]) + 60_000
+        return times[oldest] + 60_000
     }
 
     package mutating func accept(at now: Int64) -> Bool {

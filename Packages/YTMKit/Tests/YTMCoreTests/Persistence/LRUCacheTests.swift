@@ -33,7 +33,7 @@ import Testing
         #expect(cache.count == 0 && cache.keys.isEmpty && cache.oldestKey == nil)
     }
 
-    @Test func removesMatchingAndClampsItsLimit() {
+    @Test func removesMatchingAndPurgesStaleFirst() {
         var cache = LRUCache<String, Int>(limit: 5)
         for (key, value) in [("a", 1), ("b", 2), ("c", 10), ("d", 3), ("e", 20)] {
             cache.set(value, for: key)
@@ -51,19 +51,12 @@ import Testing
         timed.set(6, for: "new") { $0 < 3 }
         #expect(timed.keys == ["live", "new"])
 
-        var clamped = LRUCache<String, Int>(limit: 0)
-        #expect(clamped.limit == 1)
-        clamped.set(1, for: "x")
-        clamped.set(2, for: "y")
-        #expect(clamped.keys == ["y"])
-
-        var negative = LRUCache<String, Int>(limit: -5)
-        #expect(negative.limit == 1)
-        negative.set(10, for: "k1")
-        negative.set(20, for: "k1")
-        #expect(negative.peek("k1") == 20)
-        negative.set(30, for: "k2")
-        #expect(negative.keys == ["k2"])
+        var single = LRUCache<String, Int>(limit: 1)
+        single.set(10, for: "k1")
+        single.set(20, for: "k1")
+        #expect(single.peek("k1") == 20)
+        single.set(30, for: "k2")
+        #expect(single.keys == ["k2"])
     }
 
     @Test func reusesFreedSlotsAndHandlesHeadMiddleTailMutations() {

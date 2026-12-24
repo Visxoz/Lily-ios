@@ -249,20 +249,11 @@ public enum YouTubeLocale: Sendable {
         in text: String, language: String
     ) -> (amount: Int, component: Calendar.Component, field: Date.RelativeFormatStyle.Field)? {
         guard let rule = relativeRules[language], text.contains(where: \.isASCIIDigit) else { return nil }
-        let trimmed = trimmedSubstring(text)
-        guard !trimmed.isEmpty else { return nil }
-        var lowered = language == "tr"
+        let trimmed = text[...].trimmed
+        let lowered = language == "tr"
             ? trimmed.lowercased(with: turkishLocale)
             : foldCombiningDot(trimmed.lowercased())
-        if lowered.unicodeScalars.contains(where: { $0 == "\u{00A0}" || $0 == "\u{202F}" }) {
-            var scalars = String.UnicodeScalarView()
-            scalars.reserveCapacity(lowered.unicodeScalars.count)
-            for scalar in lowered.unicodeScalars {
-                scalars.append(scalar == "\u{00A0}" || scalar == "\u{202F}" ? " " : scalar)
-            }
-            lowered = String(scalars)
-        }
-        return matchRelative(lowered, using: rule)
+        return matchRelative(String(lowered.map { $0.isNonBreakingSpace ? " " : $0 }), using: rule)
     }
 
     private static func matchRelative(
@@ -278,7 +269,6 @@ public enum YouTubeLocale: Sendable {
             rest = rest.dropLast(suffix.count)
         }
         while rest.first == " " { rest = rest.dropFirst() }
-        while rest.last == " " { rest = rest.dropLast() }
         let digits = rest.prefix(while: \.isASCIIDigit)
         guard !digits.isEmpty, digits.count <= 4, let amount = Int(digits) else { return nil }
         var unit = rest.dropFirst(digits.count)
@@ -311,23 +301,7 @@ public enum YouTubeLocale: Sendable {
     }
 
     private static func normalized(_ text: String) -> String {
-        let trimmed = trimmedSubstring(text)
-        guard !trimmed.isEmpty else { return "" }
-        return foldCombiningDot(trimmed.lowercased())
-    }
-
-    private static func trimmedSubstring(_ text: String) -> Substring {
-        var start = text.startIndex
-        var end = text.endIndex
-        while start < end, text[start].isWhitespace || text[start].isNewline {
-            text.formIndex(after: &start)
-        }
-        while end > start {
-            let prev = text.index(before: end)
-            guard text[prev].isWhitespace || text[prev].isNewline else { break }
-            end = prev
-        }
-        return text[start..<end]
+        foldCombiningDot(text[...].trimmed.lowercased())
     }
 
     private static func foldCombiningDot(_ lowered: String) -> String {

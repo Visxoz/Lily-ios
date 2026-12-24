@@ -78,7 +78,8 @@ extension YTMusic {
 
     static func chipPage(for section: Section, shelf: JSON) -> Page {
         let more = Renderers.continuation(shelf).map { Continuation.search(token: $0, stepsLeft: Self.searchSteps) }
-        return Page(sections: [section.asSearchChip], more: more)
+        // A page of one kind needs no heading
+        return Page(sections: [section.retitled("", layout: .grid)], more: more)
     }
 
     static func addingSearchBatch(
@@ -208,7 +209,7 @@ public enum SearchKind: String, Codable, CaseIterable, Sendable {
 
 extension Section {
     /// Drops the "Show all" a search shelf links to.
-    func retitled(_ title: String) -> Section {
+    func retitled(_ title: String, layout: CardLayout = .carousel) -> Section {
         switch self {
         case .tracks(var section):
             section.title = title
@@ -217,22 +218,7 @@ extension Section {
         case .cards(var section):
             section.title = title
             section.more = nil
-            section.layout = .carousel
-            return .cards(section)
-        }
-    }
-
-    /// Grid layout without a section heading for a single-kind search chip page
-    var asSearchChip: Section {
-        switch self {
-        case .tracks(var section):
-            section.title = ""
-            section.more = nil
-            return .tracks(section)
-        case .cards(var section):
-            section.title = ""
-            section.more = nil
-            section.layout = .grid
+            section.layout = layout
             return .cards(section)
         }
     }

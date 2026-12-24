@@ -102,7 +102,6 @@ public actor ScrobbleService {
 
     deinit {
         retry?.cancel()
-        nowPlayingTask?.cancel()
     }
 
     public var username: String? { currentSession()?.name }
@@ -180,14 +179,11 @@ public actor ScrobbleService {
         nowPlayingTask = nil
         guard online, let session = currentSession(), let client, let play = Play(track, at: .now) else { return }
         let generation = generation
-        let sendNowPlaying = self.sendNowPlaying
-        let task = Task { [weak self] in
+        let task = Task {
             do {
                 try await sendNowPlaying(client, play, session)
-            } catch is CancellationError {
-                return
             } catch {
-                await self?.failed(error, generation: generation)
+                failed(error, generation: generation)
             }
         }
         nowPlayingTask = task
@@ -226,7 +222,7 @@ public actor ScrobbleService {
         }
     }
 
-    public func scrobble(_ track: Track, startedAt: Date) async {
+    public func scrobble(_ track: Track, startedAt: Date) {
         guard currentSession() != nil, let play = Play(track, at: startedAt) else { return }
         pending.push(play)
         store.save(pending, to: file)
@@ -240,10 +236,7 @@ public actor ScrobbleService {
         guard lastRoute != online else { return }
         lastRoute = online
         if !online {
-            retry?.cancel()
-            retry = nil
-            nowPlayingTask?.cancel()
-            nowPlayingTask = nil
+            cancelTasks()
         } else if let retryAt {
             scheduleRetry(at: retryAt)
         } else if client != nil {
@@ -261,10 +254,7 @@ public actor ScrobbleService {
             }
             self.rateLimitedUntil = nil
         }
-        retry?.cancel()
-        retry = nil
-        nowPlayingTask?.cancel()
-        nowPlayingTask = nil
+        cancelTasks()
         retryAt = nil
         sending = true
         Task { await drain() }
@@ -352,10 +342,14 @@ public actor ScrobbleService {
     private func retryIfDue(at deadline: ContinuousClock.Instant) {
         guard !Task.isCancelled, online, retryAt == deadline else { return }
         retry = nil
-        if let rateLimitedUntil, deadline >= rateLimitedUntil {
-            self.rateLimitedUntil = nil
-        }
         send()
+    }
+
+    private func cancelTasks() {
+        retry?.cancel()
+        retry = nil
+        nowPlayingTask?.cancel()
+        nowPlayingTask = nil
     }
 
     // MARK: - Account
@@ -390,15 +384,12 @@ public actor ScrobbleService {
         storedSession = nil
         loadedSession = true
         singles = 0
-        retry?.cancel()
-        retry = nil
-        nowPlayingTask?.cancel()
-        nowPlayingTask = nil
+        cancelTasks()
         retryAt = nil
         retryWait = Self.retryAfter
         rateLimitedUntil = nil
         rateLimitBackoff = baseRateLimitBackoff
-        Self.write(Session?.none, to: item)
+        Self.write(nil, to: item)
         updateSessionHint(false)
     }
 
@@ -473,8 +464,8 @@ public actor ScrobbleService {
         return pending
     }
 
-    private static func write(_ value: (some Encodable)?, to item: String) {
-        Keychain.set(value.flatMap { try? JSONEncoder().encode($0) }, for: item)
+    private static func write(_ session: Session?, to item: String) {
+        Keychain.set(session.flatMap { try? JSONEncoder().encode($0) }, for: item)
     }
 
     /// Not through `HTTP.data`, which fails on the status alone, because the services' 4xx errors say whether to retry
@@ -496,21 +487,8 @@ public actor ScrobbleService {
     }
 
     /// Reads standard `Retry-After` and ListenBrainz's `X-RateLimit-Reset-In` headers, bounded for safe backoff
-    static func rateLimitDelay(in response: HTTPURLResponse, now: Date = .now) -> Duration? {
-        let rawSeconds: Double?
-        if let retryAfter = HTTP.retryAfterSeconds(in: response, now: now) {
-            rawSeconds = retryAfter
-        } else if let resetIn = response.value(forHTTPHeaderField: "X-RateLimit-Reset-In"),
-                  let parsed = Double(resetIn.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  parsed.isFinite
-        {
-            rawSeconds = parsed
-        } else {
-            rawSeconds = nil
-        }
-        guard let rawSeconds else { return nil }
-        let clamped = min(max(rawSeconds, 1.0), 1800.0)
-        return .milliseconds(Int((clamped * 1000).rounded()))
+    static func rateLimitDelay(in response: HTTPURLResponse) -> Duration? {
+        HTTP.retryAfterSeconds(in: response, orReset: "X-RateLimit-Reset-In").map { HTTP.wait($0, within: 1...1800) }
     }
 
     static func prepared(_ request: URLRequest, allowsConstrained: Bool = true) throws -> URLRequest {

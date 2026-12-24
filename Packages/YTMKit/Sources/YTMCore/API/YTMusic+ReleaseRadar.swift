@@ -63,16 +63,12 @@ extension YTMusic {
                     return dates
                 }
                 var released: [String: Date] = [:]
-                if byType.count == 1, let only = byType.values.first {
-                    released = try await dateGroup(only)
-                } else if byType.count > 1 {
-                    try await withThrowingTaskGroup(of: [String: Date].self) { group in
-                        for list in byType.values {
-                            group.addTask { try await dateGroup(list) }
-                        }
-                        for try await dates in group {
-                            released.merge(dates) { _, new in new }
-                        }
+                try await withThrowingTaskGroup(of: [String: Date].self) { group in
+                    for list in byType.values {
+                        group.addTask { try await dateGroup(list) }
+                    }
+                    for try await dates in group {
+                        released.merge(dates) { _, new in new }
                     }
                 }
                 return (artist, releases.map(\.card), released)
@@ -95,29 +91,25 @@ extension YTMusic {
 
     /// Last track's upload date, or the first on a first read if newer and the last is old,
     /// nil if undated and thrown when offline or throttled so the artist stays due
-    func releaseDate(of album: String, firstReadAt now: Date?, locale: ContentLocale? = nil) async throws -> Date? {
-        try await releaseDate(of: album, firstReadAt: now, locale: locale, albums: nil, firstTrackDates: nil)
+    func releaseDate(of album: String, firstReadAt now: Date?) async throws -> Date? {
+        try await releaseDate(
+            of: album, firstReadAt: now, locale: nil, albums: CachedReads(limit: 1), firstTrackDates: CachedReads(limit: 1)
+        )
     }
 
     /// A refresh hands in its caches so collaborators share each lookup
     private func releaseDate(
         of album: String, firstReadAt now: Date?, locale: ContentLocale?,
-        albums: CachedReads<String, AlbumDate?>?, firstTrackDates: CachedReads<String, Date?>?
+        albums: CachedReads<String, AlbumDate?>, firstTrackDates: CachedReads<String, Date?>
     ) async throws -> Date? {
-        let readAlbum: @Sendable () async throws -> AlbumDate? = { try await self.albumDate(of: album, locale: locale) }
-        let read = if let albums { try await albums.value(for: album, fetch: readAlbum) } else { try await readAlbum() }
+        let read = try await albums.value(for: album) { try await self.albumDate(of: album, locale: locale) }
         guard let entry = read else { return nil }
         // A new edition may lead with its new tracks, read only where a first read would drop it
         guard let now, ReleaseRadar.isBeforeWindow(entry.lastDate, at: now), let first = entry.firstTrack else {
             return entry.lastDate
         }
         do {
-            let readFirst: @Sendable () async throws -> Date? = { try await self.uploadDate(of: first) }
-            let firstDate = if let firstTrackDates {
-                try await firstTrackDates.value(for: first, fetch: readFirst)
-            } else {
-                try await readFirst()
-            }
+            let firstDate = try await firstTrackDates.value(for: first) { try await self.uploadDate(of: first) }
             return max(entry.lastDate, firstDate ?? entry.lastDate)
         } catch {
             try Task.checkCancellation()
@@ -129,7 +121,7 @@ extension YTMusic {
     private static func stopsRadarRefresh(_ error: any Error) -> Bool {
         if error is CancellationError { return true }
         guard let error = error as? YTMError else { return false }
-        return error.kind == .network || (error.kind == .http && (error.status.map({ $0 == 429 || $0 >= 500 }) ?? true))
+        return error.kind == .network || (error.kind == .http && (error.status.map(HTTP.isTransient(status:)) ?? true))
     }
 
     private func albumDate(of album: String, locale: ContentLocale?) async throws -> AlbumDate? {
@@ -142,9 +134,8 @@ extension YTMusic {
             guard let last = ids.last, let date = try await uploadDate(of: last) else { return nil }
             let first = ids.first.flatMap { $0 != last ? $0 : nil }
             return AlbumDate(lastDate: date, firstTrack: first)
-        } catch let error as YTMError where error.kind != .network {
-            guard Self.stopsRadarRefresh(error) else { return nil }
-            throw YTMError(.network, error.message, status: error.status)
+        } catch let error as YTMError where !Self.stopsRadarRefresh(error) {
+            return nil
         }
     }
 

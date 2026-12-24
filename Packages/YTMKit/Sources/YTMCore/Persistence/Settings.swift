@@ -13,7 +13,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let radioLengths = [0, 5, 8, 10, 15]
     /// `playCountsAfter` choices in seconds
     public static let playCountDelays = [10, 30, 60]
-    /// `scrobblePercent` choices
     public static let scrobblePercents = [25, 50, 75, 90]
     /// The player's row fits no more
     public static let maxPlayerButtons = 5
@@ -388,7 +387,7 @@ public struct Settings: Codable, Equatable, Sendable {
         }
         if let presets: [EqualiserPreset] = file.readEach(.equaliserPresets) {
             equaliserPresets = presets.filter {
-                !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.gains.count == Self.equaliserFrequencies.count
+                Self.named($0.name) != nil && $0.gains.count == Self.equaliserFrequencies.count
             }.prefix(Self.maxEqualiserPresets).map { EqualiserPreset(name: $0.name, gains: Self.inRange($0.gains)) }
         }
         if let profiles: [HeadphoneProfile] = file.readEach(.headphoneProfiles) {
@@ -486,8 +485,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)
         file.read(&swipeLeft, .swipeLeft)
-        file.readOptional(&contentLanguage, .contentLanguage, valid: YouTubeLocale.isValidLanguage)
-        file.readOptional(&contentRegion, .contentRegion, valid: YouTubeLocale.isValidRegion)
+        file.read(&contentLanguage, .contentLanguage) { $0.map(YouTubeLocale.isValidLanguage) == true }
+        file.read(&contentRegion, .contentRegion) { $0.map(YouTubeLocale.isValidRegion) == true }
         file.read(&discordEnabled, .discordEnabled)
         file.read(&discordDisplay, .discordDisplay)
         file.read(&discordShowWhenPaused, .discordShowWhenPaused)
@@ -547,10 +546,6 @@ extension KeyedDecodingContainer {
             return true
         }
         return false
-    }
-
-    func readOptional<T: Decodable>(_ value: inout T?, _ key: Key, valid: (T) -> Bool) {
-        if let decoded = try? decodeIfPresent(T.self, forKey: key), valid(decoded) { value = decoded }
     }
 
     /// One by one so a bad element loses only itself, nil without the key

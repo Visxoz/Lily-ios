@@ -7,7 +7,6 @@ import os
 actor POTokens {
     static let shared = POTokens()
 
-    private static let log = Logger(subsystem: "Lily", category: "Streams")
     /// The web page's own key and GenerateIT's, public in every copy of the page
     private static let requestKey = "O43z0dpjhgX20SCx4KAo"
     private static let apiKey = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
@@ -43,15 +42,8 @@ actor POTokens {
         let expires: ContinuousClock.Instant
     }
 
-    /// The interpreter's address names its exact build, so a copy serves every run that asks for the same one
-    private struct Interpreter: Sendable {
-        let url: URL
-        let script: String
-    }
-
     private var tokens = LRUCache<String, Token>(limit: POTokens.kept)
     private var minter: Minter?
-    private var interpreter: Interpreter?
     private var building: Task<Minter, any Error>?
     private var failed: (at: ContinuousClock.Instant, error: any Error)?
     private var failures = 0
@@ -109,7 +101,7 @@ actor POTokens {
         tokens.removeAll()
         if let minter, ContinuousClock.now - minter.built < Self.trial { fail(BotGuardFailure.refused) }
         close()
-        Self.log.info("PO tokens refused; minting afresh")
+        Logger.streams.info("PO tokens refused; minting afresh")
     }
 
     private func liveMinter() async throws -> Minter {
@@ -123,12 +115,11 @@ actor POTokens {
 
     /// The build keeps its own outcome, so one no song waits for any more still closes when idle
     private func startBuild() -> Task<Minter, any Error> {
-        let task = Task { [interpreter] in
+        let task = Task {
             do {
-                let (built, script) = try await Self.within(Self.buildLimit) { try await Self.build(reusing: interpreter) }
+                let built = try await Self.within(Self.buildLimit) { try await Self.build() }
                 building = nil
                 minter = built
-                self.interpreter = script
                 failed = nil
                 closeWhenIdle()
                 return built
@@ -161,10 +152,10 @@ actor POTokens {
 
     private func closeWhenIdle() {
         closing?.cancel()
-        closing = Task { [weak self] in
+        closing = Task {
             try? await Task.sleep(for: Self.idle)
             guard !Task.isCancelled else { return }
-            await self?.close()
+            close()
         }
     }
 
@@ -192,28 +183,25 @@ actor POTokens {
 
     /// Where an interpreter script came from, so only validated fresh copies persist and poisoned disk copies are dropped
     enum InterpreterSource: Sendable, Equatable {
-        case memory
         case disk
         case network
     }
 
     /// The page and the web view load together, the page's challenge then runs, and GenerateIT trusts the result
-    private static func build(reusing cached: Interpreter?) async throws -> (Minter, Interpreter) {
+    private static func build() async throws -> Minter {
         let clock = ContinuousClock()
         let started = clock.now
-        async let page = challenge(reusing: cached)
+        async let page = challenge()
         let runtime = await BotGuardRuntime()
         try await runtime.load()
-        let (challenge, interpreter, source) = try await page
-        let attestation = try await validatedSnapshot(
-            script: interpreter.script, url: interpreter.url, source: source
-        ) {
-            try await runtime.snapshot(challenge, interpreter: interpreter.script)
+        let (challenge, script, source) = try await page
+        let attestation = try await validatedSnapshot(script: script, url: challenge.interpreter, source: source) {
+            try await runtime.snapshot(challenge, interpreter: script)
         }
         let (integrity, lifetime) = try await integrityToken(for: attestation)
         try await runtime.startMinter(integrityToken: integrity)
-        log.info("BotGuard ready in \(clock.now - started, privacy: .public), minting for \(lifetime, privacy: .public)")
-        return (Minter(runtime: runtime, built: started, expires: started + max(lifetime - margin, .seconds(60))), interpreter)
+        Logger.streams.info("BotGuard ready in \(clock.now - started, privacy: .public), minting for \(lifetime, privacy: .public)")
+        return Minter(runtime: runtime, built: started, expires: started + max(lifetime - margin, .seconds(60)))
     }
 
     /// Runs `snapshot` and persists a freshly fetched script only on success, evicting a disk copy if it fails
@@ -238,9 +226,8 @@ actor POTokens {
         }
     }
 
-    private static func challenge(reusing cached: Interpreter?) async throws -> (BotGuardChallenge, Interpreter, InterpreterSource) {
-        // A long-standing video's embed page, as any video's challenge serves every other
-        guard let address = BotGuardChallenge.page(videoId: "jNQXAC9IVRw") else { throw BotGuardFailure.page }
+    private static func challenge() async throws -> (BotGuardChallenge, String, InterpreterSource) {
+        guard let address = BotGuardChallenge.page else { throw BotGuardFailure.page }
         var request = URLRequest(url: address)
         request.assumesHTTP3Capable = true
         request.setValue(Browser.safari, forHTTPHeaderField: "User-Agent")
@@ -248,18 +235,14 @@ actor POTokens {
         request.setValue(InnerTube.consentCookie, forHTTPHeaderField: "Cookie")
         let (html, _) = try await HTTP.data(for: request)
         guard let challenge = BotGuardChallenge(page: String(decoding: html, as: UTF8.self)) else { throw BotGuardFailure.page }
-        if let cached, cached.url == challenge.interpreter { return (challenge, cached, .memory) }
-        if let disk = cachedInterpreter(for: challenge.interpreter) {
-            return (challenge, Interpreter(url: challenge.interpreter, script: disk), .disk)
-        }
+        if let disk = cachedInterpreter(for: challenge.interpreter) { return (challenge, disk, .disk) }
         var script = URLRequest(url: challenge.interpreter)
         script.assumesHTTP3Capable = true
         script.setValue(Browser.safari, forHTTPHeaderField: "User-Agent")
         guard let host = challenge.interpreter.host(),
               let body = try await HTTP.body(of: script, allowing: host, sameHost: true, limit: 1 << 20)
         else { throw BotGuardFailure.page }
-        let text = String(decoding: body, as: UTF8.self)
-        return (challenge, Interpreter(url: challenge.interpreter, script: text), .network)
+        return (challenge, String(decoding: body, as: UTF8.self), .network)
     }
 
     /// Reads a cached content-addressed interpreter script from disk, updating its mtime for LRU order
@@ -270,14 +253,12 @@ actor POTokens {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Persists a content-addressed interpreter script, keeping at most `maxCachedInterpreters` newest files
     static func cacheInterpreter(_ script: String, for url: URL, in directory: URL = interpreterCacheDirectory) {
         let file = interpreterFile(for: url, in: directory)
-        guard file.save(Data(script.utf8), log: log) else { return }
+        guard file.save(Data(script.utf8), log: .streams) else { return }
         FileStore.trimDirectory(directory, keeping: maxCachedInterpreters)
     }
 
-    /// Evicts a cached interpreter script that failed snapshot validation
     static func removeCachedInterpreter(for url: URL, in directory: URL = interpreterCacheDirectory) {
         try? FileManager.default.removeItem(at: interpreterFile(for: url, in: directory))
     }
@@ -306,47 +287,5 @@ actor POTokens {
         }
         let standard = token.replacing("-", with: "+").replacing("_", with: "/").replacing(".", with: "=")
         return (standard, .seconds(seconds))
-    }
-}
-
-/// Hands its waiter the first outcome only, whether it ends before or after the wait begins
-private final class Race<T: Sendable>: Sendable {
-    private enum State {
-        case idle
-        case waiting(CheckedContinuation<T, any Error>)
-        case ended(Result<T, any Error>)
-        case done
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: State.idle)
-
-    func wait() async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            let ended = state.withLock { state -> Result<T, any Error>? in
-                guard case .ended(let result) = state else {
-                    state = .waiting(continuation)
-                    return nil
-                }
-                state = .done
-                return result
-            }
-            if let ended { continuation.resume(with: ended) }
-        }
-    }
-
-    func end(_ result: Result<T, any Error>) {
-        let waiting = state.withLock { state -> CheckedContinuation<T, any Error>? in
-            switch state {
-            case .idle:
-                state = .ended(result)
-                return nil
-            case .waiting(let continuation):
-                state = .done
-                return continuation
-            case .ended, .done:
-                return nil
-            }
-        }
-        waiting?.resume(with: result)
     }
 }

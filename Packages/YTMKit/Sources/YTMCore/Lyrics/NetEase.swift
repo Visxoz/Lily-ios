@@ -27,7 +27,7 @@ enum NetEase {
 
     /// Songs under the names typed in with their lyrics, fetched side by side as the search carries none
     static func search(title: String, artist: String) async throws -> [LyricsSearch.Result] {
-        guard let found = try await search(artist.isEmpty ? title : "\(title) \(artist)") else { return [] }
+        guard let found = try await request("/api/search/get", searchQuery(artist.isEmpty ? title : "\(title) \(artist)")) else { return [] }
         try Task.checkCancellation()
         let hits = try songs(in: found, forPicker: true)
         let texts = await withTaskGroup(of: (Int, Lyrics?).self) { group in
@@ -58,10 +58,6 @@ enum NetEase {
 
     static func request(_ path: String, _ items: KeyValuePairs<String, String?>) async throws -> Data? {
         try await LyricsSite.get(host, path, items)
-    }
-
-    private static func search(_ keywords: String) async throws -> Data? {
-        try await request("/api/search/get", searchQuery(keywords))
     }
 
     private static func searchQuery(_ keywords: String) -> KeyValuePairs<String, String?> {

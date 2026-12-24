@@ -1,7 +1,6 @@
 import Foundation
 @testable import YTMCore
 
-/// Deterministic synthetic datasets for `CoreBenchmarks`
 enum BenchFixtures {
     static func homeFeedJSON(shelves: Int, itemsPerShelf: Int) throws -> Data {
         var shelfObjects: [[String: Any]] = []
@@ -185,17 +184,15 @@ enum BenchFixtures {
         return (censored, [donor, donor])
     }
 
-    static func replayDataset(full: Bool = CoreBench.full) throws -> (ReplayStats, ReplayDays) {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
+    static func replayDataset() throws -> (ReplayStats, ReplayDays) {
+        let calendar = gmtCalendar
         var stats = ReplayStats()
-        let months = full ? 36 : 3
-        let playsPerMonth = full ? 80 : 10
-        let recentDays = full ? 90 : 7
-        let playsPerDay = full ? 8 : 2
-        let pool = tracks(count: full ? 320 : 40)
+        let months = CoreBench.full ? 36 : 3
+        let playsPerMonth = CoreBench.full ? 80 : 10
+        let recentDays = CoreBench.full ? 90 : 7
+        let playsPerDay = CoreBench.full ? 8 : 2
+        let pool = tracks(count: CoreBench.full ? 320 : 40)
         var rng = CoreBench.RNG(seed: 0x1234_5678_9ABC_DEF0)
-        // Populate 36 months and recent 90 daily buckets in full mode, smaller sample in smoke mode
         let start = Date(timeIntervalSince1970: 1_704_067_200)
         for monthOffset in 0..<months {
             guard let monthDate = calendar.date(byAdding: .month, value: monthOffset, to: start) else { continue }

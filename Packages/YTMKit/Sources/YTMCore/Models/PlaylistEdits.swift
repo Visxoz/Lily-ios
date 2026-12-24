@@ -1,9 +1,6 @@
-import Foundation
-
 // Edits to the account's own playlists and library, shown on its pages at once. Pure, so the app's optimistic edits
 // and their undoing are tested here.
 
-/// Who can see a playlist.
 public enum PlaylistPrivacy: String, Codable, CaseIterable, Hashable, Sendable {
     case `public` = "PUBLIC"
     case unlisted = "UNLISTED"
@@ -14,7 +11,6 @@ public enum PlaylistPrivacy: String, Codable, CaseIterable, Hashable, Sendable {
 public enum Successor: Equatable, Sendable {
     /// Before this entry.
     case before(String)
-    /// Last.
     case end
 
     /// The entry `YTMusic.moveInPlaylist` takes; nil for last.
@@ -66,11 +62,6 @@ extension Page {
             var remaining = tracks[...]
             for entry in taken where existing.insert(entry.track.setVideoId).inserted {
                 if restored.isEmpty { restored.reserveCapacity(tracks.count + taken.count) }
-                if entry.at < restored.count {
-                    // Keep insertion order for callers supplying positions out of sequence
-                    restored.insert(entry.track, at: max(0, entry.at))
-                    continue
-                }
                 let before = min(entry.at - restored.count, remaining.count)
                 restored.append(contentsOf: remaining.prefix(before))
                 remaining = remaining.dropFirst(before)

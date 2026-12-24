@@ -5,7 +5,7 @@ public enum RepeatMode: String, Codable, CaseIterable, Sendable {
 }
 
 /// Smart shuffle mixes recommended songs in; it is a kind of shuffle, so it goes off with it.
-public enum ShuffleMode: String, Codable, CaseIterable, Sendable {
+public enum ShuffleMode: String, Codable, Sendable {
     case off, on, smart
 }
 
@@ -16,12 +16,12 @@ public enum Normalise: String, Codable, CaseIterable, Sendable {
 }
 
 /// System is Light or Black as the phone's appearance is.
-public enum Look: String, Codable, CaseIterable, Sendable {
+public enum Look: String, Codable, Sendable {
     case dark, light, black, system
 }
 
 /// Moving art: a song's Spotify Canvas, or its album's Apple Music cover.
-public enum AnimatedArt: String, Codable, CaseIterable, Sendable {
+public enum AnimatedArt: String, Codable, Sendable {
     case on, wifi, off
 }
 
@@ -143,7 +143,7 @@ public enum NewReleases: String, Codable, CaseIterable, Sendable {
 }
 
 /// How Library draws its lists, compact and list cutting each preview short too
-public enum LibraryLayout: String, Codable, CaseIterable, Sendable {
+public enum LibraryLayout: String, Codable, Sendable {
     case grid, compact, list
 }
 
@@ -153,7 +153,7 @@ public enum StartTab: String, Codable, CaseIterable, Sendable {
 }
 
 /// Where the screen stays on while music plays, both meaning anywhere in Now Playing
-public enum KeepAwake: String, Codable, CaseIterable, Sendable {
+public enum KeepAwake: String, Codable, Sendable {
     case never, player, lyrics, both
 }
 
@@ -212,7 +212,7 @@ public struct EqualiserPreset: Codable, Equatable, Sendable {
 }
 
 /// What Discord shows next to Listening to on the profile
-public enum DiscordDisplayStyle: String, Codable, CaseIterable, Sendable {
+public enum DiscordDisplayStyle: String, Codable, Sendable {
     case song
     case artist
     case app
@@ -220,7 +220,7 @@ public enum DiscordDisplayStyle: String, Codable, CaseIterable, Sendable {
 }
 
 /// Presence status sent to Discord while Lily is connected
-public enum DiscordStatus: String, Codable, CaseIterable, Sendable {
+public enum DiscordStatus: String, Codable, Sendable {
     case online
     case idle
     case dnd

@@ -1,6 +1,5 @@
 import Foundation
 import Network
-import Synchronization
 
 /// Cast V2 to one device's Default Media Receiver over TLS. `updates` ends when the session does, whoever ends it.
 public actor CastSession {
@@ -46,8 +45,6 @@ public actor CastSession {
     private static let replyWait = Duration.seconds(3)
     private static let closeFlushWait = Duration.milliseconds(200)
     private static let refusals: Set<String> = ["LOAD_FAILED", "LOAD_CANCELLED", "INVALID_REQUEST", "INVALID_PLAYER_STATE"]
-    private static let emptyObjectData = Data("{}".utf8)
-    private static let closePayload = Data(#"{"type":"CLOSE"}"#.utf8)
     private static let unreachable = YTMError(.network, String(localized: "Couldn't reach the Cast device."))
     private static let notLaunched = YTMError(.network, String(localized: "The Cast device didn't open its player."))
 
@@ -239,8 +236,7 @@ public actor CastSession {
         closed = true
         reading?.cancel()
         beating?.cancel()
-        launched?.resume(throwing: Self.unreachable)
-        launched = nil
+        failLaunch(Self.unreachable)
         for done in asked.values { done.resume(returning: nil) }
         asked = [:]
         sink.finish()
@@ -254,15 +250,11 @@ public actor CastSession {
             ))
         }
         if let transport {
-            frames.append(CastMessage.frame(
-                destination: transport,
-                namespace: CastMessage.Namespace.connection,
-                payloadBytes: Self.closePayload
-            ))
+            frames.append(Self.encodeFrame(CastMessage.Namespace.connection, ["type": "CLOSE"], to: transport))
         }
         // Wait briefly for STOP and CLOSE to reach the wire before tearing down TLS
         if !frames.isEmpty {
-            await Self.flushTeardown(frames, on: connection, timeout: Self.closeFlushWait, ignoreCancellation: stoppingApp)
+            await Self.flushTeardown(frames, on: connection, ignoreCancellation: stoppingApp)
         }
         connection.cancel()
     }
@@ -273,64 +265,26 @@ public actor CastSession {
         ignoreCancellation: Bool = false,
         _ send: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
     ) async -> Bool {
-        final class Gate: Sendable {
-            private struct State: Sendable {
-                var result: Bool?
-                var continuation: CheckedContinuation<Bool, Never>?
-            }
-
-            private let state = Mutex(State())
-
-            var currentResult: Bool? { state.withLock(\.result) }
-
-            func finish(completed: Bool) {
-                let continuation = state.withLock { state -> CheckedContinuation<Bool, Never>? in
-                    guard state.result == nil else { return nil }
-                    state.result = completed
-                    let cont = state.continuation
-                    state.continuation = nil
-                    return cont
-                }
-                continuation?.resume(returning: completed)
-            }
-
-            func wait() async -> Bool {
-                await withCheckedContinuation { continuation in
-                    let immediate = state.withLock { state -> Bool? in
-                        if let result = state.result { return result }
-                        state.continuation = continuation
-                        return nil
-                    }
-                    if let immediate {
-                        continuation.resume(returning: immediate)
-                    }
-                }
-            }
-        }
-        let gate = Gate()
+        let race = Race<Bool>()
         // Always enqueue teardown frames before checking cancellation so STOP and CLOSE still leave the queue
-        send { gate.finish(completed: true) }
-        if !ignoreCancellation, Task.isCancelled {
-            gate.finish(completed: false)
-        }
-        if let immediate = gate.currentResult { return immediate }
+        send { race.end(.success(true)) }
         let timer = Task.detached {
             try? await Task.sleep(for: timeout)
-            gate.finish(completed: false)
+            race.end(.success(false))
         }
         defer { timer.cancel() }
         if ignoreCancellation {
-            return await gate.wait()
+            return (try? await race.wait()) ?? false
         }
         return await withTaskCancellationHandler {
-            await gate.wait()
+            (try? await race.wait()) ?? false
         } onCancel: {
-            gate.finish(completed: false)
+            race.end(.success(false))
         }
     }
 
-    private static func flushTeardown(_ frames: [Data], on connection: NWConnection, timeout: Duration, ignoreCancellation: Bool) async {
-        _ = await waitForTeardown(timeout: timeout, ignoreCancellation: ignoreCancellation) { done in
+    private static func flushTeardown(_ frames: [Data], on connection: NWConnection, ignoreCancellation: Bool) async {
+        _ = await waitForTeardown(ignoreCancellation: ignoreCancellation) { done in
             connection.batch {
                 for (index, frame) in frames.enumerated() {
                     let isLast = index == frames.count - 1
@@ -346,7 +300,6 @@ public actor CastSession {
     // MARK: Wire
 
     /// The request's id, nil before the receiver has named its media session
-    @discardableResult
     private func media(_ object: [String: Any]) -> Int? {
         guard !closed, let transport, let mediaSession else { return nil }
         var object = object
@@ -385,7 +338,7 @@ public actor CastSession {
     }
 
     private static func encodeFrame(_ namespace: String, _ object: [String: Any], to destination: String) -> Data {
-        let payload = (try? JSONSerialization.data(withJSONObject: object)) ?? Self.emptyObjectData
+        let payload = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
         return CastMessage.frame(destination: destination, namespace: namespace, payloadBytes: payload)
     }
 

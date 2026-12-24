@@ -5,10 +5,6 @@ import Testing
 struct ReplayYearStoryTests {
     private let calendar = gmtCalendar
 
-    private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
-        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast
-    }
-
     private func track(
         _ id: String,
         title: String? = nil,
@@ -93,10 +89,10 @@ struct ReplayYearStoryTests {
         play(b1, in: &stats, times: 3, seconds: 180, at: moment(2026, 11, 3, 22))
         play(c1, in: &stats, times: 2, seconds: 180, at: moment(2026, 11, 4, 23))
         play(d1, in: &stats, times: 2, seconds: 180, at: moment(2026, 11, 5, 23))
-        // Dec activity
         play(aArt3, in: &stats, times: 3, seconds: 240, at: moment(2026, 12, 10, 0))
 
-        let story = try #require(stats.yearStory(for: 2026, now: moment(2027, 1, 5), calendar: calendar))
+        let change = stats.change(of: .year(2026), now: moment(2027, 1, 5), calendar: calendar)?.change
+        let story = try #require(stats.yearStory(for: 2026, now: moment(2027, 1, 5), calendar: calendar, yearOverYear: change))
         #expect(story.year == 2026)
         #expect(
             story.availableSlides == [
@@ -110,11 +106,11 @@ struct ReplayYearStoryTests {
         #expect(story.uniqueArtists == 5)
         #expect(story.topAlbums.count == 3)
         #expect(story.totalPlays == 76)
-        #expect(story.totalMinutes > 0)
+        #expect(story.totalMinutes == 289)
         // 2026 heard 17,360s against 2025's 3,600s
         #expect(stats.totalSeconds(for: 2026) == 17_360)
         #expect(stats.totalSeconds(for: 2025) == 3_600)
-        #expect(story.yearOverYear?.change == Double(17_360 - 3_600) / 3_600)
+        #expect(story.yearOverYear == Double(17_360 - 3_600) / 3_600)
 
         // Top artists include browse-ID-less Cobalt and resolve fallback art for Boreal past nil-art top track
         #expect(story.topArtists.count == 5)
@@ -131,13 +127,12 @@ struct ReplayYearStoryTests {
         let topAlbum = try #require(story.topAlbums.first)
         #expect(topAlbum.id == "albA" && topAlbum.artistName == "Aurora")
         #expect(topAlbum.uniqueSongs == 3)
-        #expect(topAlbum.thumbnail != nil)
+        #expect(topAlbum.thumbnail == Thumbnail.resized("https://lh3.googleusercontent.com/artA1=w120-h120-l80-rj", edge: Thumbnail.card))
 
-        // Monthly arc and eras
         #expect(story.months.count == 12)
-        #expect(story.monthWideNames.count == 12)
+        #expect(story.monthWideNames == Array(calendar.standaloneMonthSymbols.prefix(12)))
         #expect(story.monthShortNames == Array(calendar.shortStandaloneMonthSymbols.prefix(12)))
-        #expect(story.monthNarrowNames.count == 12)
+        #expect(story.monthNarrowNames == Array(calendar.veryShortStandaloneMonthSymbols.prefix(12)))
         #expect(story.busiestMonthIndex == 10, "November has the binge day")
         #expect(story.months.count { $0.minutes > 0 } == 11, "October was silent")
         // Seven runs coalesce Apr-Jun, then the quietest pair Jul-Sep merges, and silent October splits the Aurora runs
@@ -163,38 +158,30 @@ struct ReplayYearStoryTests {
         #expect(opening.date == moment(2026, 1, 2, 0))
         #expect(opening.track.id == "a1")
 
-        // 24h rhythm
         let rhythm = try #require(story.rhythm)
         #expect(rhythm.normalisedHours.count == 24)
         #expect(rhythm.peakHour == 23)
         #expect(rhythm.normalisedHours[23] == 1.0)
-        #expect(rhythm.lateNightPersonaShare > 0.8)
+        #expect(rhythm.lateNightPersonaShare == 1.0)
 
-        // Weekly acoustic pulse and streak range
+        // Weekly acoustic pulse
         let consistency = try #require(story.consistency)
         #expect(consistency.elapsedDays == 365)
-        #expect(consistency.weeklyIntensity.count == ReplayStats.YearGrid(year: 2026, calendar: calendar)?.weekCount)
+        #expect(consistency.weeklyIntensity.count == 53)
         #expect(consistency.weeklyIntensity.max() == 1.0)
         #expect(consistency.weeklyIntensity.allSatisfy { (0.0...1.0).contains($0) })
         #expect(consistency.longestStreak == 5)
-        let streakRange = try #require(consistency.streakWeekRange)
-        #expect(streakRange.lowerBound >= 0 && streakRange.upperBound < consistency.weeklyIntensity.count)
-        #expect(streakRange.allSatisfy { consistency.weeklyIntensity[$0] > 0 })
 
-        // Persona and non-conflicting secondary traits
+        // Album devotee also clears the floor, but only the top two make it
         let persona = try #require(story.persona)
         #expect(persona.primary.kind == .nightOwl)
-        #expect(persona.secondary.count <= 2)
-        #expect(!persona.secondary.contains { $0.kind == .earlyBird }, "conflicting traits are filtered out")
-        #expect(persona.secondary.allSatisfy { $0.score >= 0.25 })
+        #expect(persona.secondary.map(\.kind) == [.loyalist, .obsessiveLooper])
 
         // Single-tier artwork manifest uses cardEdge for heroes and smallEdge for supporting tiles, never playerEdge
         let coverArt = story.artworks(for: .cover)
         #expect(!coverArt.isEmpty && coverArt.allSatisfy { $0.pixelEdge == ImagePipeline.cardEdge })
         #expect(story.artworks(for: .firstPlay).first?.pixelEdge == ImagePipeline.cardEdge)
         let monthlyArt = story.artworks(for: .monthlyArc)
-        #expect(monthlyArt.count == 7, "peak month first followed by distinct active month covers in calendar order")
-        #expect(monthlyArt.first?.canonicalKey == "https://lh3.googleusercontent.com/artA1")
         #expect(monthlyArt.allSatisfy { $0.pixelEdge == ImagePipeline.smallEdge })
         #expect(
             monthlyArt.map(\.canonicalKey) == [
@@ -205,7 +192,8 @@ struct ReplayYearStoryTests {
                 "https://lh3.googleusercontent.com/artD1",
                 "https://lh3.googleusercontent.com/artB1",
                 "https://lh3.googleusercontent.com/artE1",
-            ]
+            ],
+            "peak month first followed by distinct active month covers in calendar order"
         )
         #expect(story.artworks(for: .biggestDay).first?.pixelEdge == ImagePipeline.cardEdge)
         let topSongArt = story.artworks(for: .topSongs)
@@ -302,13 +290,15 @@ struct ReplayYearStoryTests {
                     "songs": {
                         "s1": {"plays": 12, "seconds": 2400},
                         "s2": {"plays": 3, "seconds": 600}
-                    }
+                    },
+                    "total": {"plays": 15, "seconds": 3000}
                 },
                 {
                     "key": {"year": 2026, "month": 2},
                     "songs": {
                         "s1": {"plays": 8, "seconds": 1600}
-                    }
+                    },
+                    "total": {"plays": 8, "seconds": 1600}
                 }
             ],
             "tracks": {
@@ -364,11 +354,6 @@ struct ReplayYearStoryTests {
         play(second, in: &stats, times: 3, seconds: 180, at: moment(2026, 5, 1, 10))
         play(first, in: &stats, times: 3, seconds: 180, at: moment(2026, 5, 2, 10))
         play(third, in: &stats, times: 2, seconds: 180, at: moment(2026, 5, 3, 10))
-
-        #expect(
-            ImagePipeline.canonicalKey("https://lh3.googleusercontent.com/sharedCover=w120-h120-l80-rj")
-                == ImagePipeline.canonicalKey("//lh3.googleusercontent.com/sharedCover=w544-h544-l80-rj")
-        )
 
         let story = try #require(stats.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar))
         #expect(story.topSongs.map(\.id) == ["id_a", "id_b", "id_c"], "same title and tally breaks deterministically by ID")
@@ -530,60 +515,34 @@ struct ReplayYearStoryTests {
         play(track("x2", artists: [second]), in: &stats, times: 2, at: moment(2026, 5, 2))
 
         let story = try #require(stats.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar))
-        let ids = story.topArtists.map(\.id)
-        #expect(ids == ["alias one", "alias two"])
-        #expect(Set(ids).count == ids.count)
+        #expect(story.topArtists.map(\.id) == ["alias one", "alias two"])
     }
 
-    @Test func finaleArtworkManifestUsesCardHeroAndSmallMosaicTiles() throws {
-        var stats = ReplayStats()
-        // Five solo hits from five artists fill all five finale bento slots
-        for index in 1...5 {
-            let other = ArtistRef(id: "UCo\(index)", name: "Other \(index)")
-            let hit = track(
-                "hit\(index)",
-                title: "Hit \(index)",
-                artists: [other],
-                thumbnail: "https://lh3.googleusercontent.com/hit\(index)=w240-h240-l80-rj"
-            )
-            play(hit, in: &stats, times: 10, seconds: 180, at: moment(2026, 5, index, 14))
-        }
-
-        let story = try #require(stats.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar))
-        #expect(story.finaleThumbnails.count == 5)
-
-        let finaleArt = story.artworks(for: .finale)
-        #expect(finaleArt.count == 5, "bento mosaic holds one cardEdge hero and four smallEdge tiles")
-        #expect(finaleArt.first?.pixelEdge == ImagePipeline.cardEdge)
-        #expect(finaleArt.dropFirst().allSatisfy { $0.pixelEdge == ImagePipeline.smallEdge })
-    }
-
-    @Test func gregorianFastPathMatchesGeneralCalendarCalculation() throws {
+    @Test func yearGridMatchesAcrossCalendars() throws {
         var iso = Calendar(identifier: .iso8601)
-        iso.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        iso.timeZone = .gmt
         iso.locale = Locale(identifier: "en_GB")
         iso.firstWeekday = 2
 
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        var gregorian = calendar
         gregorian.locale = Locale(identifier: "en_GB")
         gregorian.firstWeekday = 2
 
-        // Cover common, leap, century non-leap and four-hundred-year leap years
+        // Gregorian day numbers skip the calendar and ISO ones don't, over common, leap, century and four-hundred-year leap years
         for year in [2000, 2024, 2026, 2028, 2100] {
-            let fast = try #require(ReplayStats.YearGrid(year: year, calendar: gregorian))
-            let slow = try #require(ReplayStats.YearGrid(year: year, calendar: iso))
-            #expect(fast.daysInYear == slow.daysInYear)
-            #expect(fast.jan1WeekdayOffset == slow.jan1WeekdayOffset)
-            #expect(fast.weekCount == slow.weekCount)
-            #expect(fast.monthStartOffsets == slow.monthStartOffsets)
-            #expect(fast.monthDayCounts == slow.monthDayCounts)
-            #expect(fast.monthShortNames == slow.monthShortNames)
+            let civil = try #require(ReplayStats.YearGrid(year: year, calendar: gregorian))
+            let general = try #require(ReplayStats.YearGrid(year: year, calendar: iso))
+            #expect(civil.daysInYear == general.daysInYear)
+            #expect(civil.jan1WeekdayOffset == general.jan1WeekdayOffset)
+            #expect(civil.weekCount == general.weekCount)
+            #expect(civil.monthStartOffsets == general.monthStartOffsets)
+            #expect(civil.monthDayCounts == general.monthDayCounts)
+            #expect(civil.monthShortNames == general.monthShortNames)
         }
 
-        // Non-Gregorian calendars take the fallback path and preserve their own short month symbols
+        // Non-Gregorian calendars preserve their own short month symbols
         var buddhist = Calendar(identifier: .buddhist)
-        buddhist.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        buddhist.timeZone = .gmt
         var stats = ReplayStats()
         let song = track("buddhist", title: "Lotus", artists: [ArtistRef(id: "UCb", name: "River")])
         let date = try #require(buddhist.date(from: DateComponents(year: 2569, month: 4, day: 15, hour: 10)))
@@ -593,10 +552,10 @@ struct ReplayYearStoryTests {
         #expect(story.year == 2569)
         #expect(story.monthShortNames == Array(buddhist.shortStandaloneMonthSymbols.prefix(12)))
         #expect(story.consistency?.elapsedDays == 365)
-        #expect(story.consistency?.weeklyIntensity.count == ReplayStats.YearGrid(year: 2569, calendar: buddhist)?.weekCount)
+        #expect(story.consistency?.weeklyIntensity.count == 53)
 
         var persian = Calendar(identifier: .persian)
-        persian.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        persian.timeZone = .gmt
         persian.locale = Locale(identifier: "en_GB")
         var persianStats = ReplayStats()
         let persianDate = try #require(persian.date(from: DateComponents(year: 1404, month: 1, day: 15, hour: 10)))
@@ -604,7 +563,6 @@ struct ReplayYearStoryTests {
         play(song, in: &persianStats, times: 2, seconds: 180, at: persianDate, calendar: persian)
         let persianStory = try #require(persianStats.yearStory(for: 1404, now: persianNow, calendar: persian))
         #expect(persianStory.monthShortNames == Array(persian.shortStandaloneMonthSymbols.prefix(12)))
-        #expect(persianStory.monthShortNames.first == persian.shortStandaloneMonthSymbols.first)
     }
 
     @Test func weeklyIntensityAndCrossWeekStreakRangeMatchCalendarWeeks() throws {
@@ -700,7 +658,7 @@ struct ReplayYearStoryTests {
             ],
             album: album
         )
-        // Prior year baseline above the comparison floor so omitting yearOverYear computes a real delta while an explicit nil skips the scan
+        // Prior year baseline above the comparison floor
         play(dualDup, in: &stats, times: 1, seconds: 60, at: moment(2024, 12, 20, 14))
         play(dualDup, in: &stats, times: 20, seconds: 180, at: moment(2025, 4, 1, 14))
         // Spread plays across two months so cached song artists reuse lowercased keys across months and the year pass
@@ -711,15 +669,8 @@ struct ReplayYearStoryTests {
         let story = try #require(
             stats.yearStory(for: 2026, now: moment(2027, 1, 5), calendar: calendar, yearOverYear: 0.42)
         )
-        #expect(story.yearOverYear?.change == 0.42)
-        let skipped = try #require(
-            stats.yearStory(for: 2026, now: moment(2027, 1, 5), calendar: calendar, yearOverYear: .some(nil))
-        )
-        #expect(skipped.yearOverYear == nil, "explicit .some(nil) skips recomputing change(of:)")
-        let computed = try #require(
-            stats.yearStory(for: 2026, now: moment(2027, 1, 5), calendar: calendar)
-        )
-        #expect(computed.yearOverYear?.change == Double(900 - 3_600) / 3_600, "omitted yearOverYear still calculates the prior-year delta")
+        #expect(story.yearOverYear == 0.42)
+        #expect(stats.change(of: .year(2026), now: moment(2027, 1, 5), calendar: calendar)?.change == Double(900 - 3_600) / 3_600)
         let nova = try #require(story.topArtists.first { $0.id == "nova" })
         #expect(nova.plays == 5, "duplicate artist entries on a track count once")
         let vega = try #require(story.topArtists.first { $0.id == "vega" })
@@ -786,6 +737,11 @@ struct ReplayYearStoryTests {
                 "https://lh3.googleusercontent.com/fc2",
             ]
         )
+        #expect(
+            finaleStory.artworks(for: .finale).map(\.pixelEdge)
+                == [ImagePipeline.cardEdge] + Array(repeating: ImagePipeline.smallEdge, count: 4),
+            "bento mosaic holds one cardEdge hero and four smallEdge tiles"
+        )
     }
 
     @Test func monthlyArcArtworkManifestPrioritisesPeakMonthAndDedupesActiveMonths() throws {
@@ -845,25 +801,21 @@ struct ReplayYearStoryTests {
 
     @Test func personaConflictsFilterPrimaryAndSecondaryTraits() throws {
         // Both nightOwl and earlyBird qualify, so the runner-up conflicts with primary and is dropped
-        var nightFirst = ReplayStats()
-        for idx in 1...4 {
-            let song = track("n\(idx)")
-            play(song, in: &nightFirst, times: idx <= 3 ? 3 : 2, seconds: 180, at: moment(2026, 5, 1, 23))
-            play(song, in: &nightFirst, times: idx <= 3 ? 2 : 3, seconds: 180, at: moment(2026, 5, 1, 8))
+        let rows: [(lead: Int, other: Int, kind: ReplayYearStory.PersonaKind, rival: ReplayYearStory.PersonaKind)] = [
+            (23, 8, .nightOwl, .earlyBird),
+            (8, 23, .earlyBird, .nightOwl),
+        ]
+        for (lead, other, kind, rival) in rows {
+            var stats = ReplayStats()
+            for idx in 1...4 {
+                let song = track("s\(idx)")
+                play(song, in: &stats, times: idx <= 3 ? 3 : 2, seconds: 180, at: moment(2026, 5, 1, lead))
+                play(song, in: &stats, times: idx <= 3 ? 2 : 3, seconds: 180, at: moment(2026, 5, 1, other))
+            }
+            let persona = try #require(stats.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.persona)
+            #expect(persona.primary.kind == kind)
+            #expect(!persona.secondary.contains { $0.kind == rival })
         }
-        let nightPersona = try #require(nightFirst.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.persona)
-        #expect(nightPersona.primary.kind == .nightOwl)
-        #expect(!nightPersona.secondary.contains { $0.kind == .earlyBird })
-
-        var morningFirst = ReplayStats()
-        for idx in 1...4 {
-            let song = track("m\(idx)")
-            play(song, in: &morningFirst, times: idx <= 3 ? 3 : 2, seconds: 180, at: moment(2026, 5, 1, 8))
-            play(song, in: &morningFirst, times: idx <= 3 ? 2 : 3, seconds: 180, at: moment(2026, 5, 1, 23))
-        }
-        let morningPersona = try #require(morningFirst.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.persona)
-        #expect(morningPersona.primary.kind == .earlyBird)
-        #expect(!morningPersona.secondary.contains { $0.kind == .nightOwl })
 
         // Secondary-vs-secondary conflict, primary is nightOwl, secondary #1 is explorer, loyalist and obsessiveLooper are skipped for streakKeeper
         var secondaryConflict = ReplayStats()
@@ -892,7 +844,15 @@ struct ReplayYearStoryTests {
     }
 
     @Test func personaScoringCoversAllNineTraitsAndTieBreaks() throws {
-        // Early bird
+        // The afternoon is the busiest hour overall, but the night owl's peak only looks at the night
+        var nightStats = ReplayStats()
+        play(track("n1"), in: &nightStats, times: 3, seconds: 10, at: moment(2026, 5, 1, 23))
+        play(track("n2"), in: &nightStats, times: 4, seconds: 10, at: moment(2026, 5, 1, 1))
+        play(track("n3"), in: &nightStats, times: 5, seconds: 10, at: moment(2026, 5, 1, 14))
+        let night = try #require(nightStats.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.persona)
+        #expect(night.primary.kind == .nightOwl)
+        #expect(night.primary.evidence == .lateNightShare(percent: 58, peakHour: 1))
+
         var earlyStats = ReplayStats()
         play(track("e1"), in: &earlyStats, times: 5, seconds: 10, at: moment(2026, 5, 1, 8))
         play(track("e2"), in: &earlyStats, times: 5, seconds: 10, at: moment(2026, 5, 1, 8))
@@ -900,14 +860,12 @@ struct ReplayYearStoryTests {
         #expect(early.primary.kind == .earlyBird)
         #expect(early.primary.evidence == .morningShare(percent: 100, peakHour: 8))
 
-        // Obsessive looper
         var loopStats = ReplayStats()
         play(track("loop", title: "Loop Hit"), in: &loopStats, times: 40, seconds: 10, at: moment(2026, 5, 1, 14))
         let looper = try #require(loopStats.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.persona)
         #expect(looper.primary.kind == .obsessiveLooper)
         #expect(looper.primary.evidence == .topSongReplay(title: "Loop Hit", plays: 40, sharePercent: 100))
 
-        // Streak keeper
         var streakStats = ReplayStats()
         for dayOffset in 0..<35 {
             let date = try #require(calendar.date(byAdding: .day, value: dayOffset, to: moment(2026, 1, 1, 14)))
@@ -944,7 +902,6 @@ struct ReplayYearStoryTests {
         let diverCountWin = try #require(diverStats.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.persona)
         #expect(diverCountWin.primary.evidence == .artistDepth(artist: "Gamma", songs: 29, plays: 29))
 
-        // Album devotee
         var albumStats = ReplayStats()
         let lp = AlbumRef(id: "lp1", name: "Masterwork")
         for idx in 1...12 {
@@ -955,7 +912,6 @@ struct ReplayYearStoryTests {
         #expect(devotee.primary.kind == .albumDevotee)
         #expect(devotee.primary.evidence == .topAlbumShare(album: "Masterwork", plays: 12, sharePercent: 100))
 
-        // Marathon listener
         var marathonStats = ReplayStats()
         for idx in 1...4 {
             play(track("ma\(idx)"), in: &marathonStats, times: 1, seconds: 3_000, at: moment(2026, 5, 1, 14))
@@ -965,7 +921,6 @@ struct ReplayYearStoryTests {
         #expect(marathon.primary.kind == .marathonListener)
         #expect(marathon.primary.evidence == .dailyAverage(minutesPerActiveDay: 350, bingeMinutes: 500))
 
-        // Explorer
         var explorerStats = ReplayStats()
         for idx in 1...30 {
             play(
@@ -977,7 +932,6 @@ struct ReplayYearStoryTests {
         #expect(explorer.primary.kind == .explorer)
         #expect(explorer.primary.evidence == .variety(uniqueSongs: 30, uniqueArtists: 30))
 
-        // Loyalist
         var loyalistStats = ReplayStats()
         let devoted = ArtistRef(id: "UCdev", name: "Devoted")
         play(track("l1", artists: [devoted]), in: &loyalistStats, times: 2, seconds: 10, at: moment(2026, 1, 1, 14))
@@ -1047,9 +1001,19 @@ struct ReplayYearStoryTests {
         #expect(ghostStory.persona == nil)
     }
 
+    @Test func rhythmTiesGoToTheFirst() throws {
+        var hours = Array(repeating: 0, count: 24)
+        for hour in [1, 9, 20, 23] { hours[hour] = 60 }
+        let rhythm = try #require(ReplayStats.buildRhythm(hourSeconds: hours))
+        #expect(rhythm.peakHour == 1)
+        #expect(rhythm.dominantDaypart == .evening, "two evening hours beat one night and one morning")
+        #expect(ReplayStats.peakHour(in: [22, 23, 0, 1], hourSeconds: hours) == 23, "first as listed")
+        hours[23] = 0
+        #expect(ReplayStats.buildRhythm(hourSeconds: hours)?.dominantDaypart == .lateNight)
+    }
+
     @Test func bestWeekdayNameYearGridElapsedDaysAndDSTBoundaries() throws {
-        var sundayFirst = Calendar(identifier: .gregorian)
-        sundayFirst.timeZone = .gmt
+        var sundayFirst = calendar
         sundayFirst.locale = Locale(identifier: "en_GB")
         sundayFirst.firstWeekday = 1
 

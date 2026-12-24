@@ -211,7 +211,6 @@ public struct ReplayStats: Codable, Sendable {
     }
 
     /// Saves validated artist portraits and enforces the cache cap, false when nothing changed
-    @discardableResult
     mutating func storeArtistThumbnails(_ entries: [String: String]) -> Bool {
         let updates = newArtistThumbnails(entries)
         guard !updates.isEmpty else { return false }
@@ -230,7 +229,6 @@ public struct ReplayStats: Codable, Sendable {
     }
 
     private mutating func trimArtistThumbnails(keeping fresh: Set<String>) {
-        guard artistThumbnails.count > Self.artistThumbnailLimit else { return }
         var playsByArtist: [String: Int] = [:]
         playsByArtist.reserveCapacity(artistThumbnails.count)
         let songPlays = playsByID()
@@ -348,19 +346,7 @@ public struct ReplayStats: Codable, Sendable {
             minutes: Self.minutes(total.seconds),
             plays: total.plays,
             songs: top.compactMap { tracks[$0.item.id]?.track(id: $0.item.id) },
-            artists: Self.top(
-                artists.values.lazy.compactMap { $0.artist.id != nil ? Ranked(item: $0.artist, tally: $0.tally) : nil },
-                count,
-                name: \.name
-            ).compactMap { ranked in
-                ranked.item.id.map {
-                    Card(
-                        kind: .artist, id: $0, title: ranked.item.name,
-                        subtitle: Formatting.plays(ranked.tally.plays),
-                        thumbnail: artistThumbnails[$0]
-                    )
-                }
-            },
+            artists: artistCards(artists, top: count),
             albums: Self.top(albums.values, count) { $0.album?.name ?? "" }.compactMap { ranked in
                 ranked.item.album.map { album in
                     Card(
@@ -373,13 +359,30 @@ public struct ReplayStats: Codable, Sendable {
         )
     }
 
+    /// Those with no ID anywhere left out, as they open no page
+    func artistCards(_ artists: [String: ArtistEntry], top count: Int) -> [Card] {
+        Self.top(
+            artists.values.lazy.compactMap { $0.artist.id != nil ? Ranked(item: $0.artist, tally: $0.tally) : nil },
+            count,
+            name: \.name
+        ).compactMap { ranked in
+            ranked.item.id.map {
+                Card(
+                    kind: .artist, id: $0, title: ranked.item.name,
+                    subtitle: Formatting.plays(ranked.tally.plays),
+                    thumbnail: artistThumbnails[$0]
+                )
+            }
+        }
+    }
+
     /// Folds one song's artists by lowercased name, picking the strongest song's channel ID deterministically
     static func addArtists(of song: Song, songId: String, tally: Tally, to artists: inout [String: ArtistEntry]) {
         let rank = SongRank(tally: tally, id: songId)
         uniqueArtists(of: song).forEach { key, artist in
             if let index = artists.index(forKey: key) {
                 artists.values[index].tally += tally
-                if artist.id != nil, artists.values[index].bestChannelSong.map({ rank.beats($0) }) ?? true {
+                if artist.id != nil, rank.beats(artists.values[index].bestChannelSong) {
                     artists.values[index].artist = artist
                     artists.values[index].bestChannelSong = rank
                 }
@@ -403,8 +406,8 @@ public struct ReplayStats: Codable, Sendable {
     }
 
     /// Those with no ID anywhere left out, as they open no page
-    func topArtists(_ songs: [String: Tally], _ count: Int) -> [Ranked<ArtistRef>] {
-        Self.top(artists(songs).values.lazy.filter { $0.item.id != nil }, count, name: \.name)
+    func topArtist(_ songs: [String: Tally]) -> ArtistRef? {
+        Self.top(artists(songs).values.lazy.filter { $0.item.id != nil }, 1, name: \.name).first?.item
     }
 
     /// Seven, the calendar's first weekday first, from the days kept in each month
@@ -484,14 +487,14 @@ public struct ReplayStats: Codable, Sendable {
     func topArtistRun(now: Date, calendar: Calendar) -> (name: String, months: Int)? {
         let current = ReplayMonth(now, calendar: calendar)
         guard let newest = months.first, newest.key == current || Self.month(after: newest.key, calendar: calendar) == current,
-              let top = topArtists(newest.songs, 1).first?.item
+              let top = topArtist(newest.songs)
         else { return nil }
         // By name as `artists` groups, so songs under two channel IDs stay one artist
         let name = top.name.lowercased()
         var run = 1
         for (newer, older) in zip(months, months.dropFirst()) {
             guard Self.month(after: older.key, calendar: calendar) == newer.key,
-                  topArtists(older.songs, 1).first?.item.name.lowercased() == name
+                  topArtist(older.songs)?.name.lowercased() == name
             else { break }
             run += 1
         }
@@ -725,13 +728,12 @@ package struct ReplayRecent: Codable, Sendable {
 
 // Apart, so the memberwise init stays
 extension ReplayStats.Month {
-    /// Older files lack totals, so the songs are summed
     init(from decoder: any Decoder) throws {
         let file = try decoder.container(keyedBy: CodingKeys.self)
-        let songs = try file.decode([String: ReplayStats.Tally].self, forKey: .songs)
-        let total = try file.decodeIfPresent(ReplayStats.Tally.self, forKey: .total)
         self.init(
-            key: try file.decode(ReplayMonth.self, forKey: .key), songs: songs, total: total ?? songs.values.reduce(into: ReplayStats.Tally()) { $0 += $1 },
+            key: try file.decode(ReplayMonth.self, forKey: .key),
+            songs: try file.decode([String: ReplayStats.Tally].self, forKey: .songs),
+            total: try file.decode(ReplayStats.Tally.self, forKey: .total),
             days: try file.decodeIfPresent([Int].self, forKey: .days)?.map(ReplayStats.Tally.bounded) ?? [],
             hours: try file.decodeIfPresent([Int].self, forKey: .hours)?.map(ReplayStats.Tally.bounded) ?? []
         )

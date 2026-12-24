@@ -30,7 +30,7 @@ struct ReplayStatsTests {
     }
 
     @Test func mostPlayedRanksByPlaysAndIDAndFillsGapsInOldFiles() throws {
-        let json = #"{"months":[{"key":{"year":2026,"month":11},"songs":{"missing":{"plays":99,"seconds":60},"a":{"plays":2,"seconds":1},"b":{"plays":2,"seconds":600},"c":{"plays":1,"seconds":60}}}],"tracks":{"a":{"title":"Last"},"b":{"title":"First"},"c":{"title":"Other"}}}"#
+        let json = #"{"months":[{"key":{"year":2026,"month":11},"songs":{"missing":{"plays":99,"seconds":60},"a":{"plays":2,"seconds":1},"b":{"plays":2,"seconds":600},"c":{"plays":1,"seconds":60}},"total":{"plays":104,"seconds":721}}],"tracks":{"a":{"title":"Last"},"b":{"title":"First"},"c":{"title":"Other"}}}"#
         var stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
         play(song("c"), &stats, times: 2, in: day(2026, 12))
         #expect(stats.mostPlayed(top: 0).isEmpty)
@@ -124,12 +124,9 @@ struct ReplayStatsTests {
     }
 
     @Test func aFileMissingFieldsStillReads() throws {
-        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 2, "seconds": 120}, "b": {"plays": 1, "seconds": 60}}}], "tracks": {"a": {"title": "Song a"}}}"#
+        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 2, "seconds": 120}, "b": {"plays": 1, "seconds": 60}}, "total": {"plays": 3, "seconds": 180}}], "tracks": {"a": {"title": "Song a"}}}"#
         let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
-        let summary = stats.summary(of: .allTime, top: 5)
-        #expect(summary.plays == 3, "a month without its total sums its songs")
-        #expect(summary.minutes == 3)
-        #expect(summary.songs == [Track(id: "a", title: "Song a")], "a song kept by its title alone, one with none left out")
+        #expect(stats.summary(of: .allTime, top: 5).songs == [Track(id: "a", title: "Song a")], "a song kept by its title alone, one with none left out")
     }
 
     @Test func aSongKeepsWhatItsRowNeeds() throws {
@@ -144,10 +141,6 @@ struct ReplayStatsTests {
         let saved = try JSONDecoder().decode(ReplayStats.self, from: data)
         #expect(saved.summary(of: .allTime, top: 5).songs.first(where: { $0.id == "v" }) == video)
         #expect(!String(decoding: data, as: UTF8.self).contains("false"), "flags saved only when true")
-    }
-
-    private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
-        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast
     }
 
     @Test func keepsTimeByDayAndHour() throws {
@@ -168,7 +161,7 @@ struct ReplayStatsTests {
     }
 
     @Test func aFileFromBeforeDaysWereKeptHasNone() throws {
-        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 1, "seconds": 600}}}], "tracks": {"a": {"title": "Song a"}}}"#
+        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 1, "seconds": 600}}, "total": {"plays": 1, "seconds": 600}}], "tracks": {"a": {"title": "Song a"}}}"#
         let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
         #expect(stats.minutesByDay(of: ReplayMonth(year: 2026, month: 11)).isEmpty)
         #expect(stats.minutesByHour(of: .allTime) == Array(repeating: 0, count: 24))

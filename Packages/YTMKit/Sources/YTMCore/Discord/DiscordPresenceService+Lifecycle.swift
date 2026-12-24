@@ -1,5 +1,11 @@
 import Foundation
-import os
+
+extension Optional {
+    mutating func cancelAndClear<Success: Sendable, Failure: Error>() where Wrapped == Task<Success, Failure> {
+        self?.cancel()
+        self = nil
+    }
+}
 
 extension DiscordPresenceService {
     var wantsSettingsConnection: Bool {
@@ -8,10 +14,6 @@ extension DiscordPresenceService {
 
     var needsActiveConnection: Bool {
         latestPreferences.enabled && (desiredActivity != nil || wantsSettingsConnection)
-    }
-
-    var hasActiveGateway: Bool {
-        activeSocket != nil || gatewayTask != nil
     }
 
     /// A give-up that network recovery or a new track may lift
@@ -33,8 +35,7 @@ extension DiscordPresenceService {
     }
 
     func updatePauseGraceTimer() {
-        pauseGraceTask?.cancel()
-        pauseGraceTask = nil
+        pauseGraceTask.cancelAndClear()
         guard isEligiblePausedTrack else {
             pausedSince = nil
             pauseGraceExpired = false
@@ -66,34 +67,25 @@ extension DiscordPresenceService {
 
     func waitForBackgroundPauseFlush(maxWait: Duration? = nil) async {
         updatePauseGraceTimer()
-        let isActiveSession = hasActiveGateway || connectionState == .connected || connectionState == .connecting
+        let isActiveSession = gatewayTask != nil || connectionState == .connected || connectionState == .connecting
         guard session != nil, isActiveSession, latestTrack?.isPlaying != true else { return }
         let grace = remainingPauseGrace()
         let waitDuration = maxWait.map { min(grace, max(.zero, $0)) } ?? grace
-        let shouldFlushNow = !latestPreferences.enabled || !latestPreferences.showWhenPaused
-            || pauseGraceExpired || !isEligiblePausedTrack || waitDuration <= .zero
-        if shouldFlushNow {
+        if pauseGraceExpired || !isEligiblePausedTrack || waitDuration <= .zero {
             if waitDuration <= .zero, isEligiblePausedTrack { pauseGraceExpired = true }
-            debounceTask?.cancel()
-            debounceTask = nil
-            pauseGraceTask?.cancel()
-            pauseGraceTask = nil
+            debounceTask.cancelAndClear()
+            pauseGraceTask.cancelAndClear()
             await flushDisconnectNow()
             return
         }
         // Background wait owns expiry here so a duplicate grace timer can't race it
-        pauseGraceTask?.cancel()
-        pauseGraceTask = nil
+        pauseGraceTask.cancelAndClear()
         backgroundWaitTask?.cancel()
         let waitTask = Task<Void, Never> {
             try? await Task.sleep(for: waitDuration)
         }
         backgroundWaitTask = waitTask
-        await withTaskCancellationHandler {
-            await waitTask.value
-        } onCancel: {
-            waitTask.cancel()
-        }
+        await awaitTask(waitTask)
         if backgroundWaitTask == waitTask {
             backgroundWaitTask = nil
         }
@@ -101,8 +93,7 @@ extension DiscordPresenceService {
             return
         }
         pauseGraceExpired = true
-        debounceTask?.cancel()
-        debounceTask = nil
+        debounceTask.cancelAndClear()
         await flushDisconnectNow()
     }
 
@@ -124,11 +115,8 @@ extension DiscordPresenceService {
     }
 
     func disconnectForInactive() async {
-        if hasActiveGateway || connectionState == .connected || connectionState == .connecting {
+        if gatewayTask != nil || connectionState != .idle {
             await flushDisconnectNow()
-        } else if connectionState != .idle {
-            disconnectGateway()
-            setState(.idle)
         }
     }
 
@@ -136,7 +124,7 @@ extension DiscordPresenceService {
         let myGen = generation
         await disconnectClearingPresence()
         guard generation == myGen, session != nil else { return }
-        if needsActiveConnection, !gaveUp, gatewayTask == nil {
+        if needsActiveConnection, !gaveUp {
             startGateway()
         }
     }
@@ -196,19 +184,14 @@ extension DiscordPresenceService {
         sendingPresenceSocketID = nil
         quickResumeFailures = 0
         // Normal closure invalidates the gateway session, so the next connect starts with Identify
-        resumeState = nil
-        lastSequence = nil
+        clearResumeState()
         lastSentActivity = nil
         lastSentStatus = nil
         heartbeatInterval = nil
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
-        backoffSleepTask?.cancel()
-        backoffSleepTask = nil
-        rateLimitSleepTask?.cancel()
-        rateLimitSleepTask = nil
-        gatewayTask?.cancel()
-        gatewayTask = nil
+        heartbeatTask.cancelAndClear()
+        backoffSleepTask.cancelAndClear()
+        rateLimitSleepTask.cancelAndClear()
+        gatewayTask.cancelAndClear()
         activeSocket?.close(code: 1000)
         activeSocket = nil
         activeSocketID &+= 1
@@ -216,21 +199,14 @@ extension DiscordPresenceService {
     }
 
     func resetGatewayState() {
-        resumeState = nil
-        lastSequence = nil
-        heartbeatInterval = nil
-        awaitingAck = false
         resetFailureState()
-        quickResumeFailures = 0
         rateLimitedUntil = nil
         pausedSince = nil
         pauseGraceExpired = false
         rejectedGatewayToken = nil
         replacementGatewayToken = nil
         // Keys and a refusal belong to the account that asked, so a new sign-in starts afresh
-        cancelArtworkLookup()
         assetCache = DiscordAssetCache()
-        assetCacheLoaded = false
         removePersistedAssetCache()
     }
 
@@ -258,25 +234,13 @@ extension DiscordPresenceService {
     }
 
     func cancelAuxTasks() {
-        debounceTask?.cancel()
-        debounceTask = nil
-        sendTask?.cancel()
-        sendTask = nil
-        pauseGraceTask?.cancel()
-        pauseGraceTask = nil
-        idleTask?.cancel()
-        idleTask = nil
-        settingsTask?.cancel()
-        settingsTask = nil
-        retryTask?.cancel()
-        retryTask = nil
-        backgroundWaitTask?.cancel()
-        backgroundWaitTask = nil
-    }
-
-    func cancelAllTasks() {
-        cancelAuxTasks()
-        disconnectGateway()
+        debounceTask.cancelAndClear()
+        sendTask.cancelAndClear()
+        pauseGraceTask.cancelAndClear()
+        idleTask.cancelAndClear()
+        settingsTask.cancelAndClear()
+        retryTask.cancelAndClear()
+        backgroundWaitTask.cancelAndClear()
     }
 
     /// Runs NWPathMonitor only while recovering or waiting offline so healthy sessions avoid path wakeups
@@ -284,7 +248,7 @@ extension DiscordPresenceService {
         guard !isWatchingNetwork else { return }
         isWatchingNetwork = true
         networkWatcher.start { [weak self] in
-            Task { [weak self] in await self?.handleNetworkAvailable() }
+            Task { await self?.handleNetworkAvailable() }
         }
     }
 
@@ -298,7 +262,7 @@ extension DiscordPresenceService {
         if canRecoverFromGiveUp {
             resetFailureState()
             clearResumeState()
-            if gatewayTask == nil { startGateway() }
+            startGateway()
             return
         }
         wakeBackoff()

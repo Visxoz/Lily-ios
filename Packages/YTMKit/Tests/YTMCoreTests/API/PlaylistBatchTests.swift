@@ -24,16 +24,12 @@ import Testing
     }
 
     private func step(_ page: Page, _ entries: [(song: String, entry: String?)], next: String?) throws -> Page {
-        guard case .tracks(let token, var seen, let fetched, let followed)? = page.more else {
+        guard case .tracks(_, var seen, _, _)? = page.more else {
             Issue.record("the page had no step left")
             return page
         }
-        let before = seen.count
         let batch = Renderers.playlistRows(try rows(entries), seen: &seen)
-        return Renderers.addingBatch(
-            (batch.tracks, batch.fetched, next), to: page, followed: followed.union([token]), seen: seen,
-            newEntries: seen.count > before, fetched: fetched
-        )
+        return Renderers.addingBatch((batch.tracks, batch.fetched, next), to: page, seen: seen)
     }
 
     @Test func dropsRepeatedEntriesButNotSongsListedTwiceCountingThem() throws {

@@ -48,8 +48,8 @@ import Testing
     }
 
     @Test func nonsenseLengthsAreNone() {
-        #expect(rows("Title,Artist,Duration (ms)\nA,B,inf\nC,D,1e30\nE,F,nan\n").allSatisfy { $0.duration == nil })
-        #expect(rows("Title,Artist,Length\nA,B,999999999999999999:00\n").first?.duration == nil)
+        #expect(rows("Title,Artist,Duration (ms)\nA,B,inf\nC,D,1e30\nE,F,nan\n").map(\.duration) == [nil, nil, nil])
+        #expect(rows("Title,Artist,Length\nA,B,999999999999999999:00\n").map(\.duration) == [nil])
     }
 
     @Test func withoutAKnownHeaderNothingIsRead() {

@@ -30,6 +30,8 @@ import Testing
         settings.playCountsAfter = 60
         settings.scrobblePercent = 75
         settings.lastFMLove = true
+        settings.contentLanguage = "ja"
+        settings.contentRegion = "JP"
         settings.equaliserPresets = [EqualiserPreset(name: "Mine", gains: Array(repeating: 2, count: 10))]
         let preferences = settings
         settings.muted = true
@@ -145,14 +147,18 @@ import Testing
         phone.speed = 1.2
         phone.meteredQuality = .low
         phone.radioMaxMinutes = 8
+        phone.contentLanguage = "ja"
+        phone.contentRegion = "JP"
         phone.blockedArtists = [ArtistRef(id: "UC1", name: "Currents")]
         phone.equaliserPresets = [EqualiserPreset(name: "Mine", gains: Array(repeating: 2, count: 10))]
-        // As Lily for Windows writes it, most keys in its own spelling
-        let windows = file(#"{"look": "dark", "quality": "normal", "speed": 7, "radio_max_minutes": 5, "blocked_artists": [], "block_ai": true}"#)
+        // As Lily for Windows writes it, most keys in its own spelling, with codes YouTube refuses
+        let windows = file(#"{"look": "dark", "quality": "normal", "speed": 7, "radio_max_minutes": 5, "blocked_artists": [], "block_ai": true, "contentLanguage": "zz", "contentRegion": "AD"}"#)
         var expected = phone
         expected.look = .dark
         expected.quality = .normal
         #expect(phone.restoring(try SettingsBackup.settings(from: windows, over: phone)) == expected)
+        let without = try SettingsBackup.settings(from: SettingsBackup.data(of: Settings()), over: phone)
+        #expect(without.contentLanguage == "ja" && without.contentRegion == "JP", "a backup without them keeps the phone's")
     }
 
     @Test func hugeNumbersCantBreakTheApp() throws {
@@ -187,21 +193,6 @@ import Testing
                 try SettingsBackup.settings(from: file(settings), over: Settings())
             }
         }
-    }
-
-    @Test func carriesContentLocaleThroughBackup() throws {
-        var settings = Settings()
-        settings.contentLanguage = "ja"
-        settings.contentRegion = "JP"
-        let exported = try roundTrip(settings)
-        #expect(exported.contentLanguage == "ja" && exported.contentRegion == "JP")
-        let restored = Settings().restoring(exported)
-        #expect(restored.contentLanguage == "ja" && restored.contentRegion == "JP")
-
-        let older = try SettingsBackup.settings(from: SettingsBackup.data(of: Settings()), over: settings)
-        #expect(older.contentLanguage == "ja" && older.contentRegion == "JP", "a backup without them keeps the phone's")
-        let invalid = try SettingsBackup.settings(from: file(#"{"contentLanguage": "zz", "contentRegion": "AD"}"#), over: settings)
-        #expect(invalid.contentLanguage == "ja" && invalid.contentRegion == "JP", "codes YouTube refuses are skipped")
     }
 }
 

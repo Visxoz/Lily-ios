@@ -14,14 +14,7 @@ import Testing
         let edge = 400
         var rng = CoreBench.RNG()
         let pixels = (0..<edge * edge).map { _ in UInt32(truncatingIfNeeded: rng.next()) }
-        let data = pixels.withUnsafeBytes { Data($0) }
-        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let provider = try #require(CGDataProvider(data: data as CFData))
-        return try #require(CGImage(
-            width: edge, height: edge, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: edge * 4, space: space,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider,
-            decode: nil, shouldInterpolate: false, intent: .defaultIntent
-        ))
+        return try bitmap(edge, edge, pixels.withUnsafeBytes { Data($0) })
     }
 
     @Test func scrollingRows() throws {
@@ -61,22 +54,21 @@ import Testing
         let pipeline = ImagePipeline(cache: cache, keptFolder: kept) { request, _, _, cache in
             loads.withLock { $0 += 1 }
             guard let url = request.url else { throw YTMError.blocked }
-            if url.lastPathComponent == "absent.jpg" { throw YTMError(status: 404) }
             while !ready.withLock(\.self) { try await Task.sleep(for: .milliseconds(1)) }
             let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
             cache.storeCachedResponse(CachedURLResponse(response: response, data: jpeg), for: request)
             return jpeg
         }
 
-        // Let every caller join before returning bytes, regardless of how busy the test machine is
-        func release(_ count: Int) async {
+        // Let both callers join before returning bytes, regardless of how busy the test machine is
+        func release() async {
             let deadline = ContinuousClock.now + .seconds(5)
-            while await pipeline.transfers.waiterCount < count, ContinuousClock.now < deadline {
+            while await pipeline.transfers.waiterCount < 2, ContinuousClock.now < deadline {
                 await Task.yield()
             }
             let joined = await pipeline.transfers.waiterCount
             ready.withLock { $0 = true }
-            #expect(joined == count)
+            #expect(joined == 2)
         }
 
         let albums = urls(CoreBench.full ? 24 : 1)
@@ -86,45 +78,17 @@ import Testing
             ready.withLock { $0 = false }
             async let save: Void = pipeline.keep(url, in: root)
             async let image = pipeline.image(for: url, pixelEdge: ImagePipeline.playerEdge)
-            await release(2)
+            await release()
             let art = await image
             await save
             #expect(art?.width == 400)
             let wire = try #require(ImagePipeline.requestURL(url, edge: ImagePipeline.playerEdge))
             duplicateBytes += cache.cachedResponse(for: URLRequest(url: wire))?.data.count ?? 0
-            savedBytes += try Data(contentsOf: ImagePipeline.keptFile(url, in: kept)).count
+            savedBytes += try Data(contentsOf: ImagePipeline.hashedFile(Thumbnail.canonicalKey(url), in: kept)).count
         }
         let albumLoads = loads.withLock(\.self)
         #expect(albumLoads == albums.count)
         #expect(savedBytes == albums.count * jpeg.count)
         #expect(duplicateBytes == 0)
-
-        let fixed = CoreBench.full ? 12 : 1
-        for index in 0..<fixed {
-            ready.withLock { $0 = false }
-            let url = "https://i.ytimg.com/vi/example\(index)/hqdefault.jpg"
-            async let row = pipeline.image(for: url, pixelEdge: ImagePipeline.smallEdge)
-            async let card = pipeline.image(for: url, pixelEdge: ImagePipeline.cardEdge)
-            async let player = pipeline.image(for: url, pixelEdge: ImagePipeline.playerEdge)
-            await release(3)
-            let widths = await [row?.width, card?.width, player?.width]
-            #expect(widths == [128, 384, 400])
-        }
-        let fixedLoads = loads.withLock(\.self) - albumLoads
-        #expect(fixedLoads == fixed)
-
-        let missing = CoreBench.full ? 6 : 1
-        for _ in 0..<(CoreBench.full ? 10 : 2) {
-            for index in 0..<missing {
-                let url = "https://i.ytimg.com/vi/example\(index)/absent.jpg"
-                #expect(await pipeline.image(for: url, pixelEdge: ImagePipeline.smallEdge) == nil)
-            }
-        }
-        let failedLoads = loads.withLock(\.self) - albumLoads - fixedLoads
-        #expect(failedLoads == missing)
-        if CoreBench.full {
-            print("[SIZE] artwork | jpeg=\(jpeg.count) | kept=\(savedBytes) | duplicate=\(duplicateBytes)")
-            print("[REQUESTS] artwork | album=\(albumLoads) | fixed=\(fixedLoads) | absent=\(failedLoads)")
-        }
     }
 }

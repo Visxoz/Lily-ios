@@ -60,13 +60,7 @@ extension YTMusic {
     public func isSessionValid() async -> Bool? {
         guard await auth.isSignedIn else { return nil }
         return await Self.sessionValidity {
-            try await innerTube.post(
-                "account/account_menu",
-                body: [:],
-                authenticated: true,
-                watchesSession: false,
-                fieldMask: Account.sessionFieldMask
-            )
+            try await innerTube.post("account/account_menu", watchesSession: false, fieldMask: Account.sessionFieldMask)
         }
     }
 

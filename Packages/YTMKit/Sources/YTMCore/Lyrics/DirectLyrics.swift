@@ -1,5 +1,3 @@
-import Foundation
-
 /// Artwork and playlist edits change between screens, only the recording matters here
 struct LyricsRecording: Hashable, Sendable {
     let id: String

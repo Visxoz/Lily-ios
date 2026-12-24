@@ -5,13 +5,13 @@ import Testing
 struct ReplayImportTests {
     private let calendar = gmtCalendar
 
-    private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
-        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast
-    }
-
     private func spotify(_ title: String?, ms: Int, ending ts: String) -> String {
         let name = title.map { "\"\($0)\"" } ?? "null"
         return #"{"ts": "\#(ts)", "ms_played": \#(ms), "master_metadata_track_name": \#(name), "master_metadata_album_artist_name": "Band", "master_metadata_album_album_name": "Record"}"#
+    }
+
+    private func takeout(_ title: String, at time: String) -> String {
+        #"{"header": "YouTube Music", "title": "\#(title)", "titleUrl": "https://music.youtube.com/watch?v=abc", "subtitles": [{"name": "Band"}], "time": "\#(time)"}"#
     }
 
     private func history(_ entries: [String]) -> ListeningHistory {
@@ -53,9 +53,7 @@ struct ReplayImportTests {
     }
 
     @Test func takeoutsWordingIsCutInAnyLanguage() {
-        let entries = ["Vous avez regardé Song", "Vous avez regardé Other"].map { title in
-            #"{"header": "YouTube Music", "title": "\#(title)", "titleUrl": "https://music.youtube.com/watch?v=abc", "subtitles": [{"name": "Band"}], "time": "2026-11-10T12:00:00Z"}"#
-        }
+        let entries = ["Vous avez regardé Song", "Vous avez regardé Other"].map { takeout($0, at: "2026-11-10T12:00:00Z") }
         #expect(history(entries).songs.map(\.title) == ["Song", "Other"])
         let german = ListeningHistory.wording(["Song angesehen", "Other angesehen"])
         #expect(german.prefix == 0 && german.suffix == 10)
@@ -67,9 +65,7 @@ struct ReplayImportTests {
 
     @Test func takeoutsUnmatchedPlaysTakeTheFoundSongsAverage() {
         var stats = ReplayStats()
-        let entries = ["A", "B"].map { title in
-            #"{"header": "YouTube Music", "title": "Watched \#(title)", "titleUrl": "https://music.youtube.com/watch?v=abc", "subtitles": [{"name": "Band"}], "time": "2026-11-10T12:00:00.250Z"}"#
-        }
+        let entries = ["A", "B"].map { takeout("Watched \($0)", at: "2026-11-10T12:00:00.250Z") }
         let read = history(entries)
         let a = read.songs.first { $0.title == "A" }
         let added = stats.add(read, songs: a.map { [$0: Track(id: "a", title: "A", duration: 240)] } ?? [:], calendar: calendar)
@@ -111,9 +107,7 @@ struct ReplayImportTests {
     @Test func lilysOwnPlaysAreLeftOutOfHistoriesHoldingThem() {
         var stats = ReplayStats()
         stats.add(.init(Track(id: "x", title: "X"), plays: 1, seconds: 60, at: moment(2026, 11, 20), calendar: calendar))
-        let entries = ["2026-11-10T12:00:00Z", "2026-11-25T12:00:00Z"].map { time in
-            #"{"header": "YouTube Music", "title": "Watched Song", "titleUrl": "https://music.youtube.com/watch?v=abc", "subtitles": [{"name": "Band"}], "time": "\#(time)"}"#
-        }
+        let entries = ["2026-11-10T12:00:00Z", "2026-11-25T12:00:00Z"].map { takeout("Watched Song", at: $0) }
         #expect(stats.importable(history(entries), calendar: calendar).plays.map(\.at) == [moment(2026, 11, 10)])
         let elsewhere = history([spotify("Song", ms: 60000, ending: "2026-11-25T12:01:00Z")])
         #expect(stats.importable(elsewhere, calendar: calendar).plays.count == 1, "Lily never plays into Spotify")
@@ -248,11 +242,11 @@ struct ReplayImportTests {
     }
 
     @Test func anOlderFileBeganWithItsOldestMonth() throws {
-        let old = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {}}, {"key": {"year": 2026, "month": 9}, "songs": {}}], "tracks": {}}"#
+        let old = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {}, "total": {"plays": 0, "seconds": 0}}, {"key": {"year": 2026, "month": 9}, "songs": {}, "total": {"plays": 0, "seconds": 0}}], "tracks": {}}"#
         let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(old.utf8))
         let september = Calendar.autoupdatingCurrent.date(from: DateComponents(year: 2026, month: 9))
         #expect(stats.since == september)
-        let imported = #"{"months": [{"key": {"year": 2026, "month": 9}, "songs": {}}], "tracks": {}, "imports": []}"#
+        let imported = #"{"months": [{"key": {"year": 2026, "month": 9}, "songs": {}, "total": {"plays": 0, "seconds": 0}}], "tracks": {}, "imports": []}"#
         let fresh = try JSONDecoder().decode(ReplayStats.self, from: Data(imported.utf8))
         #expect(fresh.since == nil, "imported months aren't Lily's")
     }

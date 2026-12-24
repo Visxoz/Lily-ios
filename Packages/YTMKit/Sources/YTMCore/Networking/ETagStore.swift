@@ -8,23 +8,12 @@ enum ETagStore {
 
     static func load(for file: URL) -> String? {
         let path = file.path(percentEncoded: false)
-        // One syscall on the stack handles typical ETags, falling back to two calls only past 256 bytes
-        let fast = withUnsafeTemporaryAllocation(byteCount: 256, alignment: 1) { buffer -> String?? in
+        return withUnsafeTemporaryAllocation(byteCount: maxLength, alignment: 1) { buffer in
             let read = getxattr(path, name, buffer.baseAddress, buffer.count, 0, 0)
-            if read > 0 {
-                let value = String(decoding: buffer.prefix(read), as: UTF8.self)
-                return .some(isValid(value) ? value : nil)
-            }
-            return read < 0 && errno == ERANGE ? nil : .some(nil)
+            guard read > 0 else { return nil }
+            let value = String(decoding: buffer.prefix(read), as: UTF8.self)
+            return isValid(value) ? value : nil
         }
-        if let fast { return fast }
-        let size = getxattr(path, name, nil, 0, 0, 0)
-        guard size > 0, size <= maxLength else { return nil }
-        var data = Data(count: size)
-        let read = data.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, 0) }
-        guard read == size else { return nil }
-        let value = String(decoding: data, as: UTF8.self)
-        return isValid(value) ? value : nil
     }
 
     static func save(_ etag: String?, for file: URL) {
@@ -51,8 +40,8 @@ enum ETagStore {
 extension HTTP {
     /// Revalidates `file` from `url` with its stored ETag, touching on 304 and saving atomically on 200
     package static func conditionalFile<Value>(
-        at file: URL, from url: URL, existing: Value?, session: URLSession = api,
-        allowing extra: String? = nil, limit: Int, log: Logger, unread: YTMError,
+        at file: URL, from url: URL, existing: Value?, session: URLSession,
+        allowing extra: String, limit: Int, log: Logger, unread: YTMError,
         parse: (Data) -> Value?
     ) async throws -> Value {
         var request = URLRequest(url: url)

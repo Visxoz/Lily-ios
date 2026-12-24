@@ -7,21 +7,15 @@ extension SpotifyCanvas {
     private static let scriptURLPrefix = Array("https://open.spotifycdn.com/cdn/build/web-player/web-player.".utf8)
     private static let jsSuffix = Array(".js".utf8)
 
-    /// The web player's main script, as its page names it, its stylesheet of the same name comes first
-    static func scriptURL(inPage html: String) -> URL? {
-        scriptURL(in: Data(html.utf8)[...], isFinal: true)
-    }
-
     /// Streams the page and stops as soon as the main script's address appears
-    static func scriptURL<Chunks: AsyncSequence>(
-        in chunks: Chunks, limit: Int = pageLimit
-    ) async throws -> URL? where Chunks.Element == Data {
-        try await MotionLookup.scan(chunks, overlap: scriptURLOverlap, limit: limit) { window, isFinal in
+    static func scriptURL<Chunks: AsyncSequence>(in chunks: Chunks) async throws -> URL? where Chunks.Element == Data {
+        try await MotionLookup.scan(chunks, overlap: scriptURLOverlap, limit: pageLimit) { window, isFinal in
             scriptURL(in: window[...], isFinal: isFinal)
         }
     }
 
-    private static func scriptURL<Bytes: RandomAccessCollection<UInt8>>(in html: Bytes, isFinal: Bool) -> URL?
+    /// The web player's main script, as its page names it, its stylesheet of the same name comes first
+    static func scriptURL<Bytes: RandomAccessCollection<UInt8>>(in html: Bytes, isFinal: Bool) -> URL?
     where Bytes.SubSequence == Bytes {
         var rest = html
         while let prefix = rest.firstRange(of: scriptURLPrefix) {

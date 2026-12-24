@@ -1,5 +1,3 @@
-import Foundation
-
 /// Lyrics sources to pick by hand, raw values besides YouTube's are the hub's names
 public enum LyricsSource: String, CaseIterable, Codable, Sendable {
     case youtube

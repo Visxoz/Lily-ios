@@ -35,8 +35,8 @@ enum RemixVersion {
             guard !state.seeded else { return }
             state.seeded = true
             guard let saved else { return }
-            state.fresh = adopted(saved.value, over: state.fresh)
-            state.checked = max(state.checked ?? saved.checked, saved.checked)
+            state.fresh = adopted(saved.value, over: nil)
+            state.checked = saved.checked
         }
     }
 

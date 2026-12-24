@@ -2,17 +2,15 @@ import Foundation
 
 /// The BotGuard challenge a YouTube page carries inline, with the page's ytcfg, as GenerateIT checks the attestation
 /// against its EVENT_ID
-struct BotGuardChallenge: Sendable, Equatable {
+struct BotGuardChallenge: Sendable {
     /// The page's first `ytcfg.set` object as JSON text, parsed in the web view
     let config: String
     let interpreter: URL
     let program: String
     let globalName: String
 
-    /// The lightest page with a challenge, any video's serving tokens for every other
-    static func page(videoId: String) -> URL? {
-        URL(string: "https://www.youtube.com/embed/\(videoId)")
-    }
+    /// The lightest page with a challenge, a long-standing video's, as any video's serves tokens for every other
+    static let page = URL(string: "https://www.youtube.com/embed/jNQXAC9IVRw")
 
     init?(page html: String) {
         guard let config = Self.object(after: "ytcfg.set(", in: html),
@@ -34,10 +32,8 @@ struct BotGuardChallenge: Sendable, Equatable {
 
     /// Only Google's own BotGuard scripts run in the web view
     static func isInterpreter(_ url: URL) -> Bool {
-        guard url.scheme == "https", url.host() == "www.google.com", url.query() == nil,
-              let name = url.path().wholeMatch(of: /\/js\/th\/([A-Za-z0-9_-]{20,256})\.js/)
-        else { return false }
-        return !name.1.isEmpty
+        url.scheme == "https" && url.host() == "www.google.com" && url.query() == nil
+            && url.path().wholeMatch(of: /\/js\/th\/[A-Za-z0-9_-]{20,256}\.js/) != nil
     }
 
     private static func isIdentifier(_ name: String) -> Bool {

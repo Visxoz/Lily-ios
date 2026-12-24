@@ -44,15 +44,7 @@ final class MemoryCache: Sendable {
         contents.withLock { $0.insert(Cover(image: image, cost: cost), for: key) }
     }
 
-    func setLimit(_ limit: Int, keeping keys: [String]) {
-        reset(limit: limit, keeping: keys)
-    }
-
-    func removeAll(keeping keys: [String]) {
-        reset(limit: nil, keeping: keys)
-    }
-
-    private func reset(limit: Int?, keeping keys: [String]) {
+    func reset(limit: Int? = nil, keeping keys: [String]) {
         // Release the old images outside the lock so a large purge doesn't hold up a lookup
         _ = contents.withLock { current -> Contents? in
             if let limit, limit >= current.limit {
@@ -86,23 +78,6 @@ extension ImagePipeline {
         var lastModified: String? {
             headers.first { $0.key.caseInsensitiveCompare("Last-Modified") == .orderedSame }?.value
         }
-
-        init?(cached: CachedURLResponse) {
-            guard let http = cached.response as? HTTPURLResponse, let url = http.url else { return nil }
-            var headers: [String: String] = [:]
-            for (key, value) in http.allHeaderFields {
-                if let k = key as? String, let v = value as? String { headers[k] = v }
-            }
-            self.url = url
-            self.headers = headers
-            self.data = cached.data
-        }
-
-        init(url: URL, headers: [String: String], data: Data) {
-            self.url = url
-            self.headers = headers
-            self.data = data
-        }
     }
 
     enum CacheLookup {
@@ -115,14 +90,14 @@ extension ImagePipeline {
         }
     }
 
-    static func cacheLookup(for request: URLRequest, in cache: URLCache, now: Date = .now) -> CacheLookup {
+    static func cacheLookup(for request: URLRequest, in cache: URLCache) -> CacheLookup {
         guard let cached = cache.cachedResponse(for: request) else { return .miss }
         let data = cached.data
         guard (cached.response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty, data.count <= maxTransferBytes else {
             cache.removeCachedResponse(for: request)
             return .miss
         }
-        guard isStale(cached.response, now: now) else { return .fresh(data) }
+        guard isStale(cached.response, now: .now) else { return .fresh(data) }
         return StaleCopy(cached: cached).map { .stale($0) } ?? .miss
     }
 
@@ -227,6 +202,17 @@ extension ImagePipeline {
             url: stale.url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers
         ) else { return nil }
         return CachedURLResponse(response: response, data: stale.data)
+    }
+}
+
+extension ImagePipeline.StaleCopy {
+    init?(cached: CachedURLResponse) {
+        guard let http = cached.response as? HTTPURLResponse, let url = http.url else { return nil }
+        var headers: [String: String] = [:]
+        for (key, value) in http.allHeaderFields {
+            if let k = key as? String, let v = value as? String { headers[k] = v }
+        }
+        self.init(url: url, headers: headers, data: cached.data)
     }
 }
 

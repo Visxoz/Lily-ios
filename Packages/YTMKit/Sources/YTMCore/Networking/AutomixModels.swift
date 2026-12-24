@@ -83,7 +83,6 @@ public struct AutomixModels: Equatable, Sendable {
     static let noRoom = YTMError(.unavailable, String(localized: "There's no room for the Automix models. Free some space and try again."))
     private static let unusable = YTMError(.unavailable, String(localized: "An Automix model couldn't be set up on this phone."))
     private static let installing = Joined<String, Void>()
-    private static let listeners = ProgressListeners()
     private static let log = Logger(subsystem: "Lily", category: "AutomixModels")
 
     @concurrent
@@ -102,22 +101,8 @@ public struct AutomixModels: Equatable, Sendable {
 
     @concurrent
     public static func install(progress: @escaping @Sendable (Double) -> Void) async throws {
-        try await joinInstall(using: installing, listeners: listeners, key: release, progress: progress) { report in
-            try await install(in: folder, progress: report)
-        }
-    }
-
-    static func joinInstall(
-        using joined: Joined<String, Void>, listeners: ProgressListeners, key: String,
-        progress: @escaping @Sendable (Double) -> Void,
-        work: @escaping @Sendable (PercentReport) async throws -> Void
-    ) async throws {
-        let id = listeners.add(progress)
-        defer { listeners.remove(id) }
-        try await joined.value(for: key) {
-            listeners.reset()
-            defer { listeners.reset() }
-            try await work(PercentReport { listeners.send($0) })
+        try await installing.value(for: release) {
+            try await install(in: folder, progress: PercentReport(progress))
         }
     }
 
@@ -257,15 +242,11 @@ public struct AutomixModels: Equatable, Sendable {
         }
         defer { try? files.removeItem(at: compiled) }
         let staged = work.appending(path: model.compiledName, directoryHint: .isDirectory)
-        do {
-            try files.moveItem(at: compiled, to: staged)
-            staged.excludeFromBackups()
-            try Task.checkCancellation()
-            let target = folder.appending(path: model.compiledName, directoryHint: .isDirectory)
-            try files.moveItem(at: staged, to: target)
-        } catch {
-            throw Self.surfaced(error)
-        }
+        try files.moveItem(at: compiled, to: staged)
+        staged.excludeFromBackups()
+        try Task.checkCancellation()
+        let target = folder.appending(path: model.compiledName, directoryHint: .isDirectory)
+        try files.moveItem(at: staged, to: target)
     }
 
     /// `progress` hears the bytes written so far
@@ -273,22 +254,9 @@ public struct AutomixModels: Equatable, Sendable {
         guard let url = URL(string: "https://github.com\(release)\(name)"), isRelease(url) else {
             throw YTMError.blocked
         }
-        let download = ReleaseDownload(to: file, size: size, progress: progress)
-        let task = HTTP.clips.downloadTask(with: url)
-        // Set before the task can start or be cancelled, so its end always reaches the slot
-        task.delegate = download
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, any Error>) in
-                if download.start(waiter) {
-                    task.cancel()
-                } else {
-                    task.resume()
-                }
-            }
-        } onCancel: {
-            download.finish(.failure(CancellationError()))
-            task.cancel()
-        }
+        try await HTTP.receive(
+            HTTP.clips.downloadTask(with: url), using: ReleaseDownload(to: file, size: size, progress: progress)
+        )
     }
 
     /// Out of space is the usual reason a download's file can't be written
@@ -351,7 +319,7 @@ public struct AutomixModels: Equatable, Sendable {
 }
 
 /// A release file's own delegate, so its redirect alone may leave the app's hosts
-final class ReleaseDownload: NSObject, URLSessionDownloadDelegate, Sendable {
+final class ReleaseDownload: NSObject, URLSessionDownloadDelegate, ResponseDelegate {
     private enum Slot {
         case empty
         case waiting(CheckedContinuation<Void, any Error>)
@@ -381,6 +349,10 @@ final class ReleaseDownload: NSObject, URLSessionDownloadDelegate, Sendable {
         }
         if let early { waiter.resume(with: early) }
         return early != nil
+    }
+
+    func cancel() {
+        finish(.failure(CancellationError()))
     }
 
     func finish(_ result: Result<Void, any Error>) {
@@ -453,65 +425,5 @@ final class ReleaseDownload: NSObject, URLSessionDownloadDelegate, Sendable {
             if let error { throw AutomixModels.surfaced(error) }
             guard (200..<300).contains(status) else { throw YTMError(status: status) }
         })
-    }
-}
-
-/// Fans out download progress to every caller sharing an active install
-final class ProgressListeners: Sendable {
-    private final class Listener: Sendable {
-        private let report: @Sendable (Double) -> Void
-        private let lastSent = Mutex(-Double.infinity)
-
-        init(_ report: @escaping @Sendable (Double) -> Void) {
-            self.report = report
-        }
-
-        func deliver(_ value: Double) {
-            lastSent.withLock { last in
-                guard value > last else { return }
-                last = value
-                report(value)
-            }
-        }
-    }
-
-    private struct State {
-        var nextID: UInt64 = 0
-        var observers: [UInt64: Listener] = [:]
-        var latest: Double?
-    }
-
-    private let state = Mutex(State())
-
-    func add(_ observer: @escaping @Sendable (Double) -> Void) -> UInt64 {
-        let listener = Listener(observer)
-        let (id, latest) = state.withLock { state -> (UInt64, Double?) in
-            let id = state.nextID
-            state.nextID += 1
-            state.observers[id] = listener
-            return (id, state.latest)
-        }
-        if let latest { listener.deliver(latest) }
-        return id
-    }
-
-    func remove(_ id: UInt64) {
-        state.withLock { state in
-            state.observers.removeValue(forKey: id)
-            if state.observers.isEmpty { state.latest = nil }
-        }
-    }
-
-    func reset() {
-        state.withLock { $0.latest = nil }
-    }
-
-    func send(_ value: Double) {
-        let observers = state.withLock { state -> [Listener] in
-            guard value > (state.latest ?? -1) else { return [] }
-            state.latest = value
-            return Array(state.observers.values)
-        }
-        for observer in observers { observer.deliver(value) }
     }
 }

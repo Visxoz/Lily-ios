@@ -115,7 +115,7 @@ extension Renderers {
         }
     }
 
-    private static func songCount(_ texts: some Collection<String>) -> Int? {
+    static func songCount(_ texts: some Collection<String>) -> Int? {
         texts.lazy.filter(YouTubeLocale.isSongCount).compactMap(Formatting.number).first
     }
 }

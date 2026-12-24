@@ -31,17 +31,8 @@ extension YTMusic {
 
     /// Keeps newest-first discography releases leading while preserving older albums shown on the artist page
     static func mergedReleases(_ discography: [ArtistRelease], with shown: [ArtistRelease]) -> [ArtistRelease] {
-        guard !discography.isEmpty else { return shown }
         var seen = Set<String>()
-        var merged: [ArtistRelease] = []
-        merged.reserveCapacity(discography.count + shown.count)
-        for release in discography where seen.insert(release.card.id).inserted {
-            merged.append(release)
-        }
-        for release in shown where seen.insert(release.card.id).inserted {
-            merged.append(release)
-        }
-        return merged
+        return (discography + shown).filter { seen.insert($0.card.id).inserted }
     }
 
     func artist(_ id: String, songsOnly: Bool = false, locale: ContentLocale? = nil) async throws -> ArtistDetails {
@@ -73,7 +64,7 @@ extension YTMusic {
         found.reserveCapacity(unique.count)
         await unique.concurrently(4) { [self] id -> (id: String, url: String?, confirmed: Bool) in
             guard !Task.isCancelled else { return (id, nil, false) }
-            if !allowNetwork {
+            guard let locale else {
                 if let cached = apiCache.artistThumbnails.cached(id) { return (id, cached, cached == nil) }
                 if let saved = await savedArtistThumbnail(for: id) {
                     apiCache.artistThumbnails.store(saved, for: id)
@@ -81,7 +72,6 @@ extension YTMusic {
                 }
                 return (id, nil, false)
             }
-            guard let locale else { return (id, nil, false) }
             do {
                 let url = try await artistThumbnail(id, locale: locale, followAlias: true)
                 return (id, url, url == nil)
@@ -307,37 +297,8 @@ extension Renderers {
 
     /// Field 3 of the base64 protobuf: the artist's own ID when the page was asked for by an alias.
     static func sharedChannelId(_ serialized: String) -> String? {
-        guard let data = serialized.removingPercentEncoding.flatMap(Data.init(base64URLEncoded:)) else { return nil }
-        var bytes = data[...]
-        while let key = varint(&bytes) {
-            let length: UInt64
-            switch key & 7 {
-            case 0:
-                guard varint(&bytes) != nil else { return nil }
-                continue
-            case 1: length = 8
-            case 2:
-                guard let n = varint(&bytes) else { return nil }
-                length = n
-            case 5: length = 4
-            default: return nil
-            }
-            guard length <= UInt64(bytes.count) else { return nil }
-            let value = bytes.prefix(Int(length))
-            if key >> 3 == 3, key & 7 == 2 { return String(bytes: value, encoding: .utf8) }
-            bytes = bytes.dropFirst(Int(length))
-        }
-        return nil
-    }
-
-    private static func varint(_ bytes: inout Data.SubSequence) -> UInt64? {
-        var value: UInt64 = 0
-        var shift: UInt64 = 0
-        while let byte = bytes.popFirst(), shift < 64 {
-            value |= UInt64(byte & 0x7F) << shift
-            if byte & 0x80 == 0 { return value }
-            shift += 7
-        }
-        return nil
+        guard let data = serialized.removingPercentEncoding.flatMap(Data.init(base64URLEncoded:)),
+              let fields = Protobuf.fields(of: ArraySlice(data)), let id = Protobuf.bytes(3, in: fields) else { return nil }
+        return String(bytes: id, encoding: .utf8)
     }
 }

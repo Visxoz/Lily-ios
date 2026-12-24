@@ -1,5 +1,3 @@
-import Foundation
-
 extension Array where Element: Sendable {
     /// Stops starting once `take` answers false, returns those unstarted
     @discardableResult

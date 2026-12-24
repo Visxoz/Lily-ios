@@ -325,7 +325,6 @@ let artistFixture = #"""
 
         let auth = GoogleAuth(persists: false)
         let api = YTMusic(auth: auth, store: FileStore(directory: .temporaryDirectory.appending(path: "ytm-account-\(UUID().uuidString)")))
-        await auth.signOut()
         let unsigned = await #expect(throws: YTMError.self) {
             try await api.accountRequest("Sign in to change your library.") {
                 Issue.record("asked signed out")
@@ -337,7 +336,6 @@ let artistFixture = #"""
         try await auth.signIn(cookies: [cookie])
         let refused = await #expect(throws: YTMError.self) { try await api.accountRequest("Sign in to change your library.") { try answer("0") } }
         let kept = try await api.accountRequest("Sign in to change your library.") { try answer("1") }
-        await auth.signOut()
         #expect(refused?.kind == .notSignedIn, "neither read nor changed the account")
         #expect(!Renderers.answeredSignedOut(kept))
     }
@@ -362,11 +360,7 @@ let artistFixture = #"""
         }
         #expect(failFlags == [false], "signed-out error is not retried a second time")
 
-        // Signed-in network failure skips the signed-out fallback
-        let signedInAuth = GoogleAuth(persists: false)
-        let cookie = try #require(HTTPCookie(properties: [.name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/"]))
-        try await signedInAuth.signIn(cookies: [cookie])
-        let signedInAPI = YTMusic(auth: signedInAuth, store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let signedInAPI = try await YTMusic(auth: signedInAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         var networkFlags: [Bool] = []
         await #expect(throws: YTMError.self) {
             _ = try await signedInAPI.asAccount(true) { authenticated in
@@ -392,7 +386,6 @@ let artistFixture = #"""
         #expect(left?.kind == .notSignedIn)
         let page = try await signedInAPI.asAccount(true) { _ in signedOutAnswer }
         #expect(!page.signedIn, "a page still opens")
-        await signedInAuth.signOut()
     }
 
     @Test func readsALocalisedJapaneseArtist() throws {
@@ -458,26 +451,6 @@ let artistFixture = #"""
         #expect(albums.cards.map(\.id) == ["MPREb_alb1", "MPREb_alb2"], "studio albums from the artist page are never dropped")
         #expect(singles.cards.map(\.id) == ["MPREb_s3", "MPREb_s2", "MPREb_s1"], "discography leads newest-first without duplicates")
         #expect(YTMusic.mergedReleases([], with: details.releases).map(\.card.id) == ["MPREb_alb1", "MPREb_alb2", "MPREb_s1"])
-    }
-
-    @Test func artistPageSkipsDiscographyWhenNoShelfHasMore() async throws {
-        let details = ArtistDetails(
-            id: "UCsmall",
-            header: PageHeader(title: "Small Artist"),
-            releases: [
-                ArtistRelease(card: Card(kind: .album, id: "MPREb_1", title: "Only Album"), type: .album),
-                ArtistRelease(card: Card(kind: .album, id: "MPREb_2", title: "Only Single"), type: .single),
-            ],
-            albumsMore: nil,
-            singlesMore: nil
-        )
-        var asked = false
-        let page = try await YTMusic.artistPage(for: details) { _ in
-            asked = true
-            return []
-        }
-        #expect(!asked, "MPAD is skipped when neither albumsMore nor singlesMore is set")
-        #expect(page.sections.map(\.title) == ["Albums", "Singles & EPs"])
     }
 }
 

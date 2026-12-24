@@ -80,15 +80,21 @@ extension Renderers {
             .elements.map { $0["tabRenderer"] }
     }
 
+    static func queuePanel(in next: JSON) -> JSON? {
+        watchNextTabs(next).lazy
+            .map { $0["content", "musicQueueRenderer", "content", "playlistPanelRenderer"] }
+            .first(where: \.exists)
+    }
+
     static let lyricsTab = "MUSIC_PAGE_TYPE_TRACK_LYRICS"
     static let relatedTab = "MUSIC_PAGE_TYPE_TRACK_RELATED"
 
     /// The browse ID of the tab opening `pageType`, which a song without that tab, or with it greyed out, leaves out
     static func tabBrowseId(in tabs: [JSON], pageType: String) -> String? {
         tabs.lazy.compactMap { tab -> String? in
-            let endpoint = tab["endpoint"]
-            guard tab["unselectable"].bool != true, Renderers.pageType(endpoint) == pageType,
-                  let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty
+            let browse = tab["endpoint", "browseEndpoint"]
+            guard tab["unselectable"].bool != true, Renderers.pageType(browse) == pageType,
+                  let id = browse["browseId"].string, !id.isEmpty
             else { return nil }
             return id
         }.first
@@ -102,10 +108,9 @@ extension Renderers {
 
     /// Fails when there is no queue, which is how YouTube answers for a radio it can't make.
     static func queue(in next: JSON, language: String) throws -> [Track] {
-        guard let panel = watchNextTabs(next).lazy
-            .map({ $0["content", "musicQueueRenderer", "content", "playlistPanelRenderer"] })
-            .first(where: \.exists)
-        else { throw YTMError(.notFound, String(localized: "YouTube has no radio for this.")) }
+        guard let panel = queuePanel(in: next) else {
+            throw YTMError(.notFound, String(localized: "YouTube has no radio for this."))
+        }
         return panel["contents"].elements.compactMap { item in
             queueTrack(panelVideo(item), language: language)
         }

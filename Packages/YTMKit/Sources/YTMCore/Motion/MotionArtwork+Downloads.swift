@@ -93,14 +93,13 @@ extension MotionArtwork {
 
     static func mediaRequest(for media: HLSPlaylist.MediaFile, cellular: Bool) -> URLRequest {
         var request = MotionLookup.request(media.url, cellular: cellular)
-        if let byteEnd = media.byteEnd, byteEnd > 0 {
+        if let byteEnd = media.byteEnd {
             let capped = min(byteEnd, maxClipBytes)
             request.setValue("bytes=0-\(capped - 1)", forHTTPHeaderField: "Range")
         }
         return request
     }
 
-    /// Rejects empty clips or downloads larger than the clip cap
     static func validateDownloadedClip(_ file: URL, expectedMaxBytes: Int64 = maxClipBytes) throws {
         let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         guard size > 0 else { throw YTMError.unreadable }

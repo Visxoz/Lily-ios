@@ -18,9 +18,7 @@ import Testing
     }
 
     private func token(claims: String) -> String {
-        let payload = Data(claims.utf8).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        return "header.\(payload).signature"
+        "header.\(Data(claims.utf8).base64URLEncodedString()).signature"
     }
 
     @Test func readsEachSitesLyricsBestFirst() async throws {
@@ -122,16 +120,15 @@ import Testing
         let freshPass = try #require(HubPass.Saved(jwt: token(claims: #"{"iat":\#(issued),"exp":\#(issued + 3600)}"#)))
         let attempts = Mutex(0)
         let firstCancelled = Mutex(false)
-        let (firstStarted, markFirstStarted) = AsyncStream<Void>.makeStream()
-        let (releaseFirst, openFirst) = AsyncStream<Void>.makeStream()
+        // Ignores cancellation, so the first check really does finish late
+        let gate = CallGate()
         let hub = HubPass(persists: false, renewalLimit: .milliseconds(30)) { token in
             token == "ok" ? freshPass : nil
         }
         hub.use {
             let attempt = attempts.withLock { $0 += 1; return $0 }
             if attempt == 1 {
-                markFirstStarted.yield()
-                for await _ in releaseFirst { break }
+                await gate.enter()
                 if Task.isCancelled { firstCancelled.withLock { $0 = true } }
                 // Finish late with `.failed` after being abandoned
                 return .failed(.noBox)
@@ -140,7 +137,7 @@ import Testing
         }
 
         #expect(await hub.pass(within: .milliseconds(10)) == nil)
-        for await _ in firstStarted { break }
+        await gate.waitUntilEntered()
         try await Task.sleep(for: .milliseconds(45))
 
         // Past renewalLimit, a fresh caller abandons the hung renewal and gets the new pass
@@ -150,10 +147,10 @@ import Testing
         #expect(attemptCount == 2)
 
         // Letting the abandoned renewal finish late must not clear the saved pass or trigger backoff
-        openFirst.finish()
+        await gate.open()
+        try await waitFor { firstCancelled.withLock(\.self) }
         try await Task.sleep(for: .milliseconds(20))
-        let wasCancelled = firstCancelled.withLock(\.self)
-        #expect(wasCancelled)
+        #expect(await hub.miss() == .checking)
         #expect(await hub.pass(within: .seconds(5)) == freshPass.jwt)
     }
 

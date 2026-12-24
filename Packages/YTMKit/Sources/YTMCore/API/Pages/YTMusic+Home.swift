@@ -191,7 +191,7 @@ extension YTMusic {
         continuation token: String?, mood: String? = nil, attempts: Int = HomeFeed.attempts, locale: ContentLocale
     ) async throws -> JSON {
         // Only plain Home's first page lists the chips worth reading
-        let firstMask = mood == nil ? FieldMasks.homeFeed : FieldMasks.browse(authenticated: true)
+        let firstMask = mood == nil ? FieldMasks.homeFeed : FieldMasks.browse
         var attempt = 1
         while true {
             do {
@@ -222,17 +222,10 @@ extension YTMusic {
         let charts = try await Charts(chartShelves(locale: locale, reload: reload).sections)
         let feed = await explore
         try Task.checkCancellation()
-        var trending = feed.trending
-        var albums = feed.albums
-        var genres = feed.genres
-        if feed.trending.isEmpty || feed.albums.isEmpty || feed.genres.isEmpty {
-            async let fallbackTrending = feed.trending.isEmpty ? trendingTracks(charts, locale: locale) : []
-            async let fallbackAlbums = feed.albums.isEmpty ? newReleaseAlbums(locale: locale) : []
-            async let fallbackGenres = try? (feed.genres.isEmpty ? moodsAndGenres(locale: locale) : nil)
-            if feed.trending.isEmpty { trending = await fallbackTrending }
-            if feed.albums.isEmpty { albums = await fallbackAlbums }
-            if feed.genres.isEmpty { genres = await fallbackGenres?.all ?? [] }
-        }
+        async let trendingShelf = feed.trending.isEmpty ? trendingTracks(charts, locale: locale) : feed.trending
+        async let albumShelf = feed.albums.isEmpty ? newReleaseAlbums(locale: locale) : feed.albums
+        async let genreShelf = feed.genres.isEmpty ? (try? await moodsAndGenres(locale: locale))?.all ?? [] : feed.genres
+        let (trending, albums, genres) = await (trendingShelf, albumShelf, genreShelf)
         try Task.checkCancellation()
         let sections: [Section?] = [
             .tracks(String(localized: "Trending"), Array(trending.prefix(Self.trendingLimit)), mode: .section),

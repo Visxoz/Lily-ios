@@ -133,13 +133,11 @@ import Testing
     }
 
     @Test func parsesLocalisedEpisodeDatesAndPassesThroughNonEnglishText() throws {
-        var gmt = Calendar(identifier: .gregorian)
-        gmt.timeZone = .gmt
-        let now = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15)))
-        let dec8 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8)))
-        let dec7 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 7)))
-        let dec6 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 6)))
-        let dec4 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 4)))
+        let now = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15)))
+        let dec8 = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+        let dec7 = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+        let dec6 = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 6)))
+        let dec4 = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 4)))
 
         #expect(Formatting.episodeDay("2026/12/08", language: "ja", now: now) == dec8)
         #expect(Formatting.episodeDay("4 日前", language: "ja", now: now) == dec4)
@@ -168,22 +166,20 @@ import Testing
     }
 
     @Test func handlesDateEdgeCasesAndStrictNumberRejections() throws {
-        var gmt = Calendar(identifier: .gregorian)
-        gmt.timeZone = .gmt
-        let nov14 = try #require(gmt.date(from: DateComponents(year: 2025, month: 11, day: 14)))
-        let dec8 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+        let nov14 = try #require(gmtCalendar.date(from: DateComponents(year: 2025, month: 11, day: 14)))
+        let dec8 = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 8)))
         #expect(Formatting.episodeDay("2025年11月14日", language: "ja") == nov14)
         #expect(Formatting.episodeDay("14. Nov. 2025", language: "de") == nov14)
         #expect(Formatting.episodeDay("8 дек. 2026 г.", language: "ru") == dec8)
         #expect(Formatting.episodeDay("14 nov. 2025", language: "es-419") == nov14)
 
-        let jan2025 = try #require(gmt.date(from: DateComponents(year: 2025, month: 1, day: 15, hour: 12)))
-        let feb29 = try #require(gmt.date(from: DateComponents(year: 2024, month: 2, day: 29)))
+        let jan2025 = try #require(gmtCalendar.date(from: DateComponents(year: 2025, month: 1, day: 15, hour: 12)))
+        let feb29 = try #require(gmtCalendar.date(from: DateComponents(year: 2024, month: 2, day: 29)))
         #expect(Formatting.episodeDay("Feb 29", language: "en", now: jan2025) == feb29)
         #expect(Formatting.episodeDay("2月29日", language: "ja", now: jan2025) == feb29)
 
-        let dec31 = try #require(gmt.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 23)))
-        let jan1 = try #require(gmt.date(from: DateComponents(year: 2026, month: 1, day: 1)))
+        let dec31 = try #require(gmtCalendar.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 23)))
+        let jan1 = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 1, day: 1)))
         #expect(Formatting.episodeDay("Jan 1", language: "en", now: dec31) == jan1)
 
         #expect(Formatting.number("-5") == nil)
@@ -194,8 +190,8 @@ import Testing
         #expect(Formatting.count("1,23", language: "en") == nil)
         #expect(Formatting.count("12 345 abonnés", language: "fr") == 12_345)
 
-        let refNow = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15)))
-        let fiveYearsAgo = try #require(gmt.date(from: DateComponents(year: 2021, month: 12, day: 8)))
+        let refNow = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15)))
+        let fiveYearsAgo = try #require(gmtCalendar.date(from: DateComponents(year: 2021, month: 12, day: 8)))
         #expect(Formatting.episodeDay("5 YIL ÖNCE", language: "tr", now: refNow) == fiveYearsAgo)
         #expect(YouTubeLocale.isOtherVersions("DİĞER VERSİYONLAR"))
 
@@ -241,7 +237,7 @@ import Testing
         // Square portraits preserve `-p` smart crops, and wide banners become square smart crops
         #expect(Thumbnail.resized("https://lh3.googleusercontent.com/p=w240-h240-p-l80-rj", edge: 384)
             == "https://lh3.googleusercontent.com/p=w384-h384-p-l80-rj")
-        #expect(ImagePipeline.requested("https://lh3.googleusercontent.com/p=w240-h240-p-l80-rj", edge: ImagePipeline.cardEdge)
+        #expect(ImagePipeline.requestURL("https://lh3.googleusercontent.com/p=w240-h240-p-l80-rj", edge: ImagePipeline.cardEdge)?.absoluteString
             == "https://lh3.googleusercontent.com/p=w384-h384-p-l80-rw")
         #expect(Thumbnail.portrait("https://lh3.googleusercontent.com/b=w1440-h600-p-l90-rj")
             == "https://lh3.googleusercontent.com/b=w240-h240-p-l80-rj")
@@ -251,11 +247,11 @@ import Testing
     }
 
     @Test func cropsBannersAndBuildsCanonicalKeys() {
-        #expect(ImagePipeline.requested("https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj", edge: 896, maxWidth: 1152)
+        #expect(ImagePipeline.requestURL("https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj", edge: 896, maxWidth: 1152)?.absoluteString
             == "https://lh3.googleusercontent.com/abc=w1152-h896-p-l80-rj")
-        #expect(ImagePipeline.requested("https://yt3.ggpht.com/xyz=s800-c-k-no-rj", edge: 512, maxWidth: 768)
+        #expect(ImagePipeline.requestURL("https://yt3.ggpht.com/xyz=s800-c-k-no-rj", edge: 512, maxWidth: 768)?.absoluteString
             == "https://yt3.ggpht.com/xyz=w768-h512-p-l80-rj")
-        #expect(ImagePipeline.requested("https://i.ytimg.com/vi/x/hqdefault.jpg", edge: 512, maxWidth: 768)
+        #expect(ImagePipeline.requestURL("https://i.ytimg.com/vi/x/hqdefault.jpg", edge: 512, maxWidth: 768)?.absoluteString
             == "https://i.ytimg.com/vi/x/hqdefault.jpg")
 
         let expected = "https://lh3.googleusercontent.com/abc"

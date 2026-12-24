@@ -15,7 +15,7 @@ enum SABRPart {
 }
 
 /// Where a segment's bytes lie in the file and its time in the song
-struct MediaHeader: Equatable {
+struct MediaHeader {
     let id: Int
     let itag: Int
     let isInitialisation: Bool
@@ -48,7 +48,7 @@ struct MediaHeader: Equatable {
 
 /// One request's state, all of which SABR wants every time
 struct SABRRequest {
-    struct Run: Equatable {
+    struct Run {
         var first: Int64
         var last: Int64
         var startMs: Int64

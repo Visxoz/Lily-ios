@@ -42,7 +42,6 @@ extension HTTP {
         answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> AsyncThrowingStream<Data, any Error> {
         guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
-        guard limit >= 0 else { throw YTMError(status: 413) }
         try Task.checkCancellation()
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
         let task = session.dataTask(with: request)
@@ -63,8 +62,7 @@ extension HTTP {
         of request: URLRequest, session: URLSession = api, allowing extra: String? = nil, sameHost: Bool = false, limit: Int,
         answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> Data? {
-        guard limit >= 0 else { return nil }
-        return try await boundedData(
+        try await boundedData(
             for: request, session: session, limit: limit, policy: .success, allowing: extra, sameHost: sameHost, answered: answered
         ).body
     }
@@ -75,7 +73,6 @@ extension HTTP {
         answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> URL {
         guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
-        guard limit >= 0 else { throw YTMError(status: 413) }
         try Task.checkCancellation()
         let task = session.downloadTask(with: request)
         return try await receive(task, using: BoundedDownloadDelegate(limit: Int64(limit), answered: answered))
@@ -91,7 +88,6 @@ extension HTTP {
         admittingAddress: (@Sendable (String) -> Bool)? = nil
     ) async throws -> LimitedResponse {
         guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
-        guard limit >= 0 else { throw YTMError(status: 413) }
         try Task.checkCancellation()
         let task = session.dataTask(with: request)
         let delegate = BoundedDataDelegate(
@@ -100,9 +96,10 @@ extension HTTP {
         return try await receive(task, using: delegate, configure: configure)
     }
 
-    private static func receive<Delegate: ResponseDelegate>(
+    static func receive<Delegate: ResponseDelegate>(
         _ task: URLSessionTask, using delegate: Delegate, configure: @Sendable (URLSessionTask) -> Void = { _ in }
     ) async throws -> Delegate.Answer {
+        // Set before the task can start or be cancelled, so its end always reaches the delegate
         task.delegate = delegate
         configure(task)
         return try await withTaskCancellationHandler {
@@ -120,7 +117,7 @@ extension HTTP {
     }
 }
 
-private protocol ResponseDelegate: URLSessionTaskDelegate {
+protocol ResponseDelegate: URLSessionTaskDelegate {
     associatedtype Answer: Sendable
 
     /// True if cancellation got here before the task started
@@ -323,7 +320,6 @@ private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Respo
 private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, ResponseDelegate {
     private enum State {
         case initial
-        case cancelledBeforeStart
         case waiting(CheckedContinuation<Void, any Error>)
         case streaming(remaining: Int)
         case ended
@@ -343,14 +339,9 @@ private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Respo
     /// Registers the header continuation, returning true if cancellation arrived first
     func start(_ continuation: CheckedContinuation<Void, any Error>) -> Bool {
         let cancelled = state.withLock { state -> Bool in
-            switch state {
-            case .initial:
-                state = .waiting(continuation)
-                return false
-            case .cancelledBeforeStart, .waiting, .streaming, .ended:
-                state = .ended
-                return true
-            }
+            guard case .initial = state else { return true }
+            state = .waiting(continuation)
+            return false
         }
         if cancelled {
             continuation.resume(throwing: CancellationError())
@@ -363,12 +354,12 @@ private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Respo
         let waiting = state.withLock { state -> CheckedContinuation<Void, any Error>? in
             switch state {
             case .initial:
-                state = .cancelledBeforeStart
+                state = .ended
                 return nil
             case .waiting(let continuation):
                 state = .ended
                 return continuation
-            case .cancelledBeforeStart, .streaming, .ended:
+            case .streaming, .ended:
                 return nil
             }
         }
@@ -443,7 +434,7 @@ private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Respo
             case .streaming:
                 state = .ended
                 return (nil, true)
-            case .initial, .cancelledBeforeStart, .ended:
+            case .initial, .ended:
                 state = .ended
                 return (nil, false)
             }

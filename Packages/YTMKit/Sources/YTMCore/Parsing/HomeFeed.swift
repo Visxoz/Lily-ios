@@ -279,7 +279,6 @@ final class HomeBatch: Sendable {
     }
 
     func cancel(from index: Int = 0) {
-        guard index < tasks.count else { return }
         for task in tasks[index...] { task.cancel() }
     }
 
@@ -296,7 +295,7 @@ final class HomeBatch: Sendable {
             try Task.checkCancellation()
             // A split-off tail ran with fewer attempts, so give a refusal the rest of its budget
             if index == 0, sliced, case .failure(let error) = answer, HomeFeed.isRefusal(error), let retry {
-                let extra = max(1, HomeFeed.attempts - HomeFeed.madePageAttempts)
+                let extra = HomeFeed.attempts - HomeFeed.madePageAttempts
                 do {
                     answer = .success(try await retry(tokens[0], extra))
                 } catch {
@@ -340,14 +339,8 @@ final class HomeBatch: Sendable {
 final class HomePrefetch: Sendable {
     private static let limit = 2
 
-    private struct State: Sendable {
-        var entries: [HomeBatch] = []
-        var expiry: Task<Void, Never>?
-        var expiryGeneration: UInt64 = 0
-    }
-
     private let maxAge: Duration
-    private let state = Mutex(State())
+    private let entries = Mutex<[HomeBatch]>([])
 
     init(maxAge: Duration = .seconds(60)) {
         self.maxAge = maxAge
@@ -363,60 +356,41 @@ final class HomePrefetch: Sendable {
             batch.cancel()
             return
         }
-        let (cancelled, oldExpiry): ([HomeBatch], Task<Void, Never>?) = state.withLock { state in
-            var cancelled = removeExpired(from: &state.entries, now: now)
-            state.entries.removeAll { existing in
+        let cancelled = entries.withLock { entries in
+            var cancelled = removeExpired(from: &entries, now: now)
+            entries.removeAll { existing in
                 guard existing.tokens.first == token else { return false }
                 cancelled.append(existing)
                 return true
             }
-            while state.entries.count >= Self.limit {
-                cancelled.append(state.entries.removeFirst())
+            while entries.count >= Self.limit {
+                cancelled.append(entries.removeFirst())
             }
-            state.entries.append(batch)
-            return (cancelled, rescheduleExpiry(in: &state, now: now))
+            entries.append(batch)
+            return cancelled
         }
-        oldExpiry?.cancel()
         for stale in cancelled { stale.cancel() }
     }
 
     func take(token: String, locale: ContentLocale) -> HomeBatch? {
         let now = ContinuousClock.now
-        let (batch, expired, oldExpiry): (HomeBatch?, [HomeBatch], Task<Void, Never>?) = state.withLock { state in
-            let expired = removeExpired(from: &state.entries, now: now)
-            let taken = state.entries
+        let (batch, expired): (HomeBatch?, [HomeBatch]) = entries.withLock { entries in
+            let expired = removeExpired(from: &entries, now: now)
+            let taken = entries
                 .firstIndex { $0.tokens.first == token && $0.locale == locale }
-                .map { state.entries.remove(at: $0) }
-            let oldExpiry = taken != nil || !expired.isEmpty ? rescheduleExpiry(in: &state, now: now) : nil
-            return (taken, expired, oldExpiry)
+                .map { entries.remove(at: $0) }
+            return (taken, expired)
         }
-        oldExpiry?.cancel()
         for stale in expired { stale.cancel() }
         return batch
     }
 
     func clear() {
-        let (entries, expiry): ([HomeBatch], Task<Void, Never>?) = state.withLock { state in
-            let old = (state.entries, state.expiry)
-            state.entries.removeAll()
-            state.expiry = nil
-            state.expiryGeneration &+= 1
-            return old
+        let old = entries.withLock { entries in
+            defer { entries.removeAll() }
+            return entries
         }
-        expiry?.cancel()
-        for batch in entries { batch.cancel() }
-    }
-
-    private func expire(generation: UInt64) {
-        let now = ContinuousClock.now
-        let expired: [HomeBatch] = state.withLock { state in
-            guard state.expiryGeneration == generation else { return [] }
-            state.expiry = nil
-            let expired = removeExpired(from: &state.entries, now: now)
-            _ = rescheduleExpiry(in: &state, now: now)
-            return expired
-        }
-        for stale in expired { stale.cancel() }
+        for batch in old { batch.cancel() }
     }
 
     private func removeExpired(from entries: inout [HomeBatch], now: ContinuousClock.Instant) -> [HomeBatch] {
@@ -427,22 +401,5 @@ final class HomePrefetch: Sendable {
             return true
         }
         return expired
-    }
-
-    private func rescheduleExpiry(in state: inout State, now: ContinuousClock.Instant) -> Task<Void, Never>? {
-        let previous = state.expiry
-        state.expiryGeneration &+= 1
-        guard let oldest = state.entries.min(by: { $0.created < $1.created }) else {
-            state.expiry = nil
-            return previous
-        }
-        let generation = state.expiryGeneration
-        let wait = maxAge - oldest.created.duration(to: now)
-        state.expiry = Task { [weak self] in
-            if wait > .zero { try? await Task.sleep(for: wait) }
-            guard !Task.isCancelled, let self else { return }
-            self.expire(generation: generation)
-        }
-        return previous
     }
 }

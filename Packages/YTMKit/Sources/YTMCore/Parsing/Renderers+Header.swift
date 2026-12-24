@@ -60,7 +60,7 @@ extension Renderers {
 
     static func trackCount(_ header: JSON) -> Int? {
         let texts = segments(header["secondSubtitle"].runs).map(text)
-        if let count = texts.lazy.filter(YouTubeLocale.isSongCount).compactMap(Formatting.number).first {
+        if let count = songCount(texts) {
             return count
         }
         let index = texts.count > 2 ? 1 : 0

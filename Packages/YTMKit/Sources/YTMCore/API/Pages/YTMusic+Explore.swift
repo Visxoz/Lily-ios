@@ -33,7 +33,7 @@ extension YTMusic {
             guard case .cards(let shelf) = section else { return nil }
             return .cards(shelf.title, shelf.cards.filter { $0.kind == .playlist }, layout: .carousel, more: shelf.more)
         }
-        return Page(header: PageHeader(label: String(localized: "Genre"), title: Self.headerTitle(response) ?? ""), sections: sections)
+        return Page(header: PageHeader(label: String(localized: "Genre"), title: response["header", "musicHeaderRenderer", "title"].text ?? ""), sections: sections)
     }
 
     @concurrent
@@ -84,7 +84,7 @@ extension YTMusic {
         await browseSections("FEmusic_new_releases", mask: FieldMasks.releaseTiles, locale: locale).cards(.album)
     }
 
-    func newAlbums(locale: ContentLocale? = nil) async -> [Card] {
+    func newAlbums(locale: ContentLocale) async -> [Card] {
         await browseSections(Self.newAlbumsId, mask: FieldMasks.releaseTiles, locale: locale).cards(.album)
     }
 
@@ -102,18 +102,13 @@ extension YTMusic {
         }
     }
 
-    private func browseSections(_ id: String, mask: String, locale: ContentLocale?) async -> [Section] {
-        let locale = locale ?? innerTube.currentLocale()
+    private func browseSections(_ id: String, mask: String, locale: ContentLocale) async -> [Section] {
         guard let response = try? await innerTube.browse(
             id, authenticated: false, fieldMask: mask, locale: locale
         ) else {
             return []
         }
         return Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl))
-    }
-
-    private static func headerTitle(_ response: JSON) -> String? {
-        response["header", "musicHeaderRenderer", "title"].text
     }
 }
 
@@ -163,11 +158,10 @@ struct MoodsAndGenres: Codable, Equatable, Sendable {
     var moods: [Card]
     var genres: [Card]
 
-    init(moods: [Card], genres: [Card]) {
-        self.moods = moods
-        self.genres = genres
-    }
+    var all: [Card] { moods + genres }
+}
 
+extension MoodsAndGenres {
     /// Throws for a reply with no chips, so it isn't kept for the session.
     init(_ response: JSON) throws {
         let grids = Renderers.sectionList(in: response)["contents"].array.suffix(2).map { section in
@@ -180,8 +174,6 @@ struct MoodsAndGenres: Codable, Equatable, Sendable {
             throw YTMError(.parse, String(localized: "YouTube's moods & genres couldn't be read."))
         }
     }
-
-    var all: [Card] { moods + genres }
 }
 
 /// Persists `MoodsAndGenres` per locale in Caches for a week so Explore skips refetching static chips across launches

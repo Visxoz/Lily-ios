@@ -40,8 +40,13 @@ struct JamLinkTests {
             #expect(JamInvite.isPrivateText(text))
             #expect(RecentSearches(queries: [text]).queries.isEmpty)
         }
-        let lyrics = try await LyricsSearch.results(title: "song", artist: invite.appLink)
-        #expect(lyrics.isEmpty)
+        let site: LyricsSearch.Site = { _, _ in
+            Issue.record("An invite was sent to a lyrics site")
+            return []
+        }
+        for (title, artist) in [("song", invite.appLink), (invite.appLink, "band")] {
+            #expect(try await LyricsSearch.results(title: title, artist: artist, from: [site]).isEmpty)
+        }
         #expect(!JamInvite.isPrivateText("Pearl Jam"))
         #expect(!JamInvite.isPrivateText("https://visxoz.github.io/Lily-ios/"))
         #expect(!JamInvite.isPrivateText("lily://watch?v=dQw4w9WgXcQ"))

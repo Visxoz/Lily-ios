@@ -27,6 +27,7 @@ import Testing
 
     @Test func readsTheSessionFromTheAccountMenu() throws {
         #expect(Account.isSignedIn(menu: try json(menu)))
+        #expect(Account.isSignedIn(menu: try json(#"{"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Alex"}]}}}}}}}]}"#)), "the check asks for the name alone")
         #expect(!Account.isSignedIn(menu: try json(#"{"actions":[]}"#)))
         #expect(!Account.isSignedIn(menu: try json(#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]},"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Alex"}]}}}}}}}]}"#)))
     }
@@ -73,14 +74,6 @@ import Testing
         #expect(WatchTime(player: elsewhere, client: "WEB_REMIX", cpn: "x", login: nil) == nil)
     }
 
-    @Test func pingsOnTheScheduleThenAtTheInterval() throws {
-        let url = try #require(URL(string: "https://s.youtube.com/api/stats/watchtime"))
-        let watch = WatchTime(url: url, scheduled: [10, 20, 30], every: 40, login: nil)
-        #expect(watch.due(0, sent: .zero) == .seconds(10))
-        #expect(watch.due(1, sent: .seconds(5)) == .seconds(20), "a pause ping keeps the schedule")
-        #expect(watch.due(3, sent: .seconds(31)) == .seconds(71), "then 40 s after the last")
-    }
-
     @Test func watchTimeDueSkipsPassedMilestonesWhenLeavingCoalescedCadence() throws {
         let url = try #require(URL(string: "https://s.youtube.com/api/stats/watchtime"))
 
@@ -91,6 +84,7 @@ import Testing
         #expect(standard.due(2, sent: .seconds(120), coalesced: false) == .seconds(160))
         #expect(standard.due(1, sent: .seconds(25), coalesced: false) == .seconds(30), "keeps future scheduled milestones")
         #expect(standard.due(0, sent: .zero, coalesced: false) == .seconds(10))
+        #expect(standard.due(1, sent: .seconds(5), coalesced: false) == .seconds(20), "a pause ping keeps the schedule")
         #expect(standard.due(1, sent: .seconds(10), coalesced: false) == .seconds(20))
         #expect(standard.due(2, sent: .seconds(20), coalesced: false) == .seconds(30))
         #expect(standard.due(3, sent: .seconds(30), coalesced: false) == .seconds(70))

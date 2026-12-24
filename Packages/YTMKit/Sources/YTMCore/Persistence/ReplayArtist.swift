@@ -1,5 +1,3 @@
-import Foundation
-
 /// One artist over every month kept
 public struct ReplayArtist: Sendable {
     public let minutes: Int

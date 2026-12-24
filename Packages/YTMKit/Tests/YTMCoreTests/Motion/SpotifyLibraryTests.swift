@@ -136,14 +136,11 @@ import Testing
 
     @Test func pagesFromWhereTheLastEndedAndFailsOnAnEmptyOneShortOfTheCount() async throws {
         let asked = Mutex<[Int]>([])
-        do {
+        await #expect(throws: stalled, "an empty page short of the count ended the list") {
             _ = try await SpotifyCanvas.pages(cap: .max, failing: stalled) { offset in
                 asked.withLock { $0.append(offset) }
                 return offset == 0 ? SpotifyCanvas.Page(items: [1, 2], read: 30, total: 1000) : SpotifyCanvas.Page(items: [], read: 0, total: 1000)
             }
-            Issue.record("an empty page short of the count ended the list")
-        } catch let error as YTMError {
-            #expect(error == stalled)
         }
         let offsets = asked.withLock(\.self)
         #expect(offsets == [0, 30], "a short page isn't taken for a full one, and an empty one stops the paging")
@@ -152,19 +149,8 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func parallelisesPagesWithBoundedConcurrencyAndExactOffsetOrder() async throws {
-        final class ConcurrencyTracker: Sendable {
-            let state = Mutex((active: 0, peak: 0))
-            func enter() {
-                state.withLock { s in
-                    s.active += 1
-                    if s.active > s.peak { s.peak = s.active }
-                }
-            }
-            func leave() { state.withLock { $0.active -= 1 } }
-            var peak: Int { state.withLock(\.peak) }
-        }
         let tracker = ConcurrencyTracker()
-        let found = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, width: 4, failing: stalled) { offset in
+        let found = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, failing: stalled) { offset in
             tracker.enter()
             defer { tracker.leave() }
             // Earlier offsets finish slower so out-of-order completion still must yield exact offset order
@@ -176,10 +162,10 @@ import Testing
             return SpotifyCanvas.Page(items: Array(offset..<offset + remaining), read: remaining, total: 650)
         }
         #expect(found.items == Array(0..<650) && !found.cut, "exact offset order preserved across parallel waves")
-        #expect(tracker.peak >= 2 && tracker.peak <= 4, "bounded concurrency width 4")
+        #expect((2...4).contains(tracker.snapshot().peak), "bounded concurrency width 4")
 
         // Mid-wave short page falls back cleanly to sequential without skipping entries
-        let shortWave = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, width: 4, failing: stalled) { offset in
+        let shortWave = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, failing: stalled) { offset in
             switch offset {
             case 0: SpotifyCanvas.Page(items: Array(0..<100), read: 100, total: 260)
             case 100: SpotifyCanvas.Page(items: Array(100..<160), read: 60, total: 260)
@@ -192,7 +178,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func speculativeErrorsAreIgnoredOversizedPagesStepSequentiallyAndReserveIsCapped() async throws {
         // An error on an unneeded speculative offset is ignored once an earlier offset finishes the list
-        let shrank = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, width: 4, failing: stalled) { offset in
+        let shrank = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, failing: stalled) { offset in
             switch offset {
             case 0: SpotifyCanvas.Page(items: Array(0..<100), read: 100, total: 350)
             case 100: SpotifyCanvas.Page(items: Array(100..<150), read: 50, total: 150)
@@ -202,7 +188,7 @@ import Testing
         #expect(shrank.items == Array(0..<150) && !shrank.cut)
 
         // A page that reads past pageSize switches to sequential from its end and ignores speculative errors
-        let oversized = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, width: 4, failing: stalled) { offset in
+        let oversized = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, failing: stalled) { offset in
             switch offset {
             case 0: SpotifyCanvas.Page(items: Array(0..<100), read: 100, total: 300)
             case 100: SpotifyCanvas.Page(items: Array(100..<220), read: 120, total: 300)
@@ -213,9 +199,9 @@ import Testing
         #expect(oversized.items == Array(0..<300) && !oversized.cut)
 
         // An absurdly large totalCount caps initial reservation without failing or over-allocating
-        let huge = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, width: 2, failing: stalled) { offset in
+        let huge = try await SpotifyCanvas.pages(pageSize: 100, cap: .max, failing: stalled) { offset in
             if offset == 0 {
-                return SpotifyCanvas.Page(items: [1, 2], read: 2, total: 100_000_000)
+                return SpotifyCanvas.Page(items: [1, 2], read: 2, total: .max)
             }
             return SpotifyCanvas.Page(items: [3], read: 1, total: 3)
         }

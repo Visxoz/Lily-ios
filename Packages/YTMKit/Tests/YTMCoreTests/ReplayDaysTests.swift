@@ -5,10 +5,6 @@ import Testing
 struct ReplayDaysTests {
     private let calendar = gmtCalendar
 
-    private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
-        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast
-    }
-
     private func song(_ id: String, by artists: [ArtistRef] = []) -> Track {
         Track(id: id, title: "Song \(id)", artists: artists)
     }
@@ -37,7 +33,7 @@ struct ReplayDaysTests {
     }
 
     @Test func aFileFromBeforeDaysOfSongsShowsTimeOnly() throws {
-        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 1, "seconds": 600}}, "days": [600]}], "tracks": {"a": {"title": "Song a"}}}"#
+        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 1, "seconds": 600}}, "total": {"plays": 1, "seconds": 600}, "days": [600]}], "tracks": {"a": {"title": "Song a"}}}"#
         var stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
         let first = try days(moment(2026, 11, 1), moment(2026, 11, 1))
         let second = try days(moment(2026, 11, 2), moment(2026, 11, 2))
@@ -113,7 +109,7 @@ struct ReplayDaysTests {
     @Test func daysNumberedOneTooHighAreRepairedOnce() throws {
         let first = try #require(ReplayStats.dayNumber(year: 2026, month: 11, day: 1, calendar: calendar))
         let json = """
-        {"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 3, "seconds": 1020}}, "days": [600, 120, 300]}],
+        {"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 3, "seconds": 1020}}, "total": {"plays": 3, "seconds": 1020}, "days": [600, 120, 300]}],
          "tracks": {"a": {"title": "Song a"}},
          "daily": [{"key": \(first + 3), "songs": {"a": {"plays": 1, "seconds": 300}}, "total": {"plays": 1, "seconds": 300}},
                    {"key": \(first + 2), "songs": {"a": {"plays": 1, "seconds": 120}}, "total": {"plays": 1, "seconds": 120}},

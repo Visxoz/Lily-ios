@@ -1,7 +1,6 @@
 import Foundation
 
-public enum JamConfiguration {
-    public static let enabled = true
+enum JamConfiguration {
     static let relayHost = "jam.visx.red"
     static let pageHost = "visxoz.github.io"
     static let pagePath = "/Lily-ios/jam/"

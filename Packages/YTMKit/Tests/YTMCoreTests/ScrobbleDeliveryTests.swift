@@ -8,11 +8,17 @@ import Testing
     private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     private let track = Track(id: "v", title: "Song", artists: [ArtistRef(id: nil, name: "Artist")])
 
-    private func service(_ store: FileStore, submit: @escaping ScrobbleService.Submit) throws -> ScrobbleService {
+    private func service(
+        _ store: FileStore, client: ScrobbleService.Client = .listenBrainz, baseRateLimitBackoff: Duration = .seconds(1),
+        submit: @escaping ScrobbleService.Submit = { _, _, _ in [] },
+        sendNowPlaying: @escaping ScrobbleService.SendNowPlaying = { _, _, _ in },
+        sendLove: @escaping ScrobbleService.SendLove = { _, _, _, _ in }
+    ) throws -> ScrobbleService {
         let data = try JSONEncoder().encode(ScrobbleService.Session(name: "Listener", key: "test"))
         return ScrobbleService(
-            name: "Test", client: .listenBrainz, item: UUID().uuidString, file: .listens, store: store,
-            readSession: { _ in .data(data) }, submit: submit
+            name: "Test", client: client, item: UUID().uuidString, file: .listens, store: store,
+            baseRateLimitBackoff: baseRateLimitBackoff, readSession: { _ in .data(data) },
+            submit: submit, sendNowPlaying: sendNowPlaying, sendLove: sendLove
         )
     }
 
@@ -145,24 +151,19 @@ import Testing
     @Test func rapidNowPlayingCancelsPreviousInFlightRequest() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
-        let data = try JSONEncoder().encode(ScrobbleService.Session(name: "Listener", key: "test"))
         let started = Mutex<[String]>([])
         let cancelled = Mutex<[String]>([])
-        let service = ScrobbleService(
-            name: "Test", client: .listenBrainz, item: UUID().uuidString, file: .listens, store: store,
-            readSession: { _ in .data(data) },
-            sendNowPlaying: { _, play, _ in
-                started.withLock { $0.append(play.track) }
-                if play.track == "First" {
-                    do {
-                        try await Task.sleep(for: .seconds(30))
-                    } catch {
-                        cancelled.withLock { $0.append(play.track) }
-                        throw error
-                    }
+        let service = try service(store, sendNowPlaying: { _, play, _ in
+            started.withLock { $0.append(play.track) }
+            if play.track == "First" {
+                do {
+                    try await Task.sleep(for: .seconds(30))
+                } catch {
+                    cancelled.withLock { $0.append(play.track) }
+                    throw error
                 }
             }
-        )
+        })
         let firstTrack = Track(id: "a", title: "First", artists: [ArtistRef(id: nil, name: "Artist")])
         let secondTrack = Track(id: "b", title: "Second", artists: [ArtistRef(id: nil, name: "Artist")])
         let firstTask = Task { await service.nowPlaying(firstTrack) }
@@ -178,16 +179,10 @@ import Testing
     @Test func loveSkipsRequestsWhileOffline() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
-        let data = try JSONEncoder().encode(ScrobbleService.Session(name: "Listener", key: "test"))
         let sent = Mutex<[String]>([])
-        let service = ScrobbleService(
-            name: "Last.fm", client: .lastFM(.init(apiKey: "k", apiSecret: "s")), item: UUID().uuidString,
-            file: .scrobbles, store: store,
-            readSession: { _ in .data(data) },
-            sendLove: { play, loved, _, _ in
-                sent.withLock { $0.append("\(play.track):\(loved)") }
-            }
-        )
+        let service = try service(store, client: .lastFM(.init(apiKey: "k", apiSecret: "s")), sendLove: { play, loved, _, _ in
+            sent.withLock { $0.append("\(play.track):\(loved)") }
+        })
         await service.setOnline(false)
         await service.love(track, true)
         let sentOffline = sent.withLock { $0 }
@@ -237,21 +232,15 @@ import Testing
     @Test func repeatedZeroRateLimitBacksOffExponentially() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
-        let data = try JSONEncoder().encode(ScrobbleService.Session(name: "Listener", key: "test"))
         let attempts = Mutex<[ContinuousClock.Instant]>([])
-        let service = ScrobbleService(
-            name: "Test", client: .listenBrainz, item: UUID().uuidString, file: .listens, store: store,
-            baseRateLimitBackoff: .milliseconds(25),
-            readSession: { _ in .data(data) },
-            submit: { _, _, _ in
-                let count = attempts.withLock { list -> Int in
-                    list.append(.now)
-                    return list.count
-                }
-                if count <= 3 { throw ScrobbleService.Failure.rateLimited(.zero) }
-                return []
+        let service = try service(store, baseRateLimitBackoff: .milliseconds(25)) { _, _, _ in
+            let count = attempts.withLock { list -> Int in
+                list.append(.now)
+                return list.count
             }
-        )
+            if count <= 3 { throw ScrobbleService.Failure.rateLimited(.zero) }
+            return []
+        }
         await service.scrobble(track, startedAt: Date(timeIntervalSince1970: 1))
         try await waitFor { store.load(Pending.self, from: .listens)?.isEmpty == true }
         let times = attempts.withLock { $0 }

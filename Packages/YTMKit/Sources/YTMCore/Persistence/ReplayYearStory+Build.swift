@@ -6,12 +6,12 @@ extension ReplayStats {
         months.reduce(0) { $1.key.year == year ? $0 + $1.total.seconds : $0 }
     }
 
-    /// Nil when nothing was played or heard in `year`, pass a precomputed `yearOverYear` value when already calculated to skip a second scan
+    /// Nil when nothing was played or heard in `year`, `yearOverYear` is the change to show if there is one
     public func yearStory(
         for year: Int,
         now: Date,
         calendar: Calendar,
-        yearOverYear precomputedYearOverYear: Double?? = nil
+        yearOverYear: Double? = nil
     ) -> ReplayYearStory? {
         var yearMonthIndices: [Int] = []
         yearMonthIndices.reserveCapacity(12)
@@ -28,7 +28,7 @@ extension ReplayStats {
             let artists: SongArtists
         }
 
-        // One pass over this year's months gathers totals, month leaders and year songs without re-scanning
+        // One pass over this year's months gathers totals, leading artists and year songs without re-scanning
         var yearTotal = Tally()
         var yearSongs: [String: YearSongEntry] = [:]
         yearSongs.reserveCapacity(min(estimatedSongs, tracks.count))
@@ -51,14 +51,15 @@ extension ReplayStats {
             for (hour, heard) in month.hours.enumerated() where hour < 24 && heard > 0 {
                 hourSeconds[hour] += heard
             }
-            let monthIndex = grid.slotIndex(forMonth: month.key.month)
+            let monthIndex = grid.monthNumbers.firstIndex(of: month.key.month)
             // Thirteen-month leap years like Hebrew still contribute day activity even outside the twelve-month arc
-            if let monthIndex, grid.monthStartOffsets.indices.contains(monthIndex) {
+            if let monthIndex {
                 let startOffset = grid.monthStartOffsets[monthIndex]
                 let maxDays = grid.monthDayCounts[monthIndex]
                 for (dayIndex, heard) in month.days.enumerated() where dayIndex < maxDays && heard > 0 {
                     let doy = startOffset + dayIndex
-                    guard doy >= 0, doy < grid.daysInYear else { continue }
+                    // A zone that skipped a date, like Samoa in 2011, can have a year shorter than its months
+                    guard doy < grid.daysInYear else { continue }
                     daySeconds[doy] += heard
                     weekdaySeconds[(grid.jan1WeekdayOffset + doy) % 7] += heard
                 }
@@ -76,32 +77,18 @@ extension ReplayStats {
             monthTotals[monthIndex] += month.total
             monthHasDays[monthIndex] = hasDays
 
-            // Combine year-song folding with this month's top track and dominant artist in one scan
-            var bestSong: Ranked<SongEntry>?
+            // Combine year-song folding with this month's dominant artist in one scan
             var monthArtists: [String: MonthArtist] = [:]
             monthArtists.reserveCapacity(min(month.songs.count, 64))
             for (id, tally) in month.songs {
-                let song: Song
                 let artists: SongArtists
                 if let entryIndex = yearSongs.index(forKey: id) {
                     yearSongs.values[entryIndex].tally += tally
-                    song = yearSongs.values[entryIndex].song
                     artists = yearSongs.values[entryIndex].artists
                 } else {
                     guard let found = tracks[id] else { continue }
-                    song = found
                     artists = Self.uniqueArtists(of: found)
                     yearSongs[id] = YearSongEntry(tally: tally, song: found, artists: artists)
-                }
-                if let current = bestSong {
-                    if tally >= current.tally {
-                        let entry = SongEntry(id: id, song: song)
-                        if tally > current.tally || Self.songComesBefore(entry, current.item) {
-                            bestSong = Ranked(item: entry, tally: tally)
-                        }
-                    }
-                } else {
-                    bestSong = Ranked(item: SongEntry(id: id, song: song), tally: tally)
                 }
                 let songRank = SongRank(tally: tally, id: id)
                 artists.forEach { key, artist in
@@ -112,54 +99,27 @@ extension ReplayStats {
                     }
                 }
             }
-            var dominantKey: String?
-            var dominant: MonthArtist?
-            for (key, artist) in monthArtists {
-                if let current = dominant,
-                   let currentKey = dominantKey,
-                   artist.tally < current.tally || (artist.tally == current.tally && key >= currentKey) {
-                    continue
-                }
-                dominantKey = key
-                dominant = artist
-            }
-            monthTopTracks[monthIndex] = bestSong.map(Self.makeRankedTrack)
-            monthDominantArtists[monthIndex] = dominant?.name
-            monthDominantArtistKeys[monthIndex] = dominantKey
+            let dominant = monthArtists.max { ($0.value.tally, $1.key) < ($1.value.tally, $0.key) }
+            monthTopTracks[monthIndex] = bestTrack(in: month.songs)
+            monthDominantArtists[monthIndex] = dominant?.value.name
+            monthDominantArtistKeys[monthIndex] = dominant?.key
         }
 
         guard yearTotal.plays > 0 || yearTotal.seconds > 0 else { return nil }
 
-        // Build month arcs and locate the peak month in one small twelve-step loop
-        var monthArcs: [ReplayYearStory.MonthArc] = []
-        monthArcs.reserveCapacity(12)
-        var busiestMonthIndex: Int?
-        var busiestMonthSeconds = 0
-        var busiestMonthPlays = 0
-        var activeMonthsCount = 0
-
-        for monthIndex in 0..<12 {
-            let total = monthTotals[monthIndex]
-            let minutes = Self.minutes(total.seconds)
-            if minutes > 0 { activeMonthsCount += 1 }
-            if total.seconds > 0 {
-                let beats = total.seconds > busiestMonthSeconds
-                    || (total.seconds == busiestMonthSeconds && total.plays > busiestMonthPlays)
-                if busiestMonthIndex == nil || beats {
-                    busiestMonthIndex = monthIndex
-                    busiestMonthSeconds = total.seconds
-                    busiestMonthPlays = total.plays
-                }
-            }
-            monthArcs.append(
-                ReplayYearStory.MonthArc(
-                    month: monthIndex + 1,
-                    minutes: minutes,
-                    plays: total.plays,
-                    topTrack: monthTopTracks[monthIndex],
-                    dominantArtist: monthDominantArtists[monthIndex],
-                    dominantArtistKey: monthDominantArtistKeys[monthIndex]
-                )
+        // Most seconds, then most plays, then the earliest
+        let busiestMonthIndex = monthTotals.indices.filter { monthTotals[$0].seconds > 0 }.max {
+            let (a, b) = (monthTotals[$0], monthTotals[$1])
+            return (a.seconds, a.plays, $1) < (b.seconds, b.plays, $0)
+        }
+        let monthArcs = monthTotals.enumerated().map { monthIndex, total in
+            ReplayYearStory.MonthArc(
+                month: monthIndex + 1,
+                minutes: Self.minutes(total.seconds),
+                plays: total.plays,
+                topTrack: monthTopTracks[monthIndex],
+                dominantArtist: monthDominantArtists[monthIndex],
+                dominantArtistKey: monthDominantArtistKeys[monthIndex]
             )
         }
 
@@ -280,11 +240,6 @@ extension ReplayStats {
         )
         // Hours started with days, so a part-detailed year would pass a few weeks off as the whole year
         let rhythm = wholeDays ? Self.buildRhythm(hourSeconds: hourSeconds) : nil
-        let yearOverYearDelta = switch precomputedYearOverYear {
-        case .some(let value): value
-        case .none: change(of: .year(year), now: now, calendar: calendar)?.change
-        }
-        let yearOverYear = yearOverYearDelta.map(ReplayYearStory.YearOverYear.init)
 
         let totalMinutes = Self.minutes(yearTotal.seconds)
 
@@ -299,7 +254,6 @@ extension ReplayStats {
                 topAlbums: topAlbums,
                 artistAccumulators: artistAccumulators,
                 monthArcs: monthArcs,
-                activeMonthsCount: activeMonthsCount,
                 biggestDay: biggestDay,
                 consistency: consistency,
                 rhythm: rhythm,

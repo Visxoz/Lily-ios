@@ -6,23 +6,24 @@ enum KuGou {
     private static let searchHost = "mobileservice.kugou.com"
     private static let lyricsHost = "krcs.kugou.com"
     static let hosts = [searchHost, lyricsHost]
-    static let pageSize = 5
 
     static func searchQuery(for track: Track, artist: String) -> KeyValuePairs<String, String?> {
-        ["format": "json", "keyword": "\(LyricsMatch.title(track.title)) \(artist)", "page": "1", "pagesize": "\(pageSize)", "showtype": "1"]
+        ["format": "json", "keyword": "\(LyricsMatch.title(track.title)) \(artist)", "page": "1", "pagesize": "5", "showtype": "1"]
     }
 
-    /// Three requests to China, one after another.
-    static func lyrics(for track: Track) async throws -> Lyrics? {
+    typealias Get = (String, String, KeyValuePairs<String, String?>) async throws -> Data?
+
+    /// Three requests to China, one after another, `get` lets tests stand in for the site
+    static func lyrics(for track: Track, get: Get = LyricsSite.get) async throws -> Lyrics? {
         guard let artist = LyricsMatch.artist(track), let duration = track.duration, duration > 0, duration <= Int.max / 1_000,
-              let songs = try await LyricsSite.get(searchHost, "/api/v3/search/song", searchQuery(for: track, artist: artist)),
+              let songs = try await get(searchHost, "/api/v3/search/song", searchQuery(for: track, artist: artist)),
               let hash = try hash(in: songs, for: track),
               // The hash names the recording; a search by name alone often finds another version's lyrics.
-              let found = try await LyricsSite.get(
+              let found = try await get(
                   lyricsHost, "/search", ["ver": "1", "man": "yes", "client": "mobi", "keyword": "", "duration": String(duration * 1000), "hash": hash]
               ),
               let pick = try candidate(in: found, for: track),
-              let file = try await LyricsSite.get(
+              let file = try await get(
                   lyricsHost, "/download",
                   ["ver": "1", "client": "pc", "id": pick.id, "accesskey": pick.key, "fmt": "krc", "charset": "utf8"]
               )

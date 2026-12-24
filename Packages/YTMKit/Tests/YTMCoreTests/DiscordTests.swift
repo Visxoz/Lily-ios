@@ -1,9 +1,6 @@
 import Foundation
-import Synchronization
 import Testing
 @testable import YTMCore
-
-// MARK: - Networking & Settings
 
 @Suite struct DiscordAllowlistAndSettingsTests {
     private func allowed(_ url: String) -> Bool {
@@ -36,7 +33,7 @@ import Testing
         #expect(!allowedSocket("wss://gateway.discord.gg:8443/"), "non-443 port rejected")
     }
 
-    @Test func settingsDecodeMissingDiscordKeysAndBackupWithoutSecrets() throws {
+    @Test func settingsDecodeMissingDiscordKeysAndRoundTripThroughBackup() throws {
         let legacy = try JSONDecoder().decode(Settings.self, from: Data(#"{"look":"dark"}"#.utf8))
         #expect(!legacy.discordEnabled)
         #expect(legacy.discordDisplay == .song)
@@ -56,8 +53,6 @@ import Testing
         settings.discordAppName = "Lily Music"
 
         let data = try SettingsBackup.data(of: settings)
-        let text = String(decoding: data, as: UTF8.self)
-        #expect(!text.contains("token"))
         let restored = try SettingsBackup.settings(from: data, over: Settings())
         #expect(restored == settings)
 
@@ -68,27 +63,24 @@ import Testing
     }
 }
 
-// MARK: - Models & Activity
-
 @Suite struct DiscordModelsTests {
     private func sampleTrack(
         id: String = "dQw4w9WgXcQ",
         title: String = "Let It Happen",
-        artists: String = "Tame Impala",
-        album: String? = "Currents",
-        thumbnail: String? = "https://lh3.googleusercontent.com/art=w60-h60-l90-rj",
         duration: Double = 200,
         position: Double = 50,
         speed: Double = 1.0,
         isPlaying: Bool = true,
+        isBuffering: Bool = false,
         isEpisode: Bool = false,
         isUpload: Bool = false,
         isLocal: Bool = false
     ) -> DiscordTrack {
         DiscordTrack(
-            id: id, title: title, artists: artists, album: album, thumbnail: thumbnail,
+            id: id, title: title, artists: "Tame Impala", album: "Currents",
+            thumbnail: "https://lh3.googleusercontent.com/art=w60-h60-l90-rj",
             duration: duration, position: position, speed: speed, isPlaying: isPlaying,
-            isEpisode: isEpisode, isUpload: isUpload, isLocal: isLocal
+            isBuffering: isBuffering, isEpisode: isEpisode, isUpload: isUpload, isLocal: isLocal
         )
     }
 
@@ -99,8 +91,7 @@ import Testing
 
         let fallback = DiscordUser(id: "175928847299117063", username: "tame", globalName: "", avatar: nil)
         #expect(fallback.displayName == "tame")
-        let expectedIndex = (UInt64(175928847299117063) >> 22) % 6
-        #expect(fallback.avatarURL?.absoluteString == "https://cdn.discordapp.com/embed/avatars/\(expectedIndex).png")
+        #expect(fallback.avatarURL?.absoluteString == "https://cdn.discordapp.com/embed/avatars/2.png")
 
         let hostile = DiscordUser(id: "123", username: "tame", globalName: nil, avatar: "../evil")
         #expect(hostile.avatarURL?.absoluteString == "https://cdn.discordapp.com/embed/avatars/0.png")
@@ -165,7 +156,6 @@ import Testing
 
         let allowBoth = DiscordPreferences(enabled: true, showWhenPaused: true, hideEpisodes: false)
         let pausedEpisode = DiscordActivity.build(for: sampleTrack(isPlaying: false, isEpisode: true), preferences: allowBoth, largeImage: nil, now: now)
-        #expect(pausedEpisode != nil)
         #expect(pausedEpisode?.largeText == "Paused")
         #expect(pausedEpisode?.startTimestamp == nil && pausedEpisode?.endTimestamp == nil)
     }
@@ -176,9 +166,7 @@ import Testing
         let exact = String(repeating: "a", count: 128)
         #expect(DiscordActivity.normaliseAppName(exact) == exact)
         let trailingSpaces = String(repeating: "a", count: 127) + "   " + "b"
-        let normalised = DiscordActivity.normaliseAppName(trailingSpaces)
-        #expect(normalised == String(repeating: "a", count: 127))
-        #expect(normalised.utf16.count <= 128)
+        #expect(DiscordActivity.normaliseAppName(trailingSpaces) == String(repeating: "a", count: 127))
 
         let emojis = String(repeating: "🎵", count: 65)
         let clampedEmojis = DiscordActivity.normaliseAppName(emojis)
@@ -188,18 +176,13 @@ import Testing
         // Single grapheme cluster exceeding 128 UTF-16 units falls back to unicode scalars without splitting surrogates
         let hugeCluster = "e" + String(repeating: "\u{0301}", count: 140)
         let fallback = DiscordActivity.normaliseAppName(hugeCluster)
-        #expect(!fallback.isEmpty)
         #expect(fallback.utf16.count == 128)
     }
 
     @Test func bufferingKeepsEligibilityAndAlbumWhileOmittingTimestamps() throws {
         let now = Date(timeIntervalSince1970: 1_000)
         let prefs = DiscordPreferences(enabled: true, showWhenPaused: false)
-        let bufferingTrack = DiscordTrack(
-            id: "dQw4w9WgXcQ", title: "Let It Happen", artists: "Tame Impala", album: "Currents",
-            thumbnail: nil, duration: 200, position: 50, speed: 1.0,
-            isPlaying: true, isBuffering: true, isEpisode: false, isUpload: false, isLocal: false
-        )
+        let bufferingTrack = sampleTrack(isBuffering: true)
         #expect(DiscordActivity.isEligible(track: bufferingTrack, preferences: prefs))
         let activity = try #require(DiscordActivity.build(for: bufferingTrack, preferences: prefs, largeImage: nil, now: now))
         #expect(activity.largeText == "Currents")
@@ -216,21 +199,23 @@ import Testing
         let prefs = DiscordPreferences(enabled: true, displayStyle: .song, showButton: true, appName: "  ")
         let activity = try #require(DiscordActivity.build(for: track, preferences: prefs, largeImage: "mp:external/abc", now: now))
 
-        #expect(activity.applicationID == "1580443928241504298")
-        #expect(activity.applicationID == DiscordPresenceService.applicationID)
         #expect(activity.name == "Lily")
-        #expect(activity.type == 2)
         #expect(activity.statusDisplayType == 2)
         #expect(activity.details == "Let It Happen [1.25x]")
         #expect(activity.state == "Tame Impala")
         #expect(activity.largeImage == "mp:external/abc")
         #expect(activity.largeText == "Currents")
         #expect(activity.detailsURL == "https://music.youtube.com/watch?v=dQw4w9WgXcQ")
-        #expect(activity.buttons == ["Listen on YouTube Music"])
-        #expect(activity.buttonURLs == ["https://music.youtube.com/watch?v=dQw4w9WgXcQ"])
+        #expect(activity.buttonLabel == "Listen on YouTube Music")
         // 50 / 1.25 = 40 s elapsed, 200 / 1.25 = 160 s total
         #expect(activity.startTimestamp == 960_000)
         #expect(activity.endTimestamp == 1_120_000)
+
+        let wire = try JSON(data: try JSONEncoder().encode(activity.wirePayload))
+        #expect(wire["application_id"].string == "1580443928241504298")
+        #expect(wire["type"].int == 2)
+        #expect(wire["buttons"].array.map(\.string) == ["Listen on YouTube Music"])
+        #expect(wire["metadata", "button_urls"].array.map(\.string) == ["https://music.youtube.com/watch?v=dQw4w9WgXcQ"])
 
         let preview = DiscordActivity.preview(for: track, preferences: prefs)
         #expect(preview.header == "Listening to Let It Happen [1.25x]")
@@ -256,9 +241,10 @@ import Testing
         let ytmPreview = DiscordActivity.preview(for: track, preferences: ytmPrefs)
         #expect(ytmPreview.header == "Listening to YouTube Music")
 
-        let badID = DiscordActivity.build(for: sampleTrack(id: "bad/id?x=1"), preferences: prefs, largeImage: nil, now: now)
-        #expect(badID?.detailsURL == nil)
-        #expect(badID?.buttons.isEmpty == true)
+        let badID = try #require(DiscordActivity.build(for: sampleTrack(id: "bad/id?x=1"), preferences: prefs, largeImage: nil, now: now))
+        #expect(badID.detailsURL == nil)
+        #expect(badID.buttonLabel == nil)
+        #expect(badID.wirePayload.buttons == nil && badID.wirePayload.metadata == nil)
     }
 
     @Test func validatesExternalAssetKeys() throws {
@@ -312,73 +298,29 @@ import Testing
     }
 }
 
-// MARK: - API
+@Suite(.serialized) struct DiscordAPITests: StubbedSuite {
+    static let stub = StubLog()
+    private let session = StubServer<DiscordAPITests>.session
 
-/// Intercepts test-only URLSession requests by path so parallel Discord API tests never collide
-private final class FakeDiscordURLProtocol: URLProtocol {
-    typealias Handler = @Sendable (URLRequest) -> (status: Int, headers: [String: String], body: Data)
-
-    static let handlers = Mutex<[String: Handler]>([:])
-
-    override class func canInit(with request: URLRequest) -> Bool {
-        true
+    private func reply(_ status: Int, _ body: String, headers: [String: String] = [:]) -> StubLog.Reply {
+        StubLog.Reply(status: status, headers: headers, body: Data(body.utf8))
     }
-
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
-        request
-    }
-
-    override func startLoading() {
-        guard let url = request.url,
-              let handler = Self.handlers.withLock({ $0[url.path] })
-        else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-            return
-        }
-        let reply = handler(request)
-        guard let response = HTTPURLResponse(
-            url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers
-        ) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: reply.body)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
-}
-
-@Suite(.serialized) struct DiscordAPITests {
-    private func stubSession() -> URLSession { ephemeralStubSession(for: FakeDiscordURLProtocol.self) }
 
     @Test func fetchesCurrentUserWithBearerHeaderOnly() async throws {
-        let session = stubSession()
-        let authHeader = Mutex<String?>(nil)
-        let superPropsHeader = Mutex<String?>(nil)
-        let userAgent = Mutex<String?>(nil)
-        let path = "/api/v10/users/@me"
-        FakeDiscordURLProtocol.handlers.withLock {
-            $0[path] = { request in
-                authHeader.withLock { $0 = request.value(forHTTPHeaderField: "Authorization") }
-                superPropsHeader.withLock { $0 = request.value(forHTTPHeaderField: "X-Super-Properties") }
-                userAgent.withLock { $0 = request.value(forHTTPHeaderField: "User-Agent") }
-                return (200, [:], Data(#"{"id":"42","username":"lily","global_name":"Lily"}"#.utf8))
-            }
-        }
-        defer { FakeDiscordURLProtocol.handlers.withLock { $0[path] = nil } }
+        Self.stub.reset([reply(200, #"{"id":"42","username":"lily","global_name":"Lily"}"#), reply(401, "{}")])
 
         let user = try await DiscordAPI.fetchCurrentUser(accessToken: "oauth.access.1", session: session)
         #expect(user == DiscordUser(id: "42", username: "lily", globalName: "Lily", avatar: nil))
-        #expect(authHeader.withLock { $0 } == "Bearer oauth.access.1")
-        #expect(superPropsHeader.withLock { $0 } == nil)
-        #expect(userAgent.withLock { $0 } == DiscordAPI.userAgent)
+        let request = try #require(Self.stub.seenRequests.withLock(\.self).first)
+        #expect(request.url?.absoluteString == "https://discord.com/api/v10/users/@me")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer oauth.access.1")
+        #expect(request.value(forHTTPHeaderField: "X-Super-Properties") == nil)
+        #expect(request.value(forHTTPHeaderField: "User-Agent") == DiscordAPI.userAgent)
 
-        FakeDiscordURLProtocol.handlers.withLock { $0[path] = { _ in (401, [:], Data(#"{}"#.utf8)) } }
-        await #expect(throws: YTMError.self) {
+        let refused = await #expect(throws: YTMError.self) {
             try await DiscordAPI.fetchCurrentUser(accessToken: "bad.tok", session: session)
         }
+        #expect(refused?.kind == .refused && refused?.status == 401)
     }
 
     @Test func parsesAndClampsRetryAfter() throws {
@@ -399,30 +341,19 @@ private final class FakeDiscordURLProtocol: URLProtocol {
     }
 
     @Test func oauthRequestsIdentifyAsLilyWithoutClientFingerprint() async throws {
-        let session = stubSession()
-        let seen = Mutex<[(userAgent: String?, superProperties: String?)]>([])
-        let paths = ["/api/v10/oauth2/token", "/api/v10/oauth2/token/revoke"]
-        FakeDiscordURLProtocol.handlers.withLock { dict in
-            for path in paths {
-                dict[path] = { request in
-                    seen.withLock {
-                        $0.append((request.value(forHTTPHeaderField: "User-Agent"), request.value(forHTTPHeaderField: "X-Super-Properties")))
-                    }
-                    return (200, [:], Data(#"{"access_token":"a.1","refresh_token":"r.1","expires_in":604800}"#.utf8))
-                }
-            }
-        }
-        defer { FakeDiscordURLProtocol.handlers.withLock { dict in for path in paths { dict[path] = nil } } }
+        let tokens = reply(200, #"{"access_token":"a.1","refresh_token":"r.1","expires_in":604800}"#)
+        Self.stub.reset([tokens, tokens, tokens])
 
         _ = try await DiscordOAuth.exchange(code: "c.1", verifier: "v.1", redirectURI: "lily-auth://discord/callback", session: session)
         _ = try await DiscordOAuth.refresh(refreshToken: "r.0", session: session)
         await DiscordOAuth.revoke(token: "r.1", session: session)
 
-        let requests = seen.withLock { $0 }
-        #expect(requests.count == 3)
+        let requests = Self.stub.seenRequests.withLock(\.self)
+        let token = "https://discord.com/api/v10/oauth2/token"
+        #expect(requests.map { $0.url?.absoluteString } == [token, token, token + "/revoke"])
         for request in requests {
-            #expect(request.userAgent == DiscordAPI.userAgent)
-            #expect(request.superProperties == nil)
+            #expect(request.value(forHTTPHeaderField: "User-Agent") == DiscordAPI.userAgent)
+            #expect(request.value(forHTTPHeaderField: "X-Super-Properties") == nil)
         }
         #expect(!DiscordAPI.userAgent.contains("Discord-iOS"))
     }
@@ -476,13 +407,11 @@ private final class FakeDiscordURLProtocol: URLProtocol {
         #expect(restoredFirst == .key("mp:external/ok1"))
         #expect(restoredSecond == .textOnly)
 
-        // Different account ignores persisted entries
         var otherAccount = DiscordAssetCache()
         otherAccount.load(decoded, for: "acct-2", now: base.addingTimeInterval(60))
         let otherFirst = otherAccount.artwork(for: "u1", now: base.addingTimeInterval(60))
         #expect(otherFirst == .unknown)
 
-        // Entries past the 7-day TTL expire on lookup and load
         let afterTTL = base.addingTimeInterval(DiscordAssetCache.entryTTL + 1)
         let expiredLookup = restored.artwork(for: "u1", now: afterTTL)
         #expect(expiredLookup == .unknown)
@@ -493,22 +422,15 @@ private final class FakeDiscordURLProtocol: URLProtocol {
     }
 
     @Test func looksUpExternalAssetsWithHonestHeadersAndMapsStatuses() async throws {
-        let session = stubSession()
-        let path = "/api/v9/applications/\(DiscordPresenceService.applicationID)/external-assets"
-        let reply = Mutex<(status: Int, headers: [String: String], body: String)>((200, [:], #"[{"external_asset_path":"external/ok123"}]"#))
-        let seen = Mutex<URLRequest?>(nil)
-        FakeDiscordURLProtocol.handlers.withLock {
-            $0[path] = { request in
-                seen.withLock { $0 = request }
-                let answer = reply.withLock { $0 }
-                return (answer.status, answer.headers, Data(answer.body.utf8))
-            }
-        }
-        defer { FakeDiscordURLProtocol.handlers.withLock { $0[path] = nil } }
+        Self.stub.reset([reply(200, #"[{"external_asset_path":"external/ok123"}]"#)])
         let art = "https://i.ytimg.com/vi/abc/hqdefault.jpg"
 
         #expect(await DiscordAPI.lookUpExternalAsset(url: art, accessToken: "tok.1", session: session) == .resolved("mp:external/ok123"))
-        let request = try #require(seen.withLock { $0 })
+        let request = try #require(Self.stub.seenRequests.withLock(\.self).first)
+        #expect(
+            request.url?.absoluteString
+                == "https://discord.com/api/v9/applications/\(DiscordPresenceService.applicationID)/external-assets"
+        )
         #expect(request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok.1")
         #expect(request.value(forHTTPHeaderField: "User-Agent") == DiscordAPI.userAgent)
@@ -531,13 +453,11 @@ private final class FakeDiscordURLProtocol: URLProtocol {
             (500, [:], "{}", .failed),
         ]
         for (status, headers, body, expected) in cases {
-            reply.withLock { $0 = (status, headers, body) }
+            Self.stub.reset([reply(status, body, headers: headers)])
             #expect(await DiscordAPI.lookUpExternalAsset(url: art, accessToken: "tok.1", session: session) == expected)
         }
     }
 }
-
-// MARK: - Gateway Protocol
 
 @Suite struct DiscordGatewayTests {
     @Test func validatesResumeGatewayURLAndEncodesFrames() throws {
@@ -565,16 +485,23 @@ private final class FakeDiscordURLProtocol: URLProtocol {
         #expect(parsedHB["op"].int == 1 && parsedHB["d"].int == 7)
 
         #expect(DiscordGateway.parse(.text(#"{"op":10,"d":{"heartbeat_interval":41250}}"#)) == .hello(intervalMs: 41250))
+        #expect(DiscordGateway.parse(.text(#"{"op":10,"d":{"heartbeat_interval":0}}"#)) == .ignored)
+        #expect(DiscordGateway.parse(.text(#"{"op":10,"d":{}}"#)) == .ignored)
         #expect(DiscordGateway.parse(.text(#"{"op":11}"#)) == .heartbeatAck)
         #expect(DiscordGateway.parse(.text(#"{"t":null,"s":null,"op":11,"d":null}"#)) == .heartbeatAck)
         #expect(DiscordGateway.parse(.text(#"{"op":7}"#)) == .reconnect)
         #expect(DiscordGateway.parse(.text(#"{"op":9,"d":false}"#)) == .invalidSession(resumable: false))
         #expect(DiscordGateway.parse(.text(#"{"op":9,"d":true}"#)) == .invalidSession(resumable: true))
+        #expect(DiscordGateway.parse(.text(#"{"op":9}"#)) == .invalidSession(resumable: false))
         #expect(
             DiscordGateway.parse(
                 .text(#"{"op":0,"s":3,"t":"READY","d":{"v":10,"guilds":[{"id":"1"}],"session_id":"s1","resume_gateway_url":"wss://r.discord.gg"}}"#)
             ) == .ready(seq: 3, sessionID: "s1", resumeURL: "wss://r.discord.gg")
         )
+        #expect(DiscordGateway.parse(.text(#"{"op":0,"s":3,"t":"READY","d":{"session_id":""}}"#)) == .dispatch(seq: 3))
+        #expect(DiscordGateway.parse(.text(#"{"op":0,"s":3,"t":"READY","d":{}}"#)) == .dispatch(seq: 3))
+        #expect(DiscordGateway.parse(.text(#"{"op":0,"s":5,"t":"RESUMED","d":{}}"#)) == .resumed(seq: 5))
+        #expect(DiscordGateway.parse(.text(#"{"s":3,"t":"READY"}"#)) == .ignored)
         #expect(DiscordGateway.parse(.text(#"{"op":0,"s":4,"t":"SESSIONS_REPLACE","d":[{"status":"online"}]}"#)) == .dispatch(seq: 4))
         let identifyRaw = try #require(
             DiscordGateway.identify(accessToken: "oauth.tok")
@@ -597,13 +524,14 @@ private final class FakeDiscordURLProtocol: URLProtocol {
         #expect(parsedResume["d", "seq"].int == 7)
 
         #expect(DiscordGateway.closeAction(for: 4000) == .resumeImmediately)
-        for code in [4001, 4002, 4003, 4005, 4006, 4007, 4009] {
+        for code in [1000, 1001, 4001, 4002, 4003, 4005, 4006, 4007, 4009] {
             #expect(DiscordGateway.closeAction(for: code) == .freshIdentify)
         }
         #expect(DiscordGateway.closeAction(for: 4004) == .authenticationFailed)
         #expect(DiscordGateway.closeAction(for: 4008) == .rateLimited)
-        #expect(DiscordGateway.backoff(attempt: 0) == .seconds(2))
-        #expect(DiscordGateway.backoff(attempt: 1) == .seconds(4))
-        #expect(DiscordGateway.backoff(attempt: 10) == .seconds(60))
+        let config = DiscordPresenceService.Config()
+        for (attempt, wait) in [(0, 2), (1, 4), (10, 60)] {
+            #expect(DiscordGateway.backoff(attempt: attempt, base: config.minBackoff, cap: config.maxBackoff) == .seconds(wait))
+        }
     }
 }

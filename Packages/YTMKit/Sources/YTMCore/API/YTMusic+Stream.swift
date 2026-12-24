@@ -1,8 +1,9 @@
 import Foundation
 
 extension YTMusic {
-    /// The free path: visionOS, the web client with a PO token, then AAC-only clients, best_audio within the quality's cap
-    /// (Opus first, AAC after). With `itag`, that format only, so a download can carry on from another client's URL.
+    /// The free path: clients giving plain URLs, the web client with a PO token, then lesser or cut-off clients, taking
+    /// `bestAudio` within the quality's cap (Opus first, AAC after). With `itag`, that format only,
+    /// so a download can carry on from another client's URL.
     @concurrent
     public func stream(videoId: String, quality: AudioQuality, itag: Int? = nil) async throws -> ResolvedStream {
         try await StreamResolver(innerTube: innerTube, store: store).resolve(videoId: videoId, maxKbps: quality.maxKbps, itag: itag)

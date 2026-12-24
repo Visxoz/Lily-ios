@@ -14,17 +14,9 @@ actor TidalCovers {
     /// The album's square cover, empty when Tidal surely has none, nil when it couldn't be asked, `forAlbum` false when
     /// the answer is the song's alone, as Deezer had no sure match or Tidal no edition of the album
     func covers(
-        title: String, artist: String, album: String, duration: Int?, cellular: Bool
-    ) async -> (covers: [MotionShape: MotionCover], forAlbum: Bool)? {
-        await covers(title: title, artist: artist, album: album, duration: duration, cellular: cellular) { request in
-            try await ThirdParty.shared.data(for: request)
-        }
-    }
-
-    func covers(
         title: String, artist: String, album: String, duration: Int?, cellular: Bool,
         now: @Sendable () -> ContinuousClock.Instant = { .now },
-        fetch: @Sendable (URLRequest) async throws -> Data
+        fetch: @Sendable (URLRequest) async throws -> Data = { try await ThirdParty.shared.data(for: $0) }
     ) async -> (covers: [MotionShape: MotionCover], forAlbum: Bool)? {
         guard !withdrawn, deezerBlockedUntil.map({ now() >= $0 }) ?? true else { return nil }
         do {
@@ -112,17 +104,12 @@ actor TidalCovers {
 
     /// Top few Deezer matches for ISRC lookup
     static func search(title: String, artist: String) -> URL? {
-        MotionLookup.url("api.deezer.com", "/search/track", [
-            URLQueryItem(name: "q", value: "\(artist) \(title)"), URLQueryItem(name: "limit", value: "5"),
-        ])
+        LyricsSite.url("api.deezer.com", "/search/track", ["q": "\(artist) \(title)", "limit": "5"])
     }
 
     /// Enough editions of the song to find the album's cover without pulling a huge list
     static func editions(of isrc: String) -> URL? {
-        MotionLookup.url("api.tidal.com", "/v1/tracks", [
-            URLQueryItem(name: "isrc", value: isrc), URLQueryItem(name: "countryCode", value: "US"),
-            URLQueryItem(name: "limit", value: "25"),
-        ])
+        LyricsSite.url("api.tidal.com", "/v1/tracks", ["isrc": isrc, "countryCode": "US", "limit": "25"])
     }
 
     /// The first edition named as the song's album with a moving cover, `named` when any edition is, as only then is

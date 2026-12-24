@@ -24,9 +24,7 @@ public enum AutoEq {
     private static var file: URL { URL.cachesDirectory.appending(path: "autoeq.md", directoryHint: .notDirectory) }
     private struct CachedList: Sendable {
         let file: URL
-        let sec: Int
-        let nsec: Int
-        let size: Int64
+        let stamp: (sec: Int, nsec: Int, size: Int64)
         let models: [Model]
     }
 
@@ -49,13 +47,12 @@ public enum AutoEq {
         try await listCalls.value(for: file) {
             let stamp = fileStamp(file)
             let existing: [Model]?
-            if let stamp, let cached = listCache.withLock({ $0 }),
-               cached.file == file, cached.sec == stamp.sec, cached.nsec == stamp.nsec, cached.size == stamp.size {
+            if let stamp, let cached = listCache.withLock({ $0 }), cached.file == file, cached.stamp == stamp {
                 existing = cached.models
             } else {
                 existing = kept(in: file)
                 if let existing, let stamp {
-                    listCache.withLock { $0 = CachedList(file: file, sec: stamp.sec, nsec: stamp.nsec, size: stamp.size, models: existing) }
+                    listCache.withLock { $0 = CachedList(file: file, stamp: stamp, models: existing) }
                 }
             }
             if let existing, file.timeLeft(under: freshFor) > .zero { return existing }
@@ -69,7 +66,7 @@ public enum AutoEq {
                     return fetched.count >= minModels ? fetched : nil
                 }
                 if let updated = fileStamp(file) {
-                    listCache.withLock { $0 = CachedList(file: file, sec: updated.sec, nsec: updated.nsec, size: updated.size, models: loaded) }
+                    listCache.withLock { $0 = CachedList(file: file, stamp: updated, models: loaded) }
                 }
                 return loaded
             } catch {
@@ -114,7 +111,7 @@ public enum AutoEq {
         let query = query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return [] }
         let isASCIIQuery = query.utf8.allSatisfy { $0 < 0x80 }
-        let needle = isASCIIQuery ? query.utf8.map { $0 >= 65 && $0 <= 90 ? $0 | 0x20 : $0 } : []
+        let needle = isASCIIQuery ? query.utf8.map(\.asciiLowercased) : []
         var matches: [Model] = []
         matches.reserveCapacity(min(shown, models.count))
         for model in models {

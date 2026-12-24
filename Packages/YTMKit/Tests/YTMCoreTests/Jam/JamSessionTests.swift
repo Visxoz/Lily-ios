@@ -58,6 +58,15 @@ import Testing
         }
     }
 
+    /// A session under way on one socket, with the watchdog its test cancels
+    private func started(_ guest: JamSession.Guest?) async -> (JamSession, Socket, Task<Void, any Error>) {
+        let socket = Socket()
+        let session = JamSession(guest: guest) { _ in socket }
+        let timeout = watchdog(session, socket)
+        await session.start()
+        return (session, socket, timeout)
+    }
+
     @Test func liveHandshakeAndReplayRejection() async throws {
         let hostSocket = Socket()
         let guestSocket = Socket()
@@ -124,13 +133,10 @@ import Testing
     }
 
     @Test func conflictingWelcomeCannotPickAnotherGuestsBadge() async throws {
-        let socket = Socket()
         var host = JamHost()
-        let guest = JamSession(guest: .init(invite: host.invite, name: "Guest")) { _ in socket }
-        let timeout = watchdog(guest, socket)
+        let (guest, socket, timeout) = await started(.init(invite: host.invite, name: "Guest"))
         defer { timeout.cancel() }
         var events = guest.updates.makeAsyncIterator()
-        await guest.start()
         admit(try await socket.next(), to: &host)
         await guest.receive(welcome(slot: 2), on: 1)
         let members = [UInt8(0), 1, 2].map { JamMember(slot: $0, name: "Guest") }
@@ -268,13 +274,10 @@ import Testing
 
     @Test(arguments: [true, false])
     func anOfflineGuestRetriesForLongerThanAnOnlineOneWaitsForTheHost(_ offline: Bool) async throws {
-        let socket = Socket()
         var host = JamHost()
-        let guest = JamSession(guest: .init(invite: host.invite, name: "Guest")) { _ in socket }
-        let timeout = watchdog(guest, socket)
+        let (guest, socket, timeout) = await started(.init(invite: host.invite, name: "Guest"))
         defer { timeout.cancel() }
         var events = guest.updates.makeAsyncIterator()
-        await guest.start()
         admit(try await socket.next(), to: &host)
         let before = ContinuousClock.now
         await guest.receive(welcome(slot: 1), on: 1)
@@ -297,26 +300,20 @@ import Testing
 
     @Test(arguments: [true, false])
     func aDenialAfterJoiningIsATimeoutNotTheHostsRefusal(_ joined: Bool) async throws {
-        let socket = Socket()
         var host = JamHost()
-        let guest = JamSession(guest: .init(invite: host.invite, name: "Guest")) { _ in socket }
-        let timeout = watchdog(guest, socket)
+        let (guest, socket, timeout) = await started(.init(invite: host.invite, name: "Guest"))
         defer { timeout.cancel() }
         var events = guest.updates.makeAsyncIterator()
-        await guest.start()
         admit(try await socket.next(), to: &host)
         if joined { await guest.receive(welcome(slot: 1), on: 1) }
         await guest.receive(Data([0x89, JamClose.denied.rawValue]), on: 1)
         #expect(await events.next() == .closed(joined ? .expired : .denied))
     }
 
-    @Test func unansweredPingStartsOneReconnect() async throws {
-        let socket = Socket()
-        let host = JamSession(guest: nil) { _ in socket }
-        let timeout = watchdog(host, socket)
+    @Test func unansweredPingStartsOneReconnect() async {
+        let (host, socket, timeout) = await started(nil)
         defer { timeout.cancel() }
         var events = host.updates.makeAsyncIterator()
-        await host.start()
         await host.receive(welcome(slot: 0), on: 1)
         _ = await events.next()
         _ = await events.next()
@@ -330,13 +327,10 @@ import Testing
         #expect(await host.jobs.isEmpty)
     }
 
-    @Test func endingClosesASilentRelay() async throws {
-        let socket = Socket()
-        let host = JamSession(guest: nil) { _ in socket }
-        let timeout = watchdog(host, socket)
+    @Test func endingClosesASilentRelay() async {
+        let (host, socket, timeout) = await started(nil)
         defer { timeout.cancel() }
         var events = host.updates.makeAsyncIterator()
-        await host.start()
         socket.inbound.push(welcome(slot: 0))
         guard case .hosting = await events.next() else {
             Issue.record("Host didn't start")
@@ -381,13 +375,10 @@ import Testing
         #expect(await events.next() == .closed(.ended))
     }
 
-    @Test func aFullJamStillTurnsAwayAGuestWaitingToBeLetIn() async throws {
-        let socket = Socket()
-        let guest = JamSession(guest: .init(invite: JamHost().invite, name: "Guest")) { _ in socket }
-        let timeout = watchdog(guest, socket)
+    @Test func aFullJamStillTurnsAwayAGuestWaitingToBeLetIn() async {
+        let (guest, _, timeout) = await started(.init(invite: JamHost().invite, name: "Guest"))
         defer { timeout.cancel() }
         var events = guest.updates.makeAsyncIterator()
-        await guest.start()
         await guest.receive(Data([0x82]), on: 1)
         #expect(await events.next() == .waiting)
         await guest.receive(Data([0x89, JamClose.full.rawValue]), on: 1)
@@ -505,12 +496,9 @@ import Testing
     }
 
     @Test func pathChangedOnlyResamplesClockOnRecoveryOrInterfaceSwitch() async throws {
-        let socket = Socket()
-        let host = JamSession(guest: nil) { _ in socket }
-        let timeout = watchdog(host, socket)
+        let (host, socket, timeout) = await started(nil)
         defer { timeout.cancel() }
         var events = host.updates.makeAsyncIterator()
-        await host.start()
         _ = try await socket.next()
         socket.inbound.push(welcome(slot: 0))
         _ = await events.next()
@@ -518,17 +506,14 @@ import Testing
 
         // Cancel the initial welcome clock sample so we only observe what pathChanged triggers
         await host.jobs[.sample]?.cancel()
-        // Same satisfied interface churn must not spawn a new clock sampling burst
         let before = await host.jobs[.sample]
         await host.pathChanged(true, interfaceChanged: false)
         #expect(await host.jobs[.sample] == before, "duplicate satisfied path skips sampleClock")
 
-        // Switching interface (e.g. Wi-Fi <-> cellular or VPN toggle) starts a fresh sampleClock burst
         await host.pathChanged(true, interfaceChanged: true)
         let resampled = await host.jobs[.sample]
         #expect(resampled != nil && resampled != before, "interface switch triggers sampleClock")
 
-        // Forwarded recovery flag still resamples even if online remained true
         await host.pathChanged(true, recovered: true, interfaceChanged: false)
         let afterRecovery = await host.jobs[.sample]
         #expect(afterRecovery != nil && afterRecovery != resampled, "recovered flag triggers sampleClock even while online")
@@ -556,9 +541,7 @@ import Testing
         #expect(tracker.advance(satisfied: true, signature: wifiVPN) == .init(satisfied: true, recovered: false, interfaceChanged: true))
         // Switching tunnel interface name over the same bearer mask is also detected
         #expect(tracker.advance(satisfied: true, signature: wifiVPN2) == .init(satisfied: true, recovered: false, interfaceChanged: true))
-        // Turning the VPN back off reports an interface switch
         #expect(tracker.advance(satisfied: true, signature: wifi) == .init(satisfied: true, recovered: false, interfaceChanged: true))
-        // Dropping offline then returning on cellular reports recovery
         #expect(tracker.advance(satisfied: false, signature: nil) == .init(satisfied: false, recovered: false, interfaceChanged: false))
         #expect(tracker.advance(satisfied: true, signature: cellular) == .init(satisfied: true, recovered: true, interfaceChanged: false))
     }

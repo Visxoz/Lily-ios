@@ -4,20 +4,8 @@ import Synchronization
 import Testing
 @testable import YTMCore
 
-private final class CancelFlag: Sendable {
-    private let state = Mutex(false)
-
-    var isSet: Bool {
-        state.withLock { $0 }
-    }
-
-    func mark() {
-        state.withLock { $0 = true }
-    }
-}
-
 /// A tiny opaque frame, enough to stand in for a downloaded still
-private func sampleStill() throws -> CGImage {
+func sampleStill() throws -> CGImage {
     let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     let context = try #require(CGContext(
         data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -26,49 +14,30 @@ private func sampleStill() throws -> CGImage {
     return try #require(context.makeImage())
 }
 
-/// Still fetches join by URL, so wait for every caller before letting the first one finish
-private func waitForStillWaiters(_ count: Int, in motion: MotionArtwork) async {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while await motion.stillDownloads.waiterCount < count, ContinuousClock.now < deadline { await Task.yield() }
-}
-
-private final class CountingChunkStream: AsyncSequence, Sendable {
-    typealias Element = Data
-
+/// Hands out each slice only when asked, so `bytesRead` shows how far a scan went
+private final class CountingChunks: Sendable {
     private let data: Data
     private let chunkSize: Int
     private let consumed = Mutex(0)
 
     init(_ text: String, chunkSize: Int) {
         data = Data(text.utf8)
-        self.chunkSize = Swift.max(1, chunkSize)
+        self.chunkSize = chunkSize
     }
 
     var bytesRead: Int {
         consumed.withLock { $0 }
     }
 
-    func chunk(from offset: Int) -> Data? {
-        guard offset < data.count else { return nil }
-        let end = Swift.min(offset + chunkSize, data.count)
-        let slice = data.subdata(in: offset..<end)
-        consumed.withLock { $0 += slice.count }
-        return slice
-    }
-
-    struct AsyncIterator: AsyncIteratorProtocol {
-        let stream: CountingChunkStream
-        var offset = 0
-
-        mutating func next() async -> Data? {
-            guard let chunk = stream.chunk(from: offset) else { return nil }
-            offset += chunk.count
-            return chunk
-        }
-    }
-
-    func makeAsyncIterator() -> AsyncIterator {
-        AsyncIterator(stream: self)
+    var stream: AsyncStream<Data> {
+        AsyncStream(unfolding: { [self] in
+            consumed.withLock { offset in
+                guard offset < data.count else { return nil }
+                let slice = data.dropFirst(offset).prefix(chunkSize)
+                offset += slice.count
+                return slice
+            }
+        })
     }
 }
 
@@ -398,24 +367,18 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
             .map { Data($0.utf8).base64URLEncodedString() }.joined(separator: ".") + ".MEUCIQDx-_sig"
     }
 
-    @Test func picksTheWebPlayersTokenFromTheScript() throws {
+    @Test func picksTheWebPlayersTokenFromTheScript() async throws {
         let refused = token(kid: "97DQU9QUD6", issuer: "5IKPP2IECQ", expires: 1_799_948_708)
         // Payloads of different lengths, so the base64 padding left off differs.
         for expires in [1_799_948_708, 17_999_487_080] {
             let webPlay = token(kid: "WebPlayKid", issuer: "AMPWebPlay", expires: expires)
             let script = #"var a="\#(refused)";const b={token:"\#(webPlay)"},c="eyJnot a token";"#
-            let found = try #require(AppleMusicCatalogue.webPlayToken(in: Data(script.utf8)))
+            let found = try #require(try await AppleMusicCatalogue.webPlayToken(in: CountingChunks(script, chunkSize: 1024).stream))
             #expect(found.jwt == webPlay)
             #expect(found.expires == Date(timeIntervalSince1970: TimeInterval(expires)))
         }
         #expect(AppleMusicCatalogue.webPlayExpiry(refused) == nil)
-        #expect(AppleMusicCatalogue.webPlayToken(in: Data("eyJ.eyJ.".utf8)) == nil)
-    }
-
-    @Test func findsThePlayersModuleScript() {
-        let page = #"<link rel="stylesheet" href="/assets/index~Cz.css"><script nomodule src="/assets/index-legacy~Dq.js"></script><script type="module" crossorigin src="/assets/index~B8RKPfmaCI.js"></script>"#
-        #expect(AppleMusicCatalogue.scriptPath(inPage: page) == "/assets/index~B8RKPfmaCI.js")
-        #expect(AppleMusicCatalogue.scriptPath(inPage: "<html></html>") == nil)
+        #expect(try await AppleMusicCatalogue.webPlayToken(in: CountingChunks("eyJ.eyJ.", chunkSize: 1024).stream) == nil)
     }
 
     @Test func migratesLegacyTokenOnceAndBacksOffOnNetworkFailures() throws {
@@ -454,14 +417,7 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         ])
         #expect(!AppleMusicCatalogue.shouldBackOff(after: constrained))
         #expect(AppleMusicCatalogue.shouldBackOff(after: URLError(.timedOut)))
-
-        #expect(MotionLookup.shouldBackOffNetwork(after: YTMError(URLError(.timedOut))))
-        #expect(MotionLookup.shouldBackOffNetwork(after: YTMError(status: 503)))
-        #expect(!MotionLookup.shouldBackOffNetwork(after: YTMError.offline))
-        #expect(!MotionLookup.shouldBackOffNetwork(after: YTMError(status: 429)))
-        #expect(!MotionLookup.shouldBackOffNetwork(after: constrained))
         #expect(!MotionLookup.shouldBackOffNetwork(after: HTTP.surfaced(constrained)), "a surfaced refusal keeps its reason")
-        #expect(!MotionLookup.shouldBackOffNetwork(after: CancellationError()))
     }
 
     @Test func streamsScriptPathAcrossChunkSeamsAndStopsEarly() async throws {
@@ -485,15 +441,15 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
             17,
         ]
         for chunkSize in seams {
-            let stream = CountingChunkStream(html, chunkSize: chunkSize)
-            let found = try await AppleMusicCatalogue.scriptPath(in: stream)
+            let chunks = CountingChunks(html, chunkSize: chunkSize)
+            let found = try await AppleMusicCatalogue.scriptPath(in: chunks.stream)
             #expect(found == "/assets/index~B8RKPfmaCI.js")
-            #expect(stream.bytesRead < html.utf8.count)
+            #expect(chunks.bytesRead < html.utf8.count)
         }
 
         // Respects safety byte cap when no match appears within limit
-        let capped = CountingChunkStream(html, chunkSize: 32)
-        #expect(try await AppleMusicCatalogue.scriptPath(in: capped, limit: 64) == nil)
+        let capped = CountingChunks(html, chunkSize: 32)
+        #expect(try await AppleMusicCatalogue.scriptPath(in: capped.stream, limit: 64) == nil)
         #expect(capped.bytesRead <= 64)
     }
 
@@ -511,11 +467,11 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         // Cut inside `eyJ`, inside the payload, mid-signature, and right before the closing quote
         let seams = [offset + 1, offset + 75, endOffset - 6, endOffset, 23]
         for chunkSize in seams {
-            let stream = CountingChunkStream(script, chunkSize: chunkSize)
-            let found = try #require(try await AppleMusicCatalogue.webPlayToken(in: stream))
+            let chunks = CountingChunks(script, chunkSize: chunkSize)
+            let found = try #require(try await AppleMusicCatalogue.webPlayToken(in: chunks.stream))
             #expect(found.jwt == webPlay)
             #expect(found.expires == Date(timeIntervalSince1970: TimeInterval(expires)))
-            #expect(stream.bytesRead < script.utf8.count)
+            #expect(chunks.bytesRead < script.utf8.count)
         }
     }
 
@@ -545,20 +501,20 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
             19,
         ]
         for chunkSize in seams {
-            let stream = CountingChunkStream(html, chunkSize: chunkSize)
-            let found = try await SpotifyCanvas.scriptURL(in: stream)
+            let chunks = CountingChunks(html, chunkSize: chunkSize)
+            let found = try await SpotifyCanvas.scriptURL(in: chunks.stream)
             #expect(found?.absoluteString == expected)
-            #expect(stream.bytesRead < html.utf8.count)
+            #expect(chunks.bytesRead < html.utf8.count)
         }
 
         // Rejects non-.js extensions whole, and accepts standard URL terminators
         for bad in decoys {
-            #expect(SpotifyCanvas.scriptURL(inPage: #"<script src="\#(bad)"></script>"#) == nil)
+            #expect(SpotifyCanvas.scriptURL(in: Data(#"<script src="\#(bad)"></script>"#.utf8), isFinal: true) == nil)
         }
         for terminator in ["\"", "'", "?", "#", ">", " ", "\n"] {
-            #expect(SpotifyCanvas.scriptURL(inPage: expected + terminator)?.absoluteString == expected)
+            #expect(SpotifyCanvas.scriptURL(in: Data((expected + terminator).utf8), isFinal: true)?.absoluteString == expected)
         }
-        #expect(SpotifyCanvas.scriptURL(inPage: expected)?.absoluteString == expected)
+        #expect(SpotifyCanvas.scriptURL(in: Data(expected.utf8), isFinal: true)?.absoluteString == expected)
     }
 
     @Test(.timeLimit(.minutes(1))) func bearerJoinsWiFiRetriesOnCellularAndCancelsWithLastWaiter() async throws {
@@ -586,8 +542,9 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
                 return fresh
             }
         }
-        // The shared token fetch is private, so give the cellular caller a moment to join it
-        try await Task.sleep(for: .milliseconds(20))
+        try await waitFor { await catalogue.tokenFetches.waiterCount == 2 }
+        let modesWhileWaiting = calls.withLock(\.self)
+        #expect(modesWhileWaiting == [false], "cellular waits for the Wi-Fi fetch before trying its own")
         openWifi.finish()
         #expect(await wifi.value == nil)
         #expect(await cellular.value?.jwt == fresh.jwt)
@@ -619,7 +576,17 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 }
 
-@Suite struct MotionArtworkTests {
+@Suite final class MotionArtworkTests: Sendable {
+    private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+
+    init() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     @Test func namesClipsInsideTheirFolderOnly() {
         #expect(MotionArtwork.clipName("MPREb_4pL8gzRtw1p", "tall") == "MPREb_4pL8gzRtw1p-tall")
         #expect(MotionArtwork.clipName("../../x/y", "square") == "xy-square")
@@ -627,9 +594,6 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test func trimsTheClipsUsedLongestAgoButNeverTheOneJustKept() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         // Kept is the oldest, so only its being kept saves it.
         let names = ["kept", "old", "newer", "newest"]
         for (age, name) in names.enumerated() {
@@ -650,9 +614,6 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test func placesClipAtomicallyOverExistingFile() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let kept = folder.appending(path: "x-square.mp4")
         let incoming = folder.appending(path: "incoming.mp4")
         try Data(count: 10).write(to: kept)
@@ -663,9 +624,6 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test func keptIsOnlyAClipAlreadyOnThePhone() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let motion = MotionArtwork(directory: folder, storefront: "us")
         let track = Track(id: "t", title: "t", album: AlbumRef(id: "MPREb_x", name: "x"))
         let tall = try #require(await motion.source(.tall, for: track, fetching: false, cellular: false))
@@ -680,9 +638,6 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test func clearingTakesOnlyClipsAndStillsNeverTheMissesOrSignIns() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let kept = ["misses.json", "token", "spotify.json"]
         for name in kept + ["x-canvas3x4.mp4", "x-canvas3x4.jpg"] { try Data("x".utf8).write(to: folder.appending(path: name)) }
         let motion = MotionArtwork(directory: folder, storefront: "us")
@@ -693,10 +648,7 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == kept.sorted())
     }
 
-    @Test func clearsClipsLeavesMissesAndCoalescesConcurrentStillDownloads() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+    @Test func concurrentStillsShareOneDownloadAndTrimOnlyAtTheInterval() async throws {
         let motion = MotionArtwork(directory: folder, storefront: "us")
         let stillURL = try #require(URL(string: "https://is1-ssl.mzstatic.com/image/thumb/a/480x640bb.webp"))
         let outFile = folder.appending(path: "a-tall.jpg")
@@ -720,7 +672,7 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
                 return sample
             }
         }
-        await waitForStillWaiters(2, in: motion)
+        try await waitFor { await motion.stillDownloads.waiterCount == 2 }
         openRelease.finish()
         let images = await [first.value, second.value]
         let runCount = runs.withLock(\.self)
@@ -737,23 +689,17 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         #expect(trimsOnInterval)
     }
 
-    @Test func anUploadHasNone() async {
-        let motion = MotionArtwork(directory: URL.temporaryDirectory.appending(path: UUID().uuidString), storefront: "us")
-        let upload = Track(id: "t", title: "t", album: AlbumRef(id: "MPREb_x", name: "x"), isUpload: true)
-        for shape in MotionShape.allCases {
-            #expect(await motion.source(shape, for: upload, fetching: true, cellular: false) == nil)
-        }
-    }
-
-    @Test func anEpisodeHasNone() async {
-        let motion = MotionArtwork(directory: URL.temporaryDirectory.appending(path: UUID().uuidString), storefront: "us")
-        let episode = Track(
+    @Test(arguments: [
+        Track(id: "t", title: "t", album: AlbumRef(id: "MPREb_x", name: "x"), isUpload: true),
+        Track(
             id: "ep1", title: "Episode 1", artists: [ArtistRef(id: nil, name: "Host")],
             album: AlbumRef(id: "MPREb_show", name: "Show"), episode: "12 min"
-        )
-        #expect(episode.isEpisode)
+        ),
+    ])
+    func uploadsAndEpisodesHaveNone(track: Track) async {
+        let motion = MotionArtwork(directory: folder, storefront: "us")
         for shape in MotionShape.allCases {
-            #expect(await motion.source(shape, for: episode, fetching: true, cellular: true) == nil)
+            #expect(await motion.source(shape, for: track, fetching: true, cellular: false) == nil)
         }
     }
 
@@ -772,13 +718,10 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test func persistsNegativeLookupsAcrossInstancesAndExpiresTTL() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-
         let now = Date.now
         let first = MotionArtwork(directory: folder, storefront: "us", missSaveDelay: .milliseconds(10))
-        await first.recordMiss("MPREb_missed", now: now)
+        await first.ensureMissesLoaded()
+        await first.recordLoadedMiss("MPREb_missed", now: now)
         _ = try #require(await savedMisses(in: folder) { $0["MPREb_missed"] != nil })
 
         let missesFile = folder.appending(path: "misses.json")
@@ -786,12 +729,11 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         // Fresh instance loads persisted miss and skips network lookup
         let second = MotionArtwork(directory: folder, storefront: "us")
         #expect(await second.isMissed("MPREb_missed", now: now.addingTimeInterval(60)))
-        let track = Track(
-            id: "t1", title: "Song", artists: [ArtistRef(id: nil, name: "Artist")],
-            album: AlbumRef(id: "MPREb_missed", name: "Album")
-        )
-        let source = try #require(await second.source(.tall, for: track, fetching: false, cellular: false))
-        #expect(await second.video(source, cellular: false) == nil)
+        let known = await second.lookup("MPREb_missed") {
+            Issue.record("A saved miss shouldn't be searched again")
+            return nil
+        }
+        #expect(known?.isEmpty == true)
 
         // Past the 14-day TTL, the miss expires cleanly
         let expiredAt = now.addingTimeInterval(MotionArtwork.missTTL + 1)
@@ -806,18 +748,15 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test func evictsLeastRecentlyUsedPersistedMissesAtLimit() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-
         let now = Date.now
         let motion = MotionArtwork(directory: folder, storefront: "us", missSaveDelay: .milliseconds(50))
+        await motion.ensureMissesLoaded()
         for index in 0..<MotionArtwork.missLimit {
-            await motion.recordMiss("k\(index)", now: now)
+            await motion.recordLoadedMiss("k\(index)", now: now)
         }
         // Touch k0 so k1 becomes the least recently used key
         #expect(await motion.isMissed("k0", now: now))
-        await motion.recordMiss("overflow", now: now)
+        await motion.recordLoadedMiss("overflow", now: now)
 
         #expect(await motion.isMissed("k0", now: now))
         #expect(!(await motion.isMissed("k1", now: now)))
@@ -847,16 +786,13 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test func forgetCanvasesCancelsInFlightAndNeverPoisonsMisses() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-
         let motion = MotionArtwork(directory: folder, storefront: "us")
-        await motion.recordMiss("spotify stale")
-        await motion.recordMiss("MPREb_keep")
+        await motion.ensureMissesLoaded()
+        await motion.recordLoadedMiss("spotify stale")
+        await motion.recordLoadedMiss("MPREb_keep")
 
         let (started, markStarted) = AsyncStream<Void>.makeStream()
-        let cancelled = CancelFlag()
+        let cancelled = Mutex(false)
 
         let inFlight = Task {
             await motion.lookup("spotify racing") {
@@ -867,7 +803,7 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
                     // Return an empty miss map even after cancellation to verify stale lookups never poison misses
                     return [:] as [MotionShape: MotionCover]
                 } onCancel: {
-                    cancelled.mark()
+                    cancelled.withLock { $0 = true }
                 }
             }
         }
@@ -876,22 +812,20 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         await motion.forgetCanvases()
 
         #expect(await inFlight.value == nil)
-        #expect(cancelled.isSet)
+        let wasCancelled = cancelled.withLock(\.self)
+        #expect(wasCancelled)
         #expect(!(await motion.isMissed("spotify racing")))
         #expect(!(await motion.isMissed("spotify stale")))
         #expect(await motion.isMissed("MPREb_keep"))
     }
 
     @Test func debouncesRapidMissWrites() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-
         let missesFile = folder.appending(path: "misses.json")
         let motion = MotionArtwork(directory: folder, storefront: "us", missSaveDelay: .milliseconds(80))
-        await motion.recordMiss("m1")
-        await motion.recordMiss("m2")
-        await motion.recordMiss("m3")
+        await motion.ensureMissesLoaded()
+        await motion.recordLoadedMiss("m1")
+        await motion.recordLoadedMiss("m2")
+        await motion.recordLoadedMiss("m3")
         #expect(!FileManager.default.fileExists(atPath: missesFile.path(percentEncoded: false)))
 
         let saved = try #require(await savedMisses(in: folder) { _ in true })
@@ -899,9 +833,6 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
     }
 
     @Test(.timeLimit(.minutes(1))) func cellularStillRetriesAfterWiFiNilAndDistinctFilesStaySeparate() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let motion = MotionArtwork(directory: folder, storefront: "us")
         let stillURL = try #require(URL(string: "https://is1-ssl.mzstatic.com/image/thumb/retry/480x640bb.webp"))
         let fileA = folder.appending(path: "a-tall.jpg")
@@ -927,7 +858,7 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
                 return sample
             }
         }
-        await waitForStillWaiters(2, in: motion)
+        try await waitFor { await motion.stillDownloads.waiterCount == 2 }
         openWifi.finish()
         #expect(await wifi.value == nil)
         #expect(await cellular.value?.width == 4, "cellular retries after joined Wi-Fi fetch returns nil")

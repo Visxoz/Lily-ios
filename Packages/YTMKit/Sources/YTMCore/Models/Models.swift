@@ -1,6 +1,6 @@
 import Foundation
 
-// Every model is Sendable and Codable: it crosses actors and is saved as is (session, history, the cached Home feed).
+// Models are Sendable to cross actors, and those saved as is (session, history, the cached Home feed) are Codable.
 
 public struct ArtistRef: Codable, Hashable, Sendable {
     public var id: String?
@@ -208,12 +208,17 @@ public struct Card: Codable, Hashable, Sendable, Identifiable {
         self.track = track
     }
 
-    /// A song card that plays `track`.
     public init(song track: Track) {
         self.init(
             kind: .song, id: track.id, title: track.title, subtitle: track.artistNames,
             thumbnail: track.thumbnail.map { Thumbnail.resized($0, edge: Thumbnail.card) }, track: track.unrated
         )
+    }
+
+    /// A playlist just made, its count worded as `Formatting.recountSongs` reads it back
+    public init(newPlaylist id: String, title: String, songs count: Int, thumbnail: String? = nil) {
+        let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(count))"
+        self.init(kind: .playlist, id: id, title: title, subtitle: subtitle, thumbnail: thumbnail)
     }
 
     /// A pinnable page as a card, nil for others or without a title
@@ -322,7 +327,7 @@ public struct Lyrics: Codable, Hashable, Sendable {
         self.source = source
     }
 
-    /// Older saves lack duets and background vocals
+    /// Saves before 1.0.9 lack refills
     public init(from decoder: any Decoder) throws {
         let file = try decoder.container(keyedBy: CodingKeys.self)
         lines = try file.decode([String].self, forKey: .lines)
@@ -334,9 +339,9 @@ public struct Lyrics: Codable, Hashable, Sendable {
         words = try file.decode([[Word]].self, forKey: .words)
         translations = try file.decode([String].self, forKey: .translations)
         romanised = try file.decode([String].self, forKey: .romanised)
-        trailing = try file.decodeIfPresent(IndexSet.self, forKey: .trailing) ?? []
-        background = try file.decodeIfPresent([String].self, forKey: .background) ?? []
-        backgroundWords = try file.decodeIfPresent([[Word]].self, forKey: .backgroundWords) ?? []
+        trailing = try file.decode(IndexSet.self, forKey: .trailing)
+        background = try file.decode([String].self, forKey: .background)
+        backgroundWords = try file.decode([[Word]].self, forKey: .backgroundWords)
         source = try file.decode(String.self, forKey: .source)
         refills = try file.decodeIfPresent([Int: String].self, forKey: .refills) ?? [:]
         filled = try file.decodeIfPresent(Bool.self, forKey: .filled) ?? false

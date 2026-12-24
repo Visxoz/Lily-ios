@@ -113,14 +113,12 @@ enum LyricsMatch {
         interned.reserveCapacity(theirs.count)
         var theirIDs: [Int] = []
         theirIDs.reserveCapacity(theirs.count)
-        var nextID = 0
         for token in theirs {
             if let index = interned.index(forKey: token.text) {
                 interned.values[index].count += 1
                 theirIDs.append(interned.values[index].id)
             } else {
-                let id = nextID
-                nextID += 1
+                let id = interned.count
                 interned[token.text] = (id, 1)
                 theirIDs.append(id)
             }
@@ -265,7 +263,7 @@ enum LyricsMatch {
 
     // MARK: - Artists
 
-    private static func withoutTopic(_ name: String) -> String {
+    static func withoutTopic(_ name: String) -> String {
         let name = name.trimmingCharacters(in: .whitespaces)
         return name.hasSuffix(" - Topic") ? String(name.dropLast(8)) : name
     }

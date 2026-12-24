@@ -6,18 +6,14 @@ extension DiscordPresenceService {
         guard gatewayTask == nil, session != nil else { return }
         gatewayRunID &+= 1
         let runID = gatewayRunID
-        let attempt = generation
         gatewayTask = Task { [weak self] in
-            await self?.runGateway(runID: runID, generation: attempt)
+            await self?.runGateway(runID: runID)
         }
     }
 
-    private func runGateway(runID: UInt64, generation: UInt64) async {
+    private func runGateway(runID: UInt64) async {
         defer {
-            if runID == self.gatewayRunID {
-                heartbeatTask?.cancel()
-                heartbeatTask = nil
-                activeSocket = nil
+            if runID == gatewayRunID {
                 gatewayTask = nil
                 if canRecoverFromGiveUp, isSceneActive {
                     ensureNetworkWatcherRunning()
@@ -26,7 +22,7 @@ extension DiscordPresenceService {
                 }
             }
         }
-        while isCurrentRun(runID, generation: generation) {
+        while runID == gatewayRunID {
             let needsConnection = needsActiveConnection || (latestPreferences.enabled && isSceneActive && lastSentActivity != nil)
             guard needsConnection else {
                 setState(.idle)
@@ -35,18 +31,13 @@ extension DiscordPresenceService {
             if let deadline = rateLimitedUntil, monotonicNow() < deadline {
                 setState(.connecting)
                 await sleepRateLimit(until: deadline)
-                guard isCurrentRun(runID, generation: generation) else { return }
+                guard runID == gatewayRunID else { return }
             }
-            guard let url = DiscordGateway.gatewayURL(resumeURL: resumeState?.resumeURL) else {
-                gaveUp = true
-                gaveUpBecauseFatal = true
-                setState(.failed(String(localized: "Discord's gateway address couldn't be read.")))
-                return
-            }
+            let url = DiscordGateway.gatewayURL(resumeURL: resumeState?.resumeURL)
             setState(.connecting)
             readyAt = nil
             let accessToken: String
-            switch await nextGatewayToken(runID: runID, generation: generation) {
+            switch await nextGatewayToken(runID: runID) {
             case .ready(let token):
                 accessToken = token
             case .revoked:
@@ -60,6 +51,7 @@ extension DiscordPresenceService {
             }
             let socket: any DiscordSocket
             do {
+                guard let url else { throw YTMError.blocked }
                 socket = try socketFactory.connect(to: url)
             } catch {
                 clearResumeState()
@@ -71,28 +63,20 @@ extension DiscordPresenceService {
             activeSocket = socket
             forcedReconnectCode = nil
             timedOutSocketID = nil
-            awaitingAck = false
-            heartbeatInterval = nil
             lastAckAt = monotonicNow()
 
             let outcome = await runSocketSession(socket: socket, socketID: socketID, accessToken: accessToken)
             // A stale run was cleaned up when it was cancelled, the lookup and heartbeat are the new one's
-            guard isCurrentRun(runID, generation: generation) else { return }
+            guard runID == gatewayRunID else { return }
             // A lookup outliving its socket would run offline or with a rejected token
             cancelArtworkLookup()
-            heartbeatTask?.cancel()
-            heartbeatTask = nil
-            if activeSocketID == socketID { activeSocket = nil }
+            heartbeatTask.cancelAndClear()
+            activeSocket = nil
             heartbeatInterval = nil
-            awaitingAck = false
             if await !handleOutcome(outcome, usedToken: accessToken) {
                 return
             }
         }
-    }
-
-    func isCurrentRun(_ runID: UInt64, generation: UInt64) -> Bool {
-        !Task.isCancelled && runID == gatewayRunID && generation == self.generation && session != nil
     }
 
     private var receivedReadyThisAttempt: Bool {
@@ -157,10 +141,6 @@ extension DiscordPresenceService {
             clearResumeState()
             return await handleTransientFailure(message: String(localized: "Couldn't connect to Discord (\(code))."))
         case .backoff:
-            // Discord invalidates sessions on 1000 and 1001, so skip a doomed resume round-trip
-            if code == 1000 || code == 1001 {
-                clearResumeState()
-            }
             return await handleTransientFailure(message: String(localized: "Couldn't reach Discord (\(code))."))
         }
     }
@@ -208,7 +188,7 @@ extension DiscordPresenceService {
                 let frame: String?
                 if let resume = resumeState {
                     frame = DiscordGateway.resume(
-                        accessToken: accessToken, sessionID: resume.sessionID, seq: resume.sequence, encoder: gatewayEncoder
+                        accessToken: accessToken, sessionID: resume.sessionID, seq: lastSequence ?? 0, encoder: gatewayEncoder
                     )
                 } else {
                     frame = DiscordGateway.identify(accessToken: accessToken, encoder: gatewayEncoder)
@@ -227,12 +207,11 @@ extension DiscordPresenceService {
             case .ready(let seq, let sessionID, let resumeURL):
                 handshakeTask?.cancel()
                 if let seq { lastSequence = seq }
-                resumeState = DiscordResumeState(sessionID: sessionID, resumeURL: resumeURL, sequence: lastSequence ?? 0)
+                resumeState = DiscordResumeState(sessionID: sessionID, resumeURL: resumeURL)
                 lastSentActivity = nil
                 lastSentStatus = nil
                 clearAssetFailureCooldown(forSocket: socketID)
                 markConnected()
-                lookUpMissingArtwork()
                 if desiredActivity != nil {
                     pendingSend = true
                     await sendPresenceNow(force: true)
@@ -241,19 +220,12 @@ extension DiscordPresenceService {
                 }
             case .resumed(let seq):
                 handshakeTask?.cancel()
-                if let seq {
-                    lastSequence = seq
-                    resumeState?.sequence = seq
-                }
+                if let seq { lastSequence = seq }
                 markConnected()
-                lookUpMissingArtwork()
                 pendingSend = true
                 await sendPresenceNow(force: true)
             case .dispatch(let seq):
-                if let seq {
-                    lastSequence = seq
-                    resumeState?.sequence = seq
-                }
+                if let seq { lastSequence = seq }
             case .reconnect:
                 socket.close(code: 4000)
                 return .reconnectImmediately
@@ -269,7 +241,7 @@ extension DiscordPresenceService {
     }
 
     private func sendFrame(_ frame: String?, on socket: any DiscordSocket) async -> Bool {
-        guard let frame else { return true }
+        guard let frame else { return false }
         do {
             try await socket.send(frame)
             return true
@@ -326,7 +298,7 @@ extension DiscordPresenceService {
         guard activeSocketID == socketID, activeSocket != nil else { return false }
         if awaitingAck || monotonicNow() - lastAckAt > interval + config.ackGrace {
             Self.log.warning("Discord heartbeat ACK missed, dropping zombie socket")
-            forceReconnect(code: 4000, socketID: socketID)
+            forceReconnect(socketID: socketID)
             return false
         }
         let frame = DiscordGateway.heartbeat(seq: lastSequence)
@@ -335,16 +307,17 @@ extension DiscordPresenceService {
             try await socket.send(frame)
             return true
         } catch {
-            forceReconnect(code: 4000, socketID: socketID)
+            forceReconnect(socketID: socketID)
             return false
         }
     }
 
-    func forceReconnect(code: Int, socketID: UInt64? = nil) {
+    /// Drops the socket with a code that keeps Discord's session resumable
+    func forceReconnect(socketID: UInt64? = nil) {
         guard activeSocket != nil else { return }
         if let socketID, activeSocketID != socketID { return }
-        forcedReconnectCode = code
-        activeSocket?.close(code: code)
+        forcedReconnectCode = 4000
+        activeSocket?.close(code: 4000)
     }
 
     func sleepInterruptibly(for duration: Duration) async {
@@ -372,13 +345,12 @@ extension DiscordPresenceService {
         if !Task.isCancelled, rateLimitedUntil == deadline { rateLimitedUntil = nil }
     }
 
-    private func awaitTask(_ task: Task<Void, Never>) async {
+    func awaitTask(_ task: Task<Void, Never>) async {
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     func wakeBackoff() {
         if let rateLimitedUntil, monotonicNow() < rateLimitedUntil { return }
-        backoffSleepTask?.cancel()
-        backoffSleepTask = nil
+        backoffSleepTask.cancelAndClear()
     }
 }

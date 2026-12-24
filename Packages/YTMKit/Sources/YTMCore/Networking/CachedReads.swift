@@ -1,4 +1,3 @@
-import Foundation
 import Synchronization
 
 /// A small cache of parsed answers, shared until the last reader leaves

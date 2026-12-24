@@ -24,8 +24,8 @@ import Testing
         """#
     }
 
-    private func track(_ text: String) throws -> Track {
-        guard case .track(let track)? = Renderers.item(try json(text)) else { throw YTMError(.notFound, "no track") }
+    private func track(_ text: String, context: ItemContext = ItemContext()) throws -> Track {
+        guard case .track(let track)? = Renderers.item(try json(text), context: context) else { throw YTMError(.notFound, "no track") }
         return track
     }
 
@@ -60,15 +60,10 @@ import Testing
         #expect(Formatting.playlistMeta(count: 30, tracks: [episode, song]) == "30 songs")
     }
 
-    @Test func keepsTheEpisodeMarkOnDisk() throws {
-        let episode = Track(id: "e", title: "Episode", episode: "")
-        let again = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(episode))
-        #expect(again.isEpisode && again.episode == "")
-    }
-
-    @Test func keepsItsShowOnDiskWhereKnown() throws {
+    @Test func keepsTheEpisodeMarkAndItsShowOnDisk() throws {
         let episode = Track(id: "e", title: "Episode", episode: "", showId: "PLquiet")
-        #expect(try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(episode)).showId == "PLquiet")
+        let again = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(episode))
+        #expect(again.isEpisode && again.episode == "" && again.showId == "PLquiet")
         let older = try JSONDecoder().decode(Track.self, from: Data(#"{"id":"e","title":"Episode","artists":[],"isVideo":false,"episode":""}"#.utf8))
         #expect(older.isEpisode && older.showId == nil, "saved before shows were")
         let song = String(decoding: try JSONEncoder().encode(Track(id: "s", title: "Song")), as: UTF8.self)
@@ -85,10 +80,8 @@ import Testing
     }
 
     @Test func datesEpisodesToTheDay() throws {
-        var gmt = Calendar(identifier: .gregorian)
-        gmt.timeZone = .gmt
-        let now = try #require(gmt.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 15)))
-        func day(_ year: Int, _ month: Int, _ day: Int) -> Date? { gmt.date(from: DateComponents(year: year, month: month, day: day)) }
+        let now = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 15)))
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date? { gmtCalendar.date(from: DateComponents(year: year, month: month, day: day)) }
         #expect(Formatting.episodeDay("Nov 26, 2025", now: now) == day(2025, 11, 26))
         #expect(Formatting.episodeDay("Mar 2", now: now) == day(2026, 3, 2), "yearless is this year's")
         #expect(Formatting.episodeDay("Dec 30", now: now) == day(2025, 12, 30), "else last year's when still to come")
@@ -189,9 +182,7 @@ import Testing
     }
 
     @Test func readsLocalisedJapaneseEpisodes() throws {
-        var gmt = Calendar(identifier: .gregorian)
-        gmt.timeZone = .gmt
-        let dec8 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+        let dec8 = try #require(gmtCalendar.date(from: DateComponents(year: 2026, month: 12, day: 8)))
         let ja = ItemContext(language: "ja")
 
         let multiRow = #"""
@@ -202,10 +193,7 @@ import Testing
           "secondTitle":{"runs":[\#(show)]},
           "playbackProgress":{"musicPlaybackProgressRenderer":{"durationText":{"runs":[{"text":" • "},{"text":"25 分"}]}}}}}
         """#
-        guard case .track(let multi)? = Renderers.item(try json(multiRow), context: ja) else {
-            Issue.record("expected a multi-row episode")
-            return
-        }
+        let multi = try track(multiRow, context: ja)
         #expect(multi.id == "epja1" && multi.episode == "7 時間前 • 25 分")
         #expect(multi.published != nil)
 
@@ -217,17 +205,11 @@ import Testing
           "secondTitle":{"runs":[\#(show)]},
           "playbackProgress":{"musicPlaybackProgressRenderer":{"durationText":{"runs":[{"text":" • "},{"text":"25 分"}]}}}}}
         """#
-        guard case .track(let skipped)? = Renderers.item(try json(reversed), context: ja) else {
-            Issue.record("expected a multi-row episode")
-            return
-        }
+        let skipped = try track(reversed, context: ja)
         #expect(skipped.episode == "7 時間前 • 25 分" && skipped.published != nil)
 
         let playlistRow = row([column(title), column(show), column(#"{"text":"エピソード"},{"text":" • "},{"text":"2026/12/08"}"#)])
-        guard case .track(let listed)? = Renderers.item(try json(playlistRow), context: ja) else {
-            Issue.record("expected a playlist episode")
-            return
-        }
+        let listed = try track(playlistRow, context: ja)
         #expect(listed.episode == "2026/12/08" && listed.published == dec8)
     }
 

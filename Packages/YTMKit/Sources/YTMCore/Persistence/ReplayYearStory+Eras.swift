@@ -90,7 +90,7 @@ extension ReplayStats {
 
         return runs.enumerated().map { index, run in
             let kind: ReplayYearStory.ListeningEra.Kind
-            if let artistName = run.artistName, run.artistKey != nil {
+            if let artistName = run.artistName {
                 kind = .artist(artistName)
             } else {
                 kind = classifyEraPhase(run: run, busiestMonthIndex: busiestMonthIndex, median: median)
@@ -122,9 +122,9 @@ extension ReplayStats {
         if let peak = busiestMonthIndex, (run.startMonth...run.endMonth).contains(peak + 1) {
             return .peakSeason
         }
-        let average = Double(run.minutes) / Double(max(1, run.monthCount))
-        if median > 0, average >= 1.25 * median { return .heavyRotation }
-        if median > 0, average <= 0.70 * median { return .chillPhase }
+        let average = Double(run.minutes) / Double(run.monthCount)
+        if average >= 1.25 * median { return .heavyRotation }
+        if average <= 0.70 * median { return .chillPhase }
         return .exploration
     }
 }

@@ -35,8 +35,8 @@ private actor Searches {
     @Test func takesTheSameSongByTheSameArtists() {
         #expect(ImportRow(title: "Get Lucky", artist: "Pharrell Williams, Daft Punk").song(among: found)?.id == "song0000001")
         #expect(ImportRow(title: "Get Lucky", artist: "Daft Punk", duration: 369.6).song(among: found)?.id == "song0000001")
-        let album = ImportRow(title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories (Deluxe)")
-        #expect(album.song(among: found)?.id == "song0000001", "the album's edition aside")
+        let album = ImportRow(title: "Get Lucky", artist: "Daft Punk, Nile Rodgers", album: "Random Access Memories (Deluxe)")
+        #expect(album.song(among: found)?.id == "song0000001", "the album's edition aside, though not every artist is credited")
     }
 
     @Test func neverGuesses() {

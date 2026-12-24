@@ -28,9 +28,7 @@ import Testing
     }
 
     @Test func addingPastARefusedBatchCountsTheBatchesBeforeIt() async throws {
-        let auth = GoogleAuth(persists: false)
-        let cookie = try #require(HTTPCookie(properties: [.name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/"]))
-        try await auth.signIn(cookies: [cookie])
+        let auth = try await signedInAuth()
         let ids = (0..<150).map { String(format: "song%07d", $0) }
         let (added, refused) = (reply(#"{"status":"STATUS_SUCCEEDED"}"#), reply(#"{"status":"STATUS_FAILED"}"#))
         func holding(_ held: [String]) -> StubLog.Reply {
@@ -56,8 +54,7 @@ import Testing
 
     @Test func aFreshPublicHomeSkipsBothRequestsAndReloadStillRefreshes() async throws {
         // Both calls get the same shelves so it doesn't matter which gets there first.
-        let shelves = reply(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        let shelves = reply(browsePage(#"""
           {"musicShelfRenderer":{"contents":[\#(row(1))]}},
           {"musicCarouselShelfRenderer":{"contents":[{"musicTwoRowItemRenderer":{"title":{"simpleText":"Album"},
             "navigationEndpoint":\#(browse("MPRE1", "MUSIC_PAGE_TYPE_ALBUM"))}}]}},
@@ -65,8 +62,7 @@ import Testing
             "navigationEndpoint":\#(browse("UC1", "MUSIC_PAGE_TYPE_ARTIST"))}}]}},
           {"gridRenderer":{"items":[{"musicNavigationButtonRenderer":{"buttonText":{"simpleText":"Jazz"},
             "clickCommand":{"browseEndpoint":{"browseId":"FEmusic_moods_and_genres_category","params":"j"}}}}]}}
-        ]}}}}]}}}
-        """#)
+        """#))
         try await withAPI(Array(repeating: shelves, count: 4)) { api in
             #expect(await api.savedPublicHome(maxAge: 1_800) == nil)
             let live = try await api.page(.home)
@@ -87,12 +83,10 @@ import Testing
     @Test func moodChipsUseOnlyTheCurrentClientsCache() async throws {
         #expect(PageStore.shared.moods?.directory == MoodsCache.shared.directory)
         for title in ["Chill", "Focus"] {
-            let chips = reply(#"""
-            {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+            let chips = reply(browsePage(#"""
               {"gridRenderer":{"items":[{"musicNavigationButtonRenderer":{"buttonText":{"simpleText":"\#(title)"},
                 "clickCommand":{"browseEndpoint":{"browseId":"FEmusic_moods_and_genres_category","params":"c"}}}}]}}
-            ]}}}}]}}}
-            """#)
+            """#))
             try await withAPI([chips]) { api in
                 #expect(api.pages.moods == nil)
                 let first = try await api.moodsAndGenres()
@@ -123,11 +117,10 @@ import Testing
     /// The discography is asked for beside the artist, and again only where that try was no use
     @Test(arguments: [("UCr_iyUANcn9OX_yy9piYoLw", 200, 0), ("UCr_iyUANcn9OX_yy9piYoLw", 500, 1), ("UCalias", 200, 1)])
     func anArtistPageAsksForItsDiscographyAlongside(id: String, early: Int, again: Int) async throws {
-        let grid = #"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        let grid = browsePage(#"""
           {"gridRenderer":{"items":[{"musicTwoRowItemRenderer":{"title":{"simpleText":"New"},"subtitle":{"runs":[{"text":"Album"}]},
-            "navigationEndpoint":\#(browse("MPREb_new", "MUSIC_PAGE_TYPE_ALBUM"))}}]}}]}}}}]}}}
-        """#
+            "navigationEndpoint":\#(browse("MPREb_new", "MUSIC_PAGE_TYPE_ALBUM"))}}]}}
+        """#)
         let artist = reply(artistFixture), discography = FieldMasks.artistDiscography
         try await withAPI([reply(grid, status: early, mask: discography), reply(grid, mask: discography), artist, artist]) { api in
             let page = try await api.page(.artist(id))
@@ -146,10 +139,9 @@ import Testing
 
     @Test func aSmallArtistSendsNothingPastTheEarlyTry() async throws {
         let small = artistFixture.replacing("moreContentButton", with: "unused")
-        let grid = #"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
-          {"gridRenderer":{"items":[],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}]}}}}]}}}
-        """#
+        let grid = browsePage(#"""
+          {"gridRenderer":{"items":[],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}
+        """#)
         let replies = [reply(grid, mask: FieldMasks.artistDiscography), reply(small)]
         try await withAPI(replies) { api in
             let page = try await api.page(.artist("UCr_iyUANcn9OX_yy9piYoLw"))
@@ -232,7 +224,8 @@ import Testing
         }
     }
 
-    @Test func collaboratorsOnlyDateTheSameReleaseOncePerRefresh() async throws {
+    /// Artist "a" already known, or on its first read as "b" is
+    @Test(arguments: [false, true]) func collaboratorsOnlyDateTheSameReleaseOncePerRefresh(oneKnown: Bool) async throws {
         // Every reply contains all three parts so either artist can finish first
         let record = reply(#"""
         {"responseContext":{"visitorData":"from_artist"},
@@ -241,13 +234,15 @@ import Testing
         """#)
         let heard = ["a", "b"].map { Track(id: $0, title: $0, artists: [ArtistRef(id: $0, name: $0)]) }
         let now = try Date("2019-12-15T12:00:00Z", strategy: .iso8601)
+        var initial = ReleaseRadar()
+        if oneKnown { initial.known["a"] = ["MPREb_old"] }
         try await withAPI(Array(repeating: record, count: 8)) { api in
             for pass in 1...2 {
-                let answer = await api.refreshReleaseRadar(ReleaseRadar(), library: nil, sorts: [:], heard: heard, at: now)
+                let answer = await api.refreshReleaseRadar(initial, library: nil, sorts: [:], heard: heard, at: now)
                 #expect(!answer.offline && answer.radar.checked.count == 2)
                 #expect(answer.radar.cards.map(\.id) == ["MPREb_ill"])
                 #expect(requests.filter { $0.url?.lastPathComponent == "player" }.count == pass)
-                #expect(requests.count == 4 * pass)
+                #expect(requests.count == 4 * pass, "two artist browses, one shared album browse, one player uploadDate")
             }
         }
     }
@@ -439,11 +434,9 @@ import Testing
     }
 
     @Test func chartContinuationIsFollowedOnceEvenWhenTheServerRepeatsItsToken() async throws {
-        let first = reply(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        let first = reply(browsePage(#"""
             {"musicShelfRenderer":{"contents":[\#(row(1))],"continuations":[{"nextContinuationData":{"continuation":"again"}}]}}
-        ]}}}}]}}}
-        """#)
+        """#))
         let next = reply(#"""
         {"continuationContents":{"musicShelfContinuation":{"contents":[\#(row(2))],
           "continuations":[{"nextContinuationData":{"continuation":"again"}}]}}}
@@ -454,26 +447,6 @@ import Testing
             let charts = try await api.page(.charts)
             #expect(charts.sections.first?.itemCount == 2)
             #expect(requests.count == 2)
-        }
-    }
-
-    @Test func mixedKnownAndNewCollaboratorsShareOneAlbumDateLookup() async throws {
-        let record = reply(#"""
-        {"responseContext":{"visitorData":"from_artist"},
-         "microformat":{"microformatDataRenderer":{"publishDate":"2019-12-08"}},
-         \#(artistFixture.dropFirst())
-        """#)
-        let heard = ["a", "b"].map { Track(id: $0, title: $0, artists: [ArtistRef(id: $0, name: $0)]) }
-        let now = try Date("2019-12-15T12:00:00Z", strategy: .iso8601)
-        var initial = ReleaseRadar()
-        // Artist "a" is already known, artist "b" is on its first read
-        initial.known["a"] = ["MPREb_old"]
-        try await withAPI(Array(repeating: record, count: 6)) { api in
-            let answer = await api.refreshReleaseRadar(initial, library: nil, sorts: [:], heard: heard, at: now)
-            #expect(!answer.offline && answer.radar.checked.count == 2)
-            #expect(answer.radar.cards.map(\.id) == ["MPREb_ill"])
-            #expect(requests.filter { $0.url?.lastPathComponent == "player" }.count == 1)
-            #expect(requests.count == 4, "two artist browses, one shared album browse, one player uploadDate")
         }
     }
 
@@ -500,14 +473,12 @@ import Testing
             #expect(api.apiCache.duration(for: "pRIZohFFOMo") == 183)
             #expect(api.apiCache.duration(for: "yPYZpwSpKmA") == 204)
         }
-        let first = try json(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        let first = try json(browsePage(#"""
           {"musicShelfRenderer":{"title":{"runs":[{"text":"First"}]},"contents":[\#(row(1))],
             "continuations":[{"nextContinuationData":{"continuation":"tok1"}}]}},
           {"musicShelfRenderer":{"title":{"runs":[{"text":"Second"}]},"contents":[\#(row(2))],
             "continuations":[{"nextContinuationData":{"continuation":"tok2"}}]}}
-        ]}}}}]}}}
-        """#)
+        """#))
         let batch1 = reply(#"{"continuationContents":{"musicShelfContinuation":{"contents":[\#(row(3))]}}}"#)
         let batch2 = reply(#"{"continuationContents":{"musicShelfContinuation":{"contents":[\#(row(4))]}}}"#)
         try await withAPI([batch1, batch2]) { api in

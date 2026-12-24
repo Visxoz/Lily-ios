@@ -24,8 +24,6 @@ public final class ImagePipeline: Sendable {
     /// In the background nothing draws, so room for the playing song's player and row copies and the next song's,
     /// which Now Playing decodes for the lock screen
     static let hiddenLimit = 10 << 20
-    /// Prefetches at once per page, matching the media session's per-host limit
-    private static let prefetchWidth = 8
     private static let log = Logger(subsystem: "Lily", category: "ImagePipeline")
     /// Downloaded songs' artwork, at the player's size, which serves every smaller one.
     private static let kept = artwork(in: FileStore.shared.downloads)
@@ -39,7 +37,7 @@ public final class ImagePipeline: Sendable {
 
     private struct KeptIndex {
         var folders: [String: Set<String>] = [:]
-        /// Monotonic across every folder mutation and capacity eviction so a stale scan can never suffer an ABA match
+        /// Monotonic across every folder mutation so a stale scan can never suffer an ABA match
         var generation: UInt64 = 0
     }
 
@@ -55,12 +53,11 @@ public final class ImagePipeline: Sendable {
     private let keptIndex = Mutex(KeptIndex())
 
     init(
-        memoryLimit: Int = ImagePipeline.memoryLimit,
         cache: URLCache = HTTP.artworkCache,
         keptFolder: URL = ImagePipeline.kept,
         loader: @escaping DataLoader = ImagePipeline.mediaData
     ) {
-        self.memory = MemoryCache(limit: memoryLimit)
+        self.memory = MemoryCache(limit: Self.memoryLimit)
         self.cache = cache
         self.keptFolder = keptFolder
         self.keptFolderKey = Self.folderKey(keptFolder)
@@ -97,8 +94,8 @@ public final class ImagePipeline: Sendable {
     }
 
     /// Rounds a banner dimension up to a 64 px step so 1-2 pt safe-area jitter hits cache
-    public static func quantised(_ pixels: Int, cap: Int = 2048) -> Int {
-        let clamped = min(max(pixels, 64), cap)
+    public static func quantised(_ pixels: Int) -> Int {
+        let clamped = min(max(pixels, 64), 2048)
         return ((clamped + 63) / 64) * 64
     }
 
@@ -117,12 +114,12 @@ public final class ImagePipeline: Sendable {
 
     private func image(for url: String, pixelEdge: Int, maxWidth: Int?, priority: ArtworkPriority) async -> CGImage? {
         guard !Task.isCancelled else { return nil }
-        let (edge, cut) = Self.resolve(pixelEdge, maxWidth: maxWidth)
-        let key = memoryKey(for: url, pixelEdge: edge, maxWidth: cut)
+        let edge = maxWidth == nil ? Self.canonicalEdge(for: pixelEdge) : pixelEdge
+        let key = memoryKey(for: url, pixelEdge: edge, maxWidth: maxWidth)
         if let image = memory[key] { return image }
         return await load(key, priority: priority, on: downloads) { [self] in
             if let image = memory[key] { return image }
-            let image = await fetch(ResolvedURL(url), edge: edge, maxWidth: cut, priority: priority)
+            let image = await fetch(ResolvedURL(url), edge: edge, maxWidth: maxWidth, priority: priority)
             if let image { memory.insert(image, for: key) }
             return image
         }
@@ -153,13 +150,13 @@ public final class ImagePipeline: Sendable {
     /// Artwork on screen stays as its views hold it, so only what Back or a scroll reuses is read from disk again
     public func setHidden(_ hidden: Bool, keeping playing: String? = nil) {
         if hidden { tierKeys.withLock { $0.removeAll() } }
-        memory.setLimit(hidden ? Self.hiddenLimit : Self.memoryLimit, keeping: Self.playingKeys(playing))
+        memory.reset(limit: hidden ? Self.hiddenLimit : Self.memoryLimit, keeping: Self.playingKeys(playing))
     }
 
     /// As `setHidden` empties it, leaving the limit, for a memory warning, which may come in either state.
     public func purge(keeping playing: String? = nil) {
         tierKeys.withLock { $0.removeAll() }
-        memory.removeAll(keeping: Self.playingKeys(playing))
+        memory.reset(keeping: Self.playingKeys(playing))
     }
 
     private static func playingKeys(_ playing: String?) -> [String] {
@@ -172,7 +169,7 @@ public final class ImagePipeline: Sendable {
     }
 
     private func memoryKey(for url: String, pixelEdge: Int, maxWidth: Int?) -> String {
-        if let maxWidth, maxWidth > 0 { return Self.key(url, pixelEdge, maxWidth: maxWidth) }
+        if let maxWidth { return Self.key(url, pixelEdge, maxWidth: maxWidth) }
         return keys(for: url)[Self.tierIndex(for: pixelEdge)]
     }
 
@@ -224,9 +221,9 @@ public final class ImagePipeline: Sendable {
     }
 
     /// Into the disk URL cache without decoding, so memory stays bounded, nothing more starts once cancelled
+    /// Eight at once matches the media session's per-host limit
     public func prefetch(_ urls: [String], pixelEdge: Int, width: Int = 8) async {
         let edge = Self.canonicalEdge(for: pixelEdge)
-        let limit = max(1, min(width, Self.prefetchWidth))
         var seen = Set<String>()
         var wanted: [(resolved: ResolvedURL, key: String)] = []
         wanted.reserveCapacity(urls.count)
@@ -238,7 +235,7 @@ public final class ImagePipeline: Sendable {
             guard seen.insert(key).inserted, memory[key] == nil else { continue }
             wanted.append((resolved, key))
         }
-        await wanted.concurrently(limit) { [self] art -> Void in
+        await wanted.concurrently(width) { [self] art -> Void in
             guard !Task.isCancelled, await self.shouldPrefetch(art, edge: edge, on: self.downloads) else { return }
             await self.download(art.resolved, edge: edge)
         } take: { _ in true }
@@ -298,7 +295,6 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    /// True when offline artwork for `url` is already saved in `downloads`
     package func hasKept(_ url: String, in downloads: URL) -> Bool {
         keptName(for: ResolvedURL(url), in: Self.artwork(in: downloads)) != nil
     }
@@ -335,12 +331,16 @@ public final class ImagePipeline: Sendable {
     package func keepOnly(_ urls: Set<String>, in downloads: URL) async {
         let folder = Self.artwork(in: downloads)
         let files = FileManager.default
-        let generation = keptIndex.withLock(\.generation)
         guard let entries = try? files.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else {
             return
         }
         if entries.isEmpty {
-            clearKeptIndex(in: folder, ifUnchangedSince: generation)
+            // A keep may land right after the empty listing, so the next lookup scans afresh
+            let key = folderKey(for: folder)
+            keptIndex.withLock { index in
+                index.generation &+= 1
+                index.folders[key] = nil
+            }
             return
         }
         var onDisk = Set(entries)
@@ -377,11 +377,6 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    private static func resolve(_ pixelEdge: Int, maxWidth: Int?) -> (edge: Int, maxWidth: Int?) {
-        if let maxWidth, maxWidth > 0 { return (pixelEdge, maxWidth) }
-        return (canonicalEdge(for: pixelEdge), nil)
-    }
-
     private static func largerTiers(than edge: Int) -> ArraySlice<Int> {
         canonicalTiers.drop { $0 <= edge }
     }
@@ -405,9 +400,11 @@ public final class ImagePipeline: Sendable {
             fife.map { String(normalised[..<$0]) } ?? normalised
         }
 
+        /// Google FIFE renders any size, banners use server-side face-aware crop at quantised dimensions,
+        /// wide URLs without a width ask by height alone, and squares use `Thumbnail.resized`
         func requested(edge: Int, maxWidth: Int? = nil) -> String {
             guard let eq = fife else { return normalised }
-            if let maxWidth, maxWidth > 0 {
+            if let maxWidth {
                 return Thumbnail.cropped(
                     normalised: normalised, eq: eq, width: ImagePipeline.quantised(maxWidth), height: ImagePipeline.quantised(edge)
                 )
@@ -430,8 +427,15 @@ public final class ImagePipeline: Sendable {
             URL(string: requested(edge: edge, maxWidth: maxWidth)).flatMap { HTTP.isAllowed($0) ? $0 : nil }
         }
 
+        /// Artwork that comes in one size has the same URL at every tier, so those matching `exact` drop out
+        func largerURLs(than edge: Int, besides exact: URL) -> [URL] {
+            ImagePipeline.largerTiers(than: edge).compactMap { tier in
+                requestURL(edge: tier).flatMap { $0 == exact ? nil : $0 }
+            }
+        }
+
         func key(edge: Int, maxWidth: Int? = nil) -> String {
-            if let maxWidth, maxWidth > 0 {
+            if let maxWidth {
                 let h = ImagePipeline.quantised(edge), w = ImagePipeline.quantised(maxWidth)
                 return "\(h):\(requested(edge: edge, maxWidth: maxWidth)):w\(w)"
             }
@@ -443,22 +447,6 @@ public final class ImagePipeline: Sendable {
         downloads.appending(path: "Artwork", directoryHint: .isDirectory)
     }
 
-    /// Canonical filename first, falling back to the legacy raw-URL hash so existing offline downloads stay readable
-    static func keptFile(_ url: String, in folder: URL = kept) -> URL {
-        let canonicalKey = Thumbnail.canonicalKey(url)
-        let canonical = hashedFile(canonicalKey, in: folder)
-        if FileManager.default.fileExists(atPath: canonical.path(percentEncoded: false)) {
-            return canonical
-        }
-        if canonicalKey != url {
-            let legacy = hashedFile(url, in: folder)
-            if FileManager.default.fileExists(atPath: legacy.path(percentEncoded: false)) {
-                return legacy
-            }
-        }
-        return canonical
-    }
-
     private static func folderKey(_ folder: URL) -> String {
         let path = folder.standardizedFileURL.path(percentEncoded: false)
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
@@ -468,7 +456,6 @@ public final class ImagePipeline: Sendable {
         folder == keptFolder ? keptFolderKey : Self.folderKey(folder)
     }
 
-    /// Lazily indexes a folder's filenames so cache misses and prefetches avoid repeated disk probes
     func keptNames(
         in folder: URL,
         scan: (String) -> Set<String> = { Set((try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? []) }
@@ -483,34 +470,10 @@ public final class ImagePipeline: Sendable {
             let settled: Set<String>? = keptIndex.withLock { index in
                 if let existing = index.folders[key] { return existing }
                 guard index.generation == snapshot.generation else { return nil }
-                ensureKeptIndexCapacity(in: &index, for: key)
                 index.folders[key] = loaded
                 return loaded
             }
             if let settled { return settled }
-        }
-    }
-
-    private func ensureKeptIndexCapacity(in index: inout KeptIndex, for key: String) {
-        guard index.folders[key] == nil, index.folders.count >= 8 else { return }
-        let primary = index.folders[keptFolderKey]
-        index.folders.removeAll(keepingCapacity: true)
-        if let primary { index.folders[keptFolderKey] = primary }
-        index.generation &+= 1
-    }
-
-    private func clearKeptIndex(in folder: URL, ifUnchangedSince generation: UInt64) {
-        let key = folderKey(for: folder)
-        keptIndex.withLock { index in
-            if index.generation == generation {
-                ensureKeptIndexCapacity(in: &index, for: key)
-                index.generation &+= 1
-                index.folders[key] = []
-            } else {
-                // A concurrent keep or keepEmbedded landed during the empty directory read, so force a fresh scan
-                index.generation &+= 1
-                index.folders[key] = nil
-            }
         }
     }
 
@@ -526,6 +489,7 @@ public final class ImagePipeline: Sendable {
         }
     }
 
+    /// Canonical filename first, falling back to the legacy raw-URL hash so existing offline downloads stay readable
     private func keptName(for resolved: ResolvedURL, in folder: URL) -> String? {
         let names = keptNames(in: folder)
         guard !names.isEmpty else { return nil }
@@ -555,7 +519,7 @@ public final class ImagePipeline: Sendable {
         return hasher.finalize().hex
     }
 
-    private static func hashedFile(_ key: String, in folder: URL) -> URL {
+    static func hashedFile(_ key: String, in folder: URL) -> URL {
         folder.appending(path: hashedName(key))
     }
 
@@ -570,31 +534,33 @@ public final class ImagePipeline: Sendable {
     }
 
     /// Reuses a larger memory decode, offline cover, or fresh disk tier locally before going over the wire
-    private func localVariant(_ resolved: ResolvedURL, edge: Int) -> LocalVariant {
-        for tier in Self.largerTiers(than: edge) {
-            if let larger = memory[resolved.key(edge: tier)] {
-                return .image(Self.scaleDown(larger, edge: edge) ?? larger)
+    /// A banner is cropped by the server for its own size, so it never borrows a larger tier
+    private func localVariant(_ resolved: ResolvedURL, edge: Int, maxWidth: Int? = nil) -> LocalVariant {
+        if maxWidth == nil {
+            for tier in Self.largerTiers(than: edge) {
+                if let larger = memory[resolved.key(edge: tier)] {
+                    return .image(Self.scaleDown(larger, edge: edge) ?? larger)
+                }
             }
         }
         if let data = readKept(resolved, in: keptFolder),
-           let image = Self.decode(data, edge: edge) {
+           let image = Self.decode(data, edge: edge, maxWidth: maxWidth) {
             return .image(image)
         }
-        guard let exactURL = resolved.requestURL(edge: edge) else {
+        guard let exactURL = resolved.requestURL(edge: edge, maxWidth: maxWidth) else {
             return .miss(requestURL: nil, lookup: .miss, fallbackStale: nil, failedFreshDecode: false)
         }
         let exactRequest = URLRequest(url: exactURL)
         let exactLookup = Self.cacheLookup(for: exactRequest, in: cache)
         var failedFreshDecode = false
         if case .fresh(let data) = exactLookup {
-            if let image = Self.decode(data, edge: edge) { return .image(image) }
+            if let image = Self.decode(data, edge: edge, maxWidth: maxWidth) { return .image(image) }
             cache.removeCachedResponse(for: exactRequest)
             failedFreshDecode = true
         }
         var fallbackStale = exactLookup.stale
-        if resolved.fife != nil {
-            for tier in Self.largerTiers(than: edge) {
-                guard let tierURL = resolved.requestURL(edge: tier), tierURL != exactURL else { continue }
+        if maxWidth == nil {
+            for tierURL in resolved.largerURLs(than: edge, besides: exactURL) {
                 let tierRequest = URLRequest(url: tierURL)
                 let tierLookup = Self.cacheLookup(for: tierRequest, in: cache)
                 if case .fresh(let data) = tierLookup {
@@ -615,41 +581,19 @@ public final class ImagePipeline: Sendable {
         let requestURL: URL
         let lookup: CacheLookup
         let fallbackStale: StaleCopy?
-        var failedFreshDecode = false
-        if maxWidth == nil {
-            switch localVariant(resolved, edge: edge) {
-            case .image(let image):
-                return image
-            case .miss(let exactURL, let exactLookup, let stale, let exactFailed):
-                guard let exactURL else {
-                    Self.log.debug("Skipped artwork from a host the app doesn't use.")
-                    return nil
-                }
-                requestURL = exactURL
-                lookup = exactLookup
-                fallbackStale = stale
-                failedFreshDecode = exactFailed
-            }
-        } else {
-            if let data = readKept(resolved, in: keptFolder),
-               let image = Self.decode(data, edge: decodeEdge, maxWidth: decodeMaxWidth) {
-                return image
-            }
-            guard let bannerURL = resolved.requestURL(edge: edge, maxWidth: maxWidth) else {
+        let failedFreshDecode: Bool
+        switch localVariant(resolved, edge: decodeEdge, maxWidth: decodeMaxWidth) {
+        case .image(let image):
+            return image
+        case .miss(let exactURL, let exactLookup, let stale, let exactFailed):
+            guard let exactURL else {
                 Self.log.debug("Skipped artwork from a host the app doesn't use.")
                 return nil
             }
-            requestURL = bannerURL
-            let cacheRequest = URLRequest(url: requestURL)
-            lookup = Self.cacheLookup(for: cacheRequest, in: cache)
-            fallbackStale = lookup.stale
-            if case .fresh(let cached) = lookup {
-                if let image = Self.decode(cached, edge: decodeEdge, maxWidth: decodeMaxWidth) {
-                    return image
-                }
-                cache.removeCachedResponse(for: cacheRequest)
-                failedFreshDecode = true
-            }
+            requestURL = exactURL
+            lookup = exactLookup
+            fallbackStale = stale
+            failedFreshDecode = exactFailed
         }
         let prefetch = priority !== ArtworkPriority.onDemand
         var baseRequest = Self.request(for: requestURL, prefetch: prefetch)
@@ -657,13 +601,7 @@ public final class ImagePipeline: Sendable {
             // Bypass URLCache so corrupt cached bytes recover over the network on the first load
             baseRequest.cachePolicy = .reloadIgnoringLocalCacheData
         }
-        let larger: [URL] = if maxWidth == nil, resolved.fife != nil {
-            Self.largerTiers(than: edge).compactMap { tier in
-                resolved.requestURL(edge: tier).flatMap { $0 == requestURL ? nil : $0 }
-            }
-        } else {
-            []
-        }
+        let larger = maxWidth == nil ? resolved.largerURLs(than: edge, besides: requestURL) : []
         // Only artwork that decodes is kept, so a bad body is dropped from URLCache straight away
         func decoded(_ result: ArtworkTransfers.Result) throws -> CGImage? {
             try Task.checkCancellation()
@@ -695,13 +633,9 @@ public final class ImagePipeline: Sendable {
         let request = Self.request(for: requestURL, prefetch: true)
         let lookup = Self.cacheLookup(for: request, in: cache)
         if case .fresh = lookup { return }
-        var larger: [URL] = []
-        if resolved.fife != nil {
-            for tier in Self.largerTiers(than: edge) {
-                guard let url = resolved.requestURL(edge: tier), url != requestURL else { continue }
-                if case .fresh = Self.cacheLookup(for: URLRequest(url: url), in: cache) { return }
-                larger.append(url)
-            }
+        let larger = resolved.largerURLs(than: edge, besides: requestURL)
+        for url in larger {
+            if case .fresh = Self.cacheLookup(for: URLRequest(url: url), in: cache) { return }
         }
         _ = try? await transfers.data(for: request, stale: lookup.stale, use: .prefetch(larger: larger))
     }
@@ -763,25 +697,16 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    /// `requested(url, edge:maxWidth:)`, or nil if its host isn't on the allowlist.
+    /// `url` at the size asked for, or nil if its host isn't on the allowlist
     static func requestURL(_ url: String, edge: Int, maxWidth: Int? = nil) -> URL? {
         ResolvedURL(url).requestURL(edge: edge, maxWidth: maxWidth)
-    }
-
-    /// Google FIFE renders any size, banners use server-side face-aware crop at quantised dimensions,
-    /// wide URLs without a width ask by height alone, and squares use `Thumbnail.resized`
-    static func requested(_ url: String, edge: Int, maxWidth: Int? = nil) -> String {
-        ResolvedURL(url).requested(edge: edge, maxWidth: maxWidth)
     }
 
     private static func source(_ data: Data) -> (CGImageSource, Int, Int)? {
         let start = data.startIndex
         // ImageIO can call a half-downloaded JPEG complete, so look for the end marker anywhere as metadata may trail it
-        if data.count >= 2, data[start] == 0xff, data[start + 1] == 0xd8 {
-            let end = data.endIndex
-            let endsWithEOI = data[end - 2] == 0xff && data[end - 1] == 0xd9
-            if !endsWithEOI, data.range(of: Self.jpegEOI, options: .backwards) == nil { return nil }
-        }
+        if data.count >= 2, data[start] == 0xff, data[start + 1] == 0xd8,
+           data.range(of: Self.jpegEOI, options: .backwards) == nil { return nil }
         // Check RIFF WebP declared payload length so truncated WebP frames aren't decoded or cached
         if data.count >= 4,
            data[start] == 0x52, data[start + 1] == 0x49, data[start + 2] == 0x46, data[start + 3] == 0x46 {
@@ -807,29 +732,28 @@ public final class ImagePipeline: Sendable {
     /// The view crops to fill, so the shorter side needs to reach the edge drawn
     static func decode(_ data: Data, edge: Int, maxWidth: Int? = nil) -> CGImage? {
         guard let (source, width, height) = source(data) else { return nil }
-        let shorter = max(min(width, height), 1)
+        let shorter = min(width, height)
         let longer = max(width, height)
         let longest = shorter > edge ? (longer * edge + shorter - 1) / shorter : longer
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             // An extreme shape is bounded too, as a song file's own picture may be any
-            kCGImageSourceThumbnailMaxPixelSize: min(max(longest, 1), edge * 4),
+            kCGImageSourceThumbnailMaxPixelSize: min(longest, edge * 4),
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ] as CFDictionary
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
-        guard let maxWidth, maxWidth > 0, image.width > maxWidth else { return image }
+        guard let maxWidth, image.width > maxWidth else { return image }
         return middle(of: image, width: maxWidth) ?? image
     }
 
     /// Downscales a larger in-memory image so its shorter side matches `edge` without touching the network
     public static func scaleDown(_ image: CGImage, edge: Int) -> CGImage? {
         let width = image.width, height = image.height
-        guard width > 0, height > 0 else { return nil }
         let shorter = min(width, height)
         guard shorter > edge else { return image }
-        let targetW = max(1, (width * edge + shorter / 2) / shorter)
-        let targetH = max(1, (height * edge + shorter / 2) / shorter)
+        let targetW = (width * edge + shorter / 2) / shorter
+        let targetH = (height * edge + shorter / 2) / shorter
         let maxSide = edge * 4
         let (outW, outH): (Int, Int)
         if max(targetW, targetH) > maxSide {

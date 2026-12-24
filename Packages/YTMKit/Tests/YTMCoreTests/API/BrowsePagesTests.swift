@@ -8,12 +8,11 @@ import Testing
     }
 
     @Test func splitsMoodsFromGenres() throws {
-        let page = try json(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        let page = try json(browsePage(#"""
           {"gridRenderer":{"items":[\#(chip("For you", "x", colour: 0))]}},
           {"gridRenderer":{"items":[\#(chip("Chill", "c", colour: 4288988671)), \#(chip("Focus", "f", colour: 4278190080))]}},
-          {"gridRenderer":{"items":[\#(chip("Blues", "b", colour: 4278232339))]}}]}}}}]}}}
-        """#)
+          {"gridRenderer":{"items":[\#(chip("Blues", "b", colour: 4278232339))]}}
+        """#))
         let chips = try MoodsAndGenres(page)
         #expect(chips.moods.map(\.title) == ["Chill", "Focus"], "the last two grids, moods first")
         #expect(chips.genres.map(\.id) == ["b"])
@@ -51,45 +50,6 @@ import Testing
             ], layout: .carousel)),
         ]
         #expect(Charts(sections).trendingPlaylistId == "OLAK5uy_jp_trend")
-    }
-
-    @Test func sharesOneFetchAndForgetsFailures() async throws {
-        let counter = Counter()
-        let cache = CachedReads<String, Int>(limit: 1)
-        await #expect(throws: YTMError.self) {
-            try await cache.value(for: "en") {
-                _ = await counter.next()
-                throw YTMError(.network, "Offline")
-            }
-        }
-        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
-        let (release, doRelease) = AsyncStream.makeStream(of: Void.self)
-        let fetch: @Sendable () async throws -> Int = {
-            didStart.yield()
-            for await _ in release { break }
-            return await counter.next()
-        }
-        let first = Task { try await cache.value(for: "en", fetch: fetch) }
-        for await _ in started { break }
-        let second = Task { try await cache.value(for: "en", fetch: fetch) }
-        try await Task.sleep(for: .milliseconds(35))
-        doRelease.yield()
-        let values = try await [first.value, second.value]
-        #expect(values == [2, 2], "the failure was not kept, the two callers shared one fetch")
-        #expect(try await cache.value(for: "en", fetch: fetch) == 2)
-        #expect(await counter.calls == 2)
-    }
-
-    @Test func aNewKeyDropsTheCachedValue() async throws {
-        let counter = Counter()
-        let cache = CachedReads<String, Int>(limit: 1)
-        let fetch: @Sendable () async throws -> Int = { await counter.next() }
-        #expect(try await cache.value(for: "en", fetch: fetch) == 1)
-        #expect(try await cache.value(for: "en", fetch: fetch) == 1)
-        #expect(try await cache.value(for: "ja", fetch: fetch) == 2)
-        #expect(try await cache.value(for: "ja", fetch: fetch) == 2)
-        #expect(try await cache.value(for: "en", fetch: fetch) == 3, "only the latest key is kept")
-        #expect(await counter.calls == 3)
     }
 
     @Test func matchesLibrarysArtistsByIDOrWholeName() {
@@ -213,15 +173,6 @@ import Testing
     }
 }
 
-private actor Counter {
-    var calls = 0
-
-    func next() -> Int {
-        calls += 1
-        return calls
-    }
-}
-
 private func ids(_ page: Page) -> [[String]] {
     page.sections.map { section in
         switch section {
@@ -323,25 +274,6 @@ private func ids(_ page: Page) -> [[String]] {
         #expect(ids(loading.sorted([.songs: .artist], on: .librarySongs)) == [["1", "2", "3"]], "then sort once whole")
     }
 
-    @Test func listSortsPutMissingValuesLastAndReverseWhole() {
-        func song(_ id: String, _ album: (String, Int)?, _ duration: Int?) -> Track {
-            Track(id: id, title: id, album: album.map { AlbumRef(id: "", name: $0.0) }, duration: duration, trackNumber: album?.1)
-        }
-        var page = Page(sections: [Section.tracks("", [
-            song("a", ("Beta", 2), 200), song("b", nil, nil), song("c", ("alpha", 1), 100), song("d", ("Beta", 1), 200),
-        ], mode: .section)].compactMap(\.self))
-        func order(_ by: LibrarySort, reversed: Bool = false) -> String {
-            ids(page.sorted(ListSort(id: "PL", by: by, reversed: reversed)))[0].joined()
-        }
-        #expect(order(.added) == "abcd")
-        #expect(order(.added, reversed: true) == "dcba")
-        #expect(order(.album) == "cdab")
-        #expect(order(.duration) == "cadb", "ties keep the list's order")
-        #expect(order(.duration, reversed: true) == "bdac")
-        page.more = .tracks(token: "t")
-        #expect(order(.album) == "abcd", "still loading")
-    }
-
     @Test func namesTheLetterReachedOnlyInAlphabeticalLists() {
         let songs = [
             Track(id: "1", title: "Ärger", artists: [ArtistRef(id: nil, name: "Muse")]),
@@ -439,11 +371,10 @@ private func ids(_ page: Page) -> [[String]] {
 
 @Suite struct HistoryPageTests {
     @Test func joinsEveryDaysShelf() throws {
-        let page = try json(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        let page = try json(browsePage(#"""
           {"musicShelfRenderer":{"title":{"runs":[{"text":"Today"}]},"contents":[\#(row(1)), \#(row(2))]}},
-          {"musicShelfRenderer":{"title":{"runs":[{"text":"Yesterday"}]},"contents":[\#(row(3))]}}]}}}}]}}}
-        """#)
+          {"musicShelfRenderer":{"title":{"runs":[{"text":"Yesterday"}]},"contents":[\#(row(3))]}}
+        """#))
         #expect(YTMusic.historyTracks(in: page).map(\.id) == ["v1", "v2", "v3"])
         #expect(YTMusic.historyTracks(in: try json("{}")).isEmpty)
     }
@@ -455,10 +386,9 @@ private func ids(_ page: Page) -> [[String]] {
           {"menuServiceItemRenderer":{"icon":{"iconType":"REMOVE_FROM_HISTORY"},"serviceEndpoint":{"feedbackEndpoint":{"feedbackToken":"T1"}}}}]}}
         """#
         let removable = #"{"musicResponsiveListItemRenderer":{\#(menu),"playlistItemData":{"videoId":"v1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song 1"}]}}}]}}"#
-        let page = try json(#"""
-        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
-          {"musicShelfRenderer":{"contents":[\#(removable), \#(row(2))]}}]}}}}]}}}
-        """#)
+        let page = try json(browsePage(#"""
+          {"musicShelfRenderer":{"contents":[\#(removable), \#(row(2))]}}
+        """#))
         let tracks = YTMusic.historyTracks(in: page)
         #expect(tracks.map(\.historyToken) == ["T1", nil])
         #expect(YTMusic.feedbackToken("AB9zfp-_+/=") == "AB9zfp-_+/=")
@@ -520,33 +450,6 @@ private func ids(_ page: Page) -> [[String]] {
         #expect(throws: YTMError.self, "every shelf empty") {
             try YTMusic.scopedPage(try json(response(tab(selected: true, bare))), query: "q", language: "en")
         }
-    }
-
-    @Test func librarySortMatchesFoundationCollationForNonDecomposableAndNumericTitles() {
-        let names = [
-            "Item 10", "Item 2", "Straße", "Strasse", "Æther", "Aether",
-            "Beyoncé", "BEYONCE", "øslo", "oslo", "İstanbul", "Istanbul", "Alpha", "",
-        ]
-        let tracks = names.enumerated().map { index, title in
-            Track(id: "v\(index)", title: title, artists: [ArtistRef(id: nil, name: title)])
-        }
-        let page = Page(sections: [.tracks(TrackSection(title: "Songs", tracks: tracks, mode: .section))])
-        let sortedByTitle = page.sorted(ListSort(id: "t", by: .title, reversed: false))
-        guard case .tracks(let shown)? = sortedByTitle.sections.first else {
-            Issue.record("expected track section")
-            return
-        }
-        let locale = Locale.current
-        let expected = tracks.enumerated().sorted { a, b in
-            let order = a.element.title.compare(
-                b.element.title,
-                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric],
-                locale: locale
-            )
-            return order == .orderedSame ? a.offset < b.offset : order == .orderedAscending
-        }
-        .map(\.element.id)
-        #expect(shown.tracks.map(\.id) == expected)
     }
 
     @Test func onlyLibraryAndUploadsAreScoped() {

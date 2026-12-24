@@ -79,22 +79,8 @@ extension ReplayStats {
         }
         let played = Self.top(eligible, count, by: Self.songComesBefore)
         let topArtists: [ReplayMilestones.Year] = yearArtists.keys.sorted(by: >).compactMap { year in
-            guard let artists = yearArtists[year],
-                  let top = Self.top(
-                      artists.values.lazy.compactMap { $0.artist.id != nil ? Ranked(item: $0.artist, tally: $0.tally) : nil },
-                      1,
-                      name: \.name
-                  ).first,
-                  let id = top.item.id
-            else { return nil }
-            return ReplayMilestones.Year(
-                year: year,
-                artist: Card(
-                    kind: .artist, id: id, title: top.item.name,
-                    subtitle: Formatting.plays(top.tally.plays),
-                    thumbnail: artistThumbnails[id]
-                )
-            )
+            guard let artists = yearArtists[year], let top = artistCards(artists, top: 1).first else { return nil }
+            return ReplayMilestones.Year(year: year, artist: top)
         }
         return ReplayMilestones(
             hours: Self.step(seconds / 3600, of: Self.hourSteps),

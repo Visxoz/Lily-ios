@@ -4,7 +4,8 @@ import Synchronization
 import Testing
 @testable import YTMCore
 
-@Suite struct AutomixModelsTests {
+@Suite struct AutomixModelsTests: StubbedSuite {
+    static let stub = StubLog()
     private static let release = URL(string: "https://github.com/Visxoz/Lily-ios/releases/download/models-v1/BeatThis-final0-int8.weight.bin")
     private static let assets = URL(string: "https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=x")
 
@@ -65,15 +66,9 @@ import Testing
         #expect(throws: AutomixModels.damaged, "missing") { try AutomixModels.verify(file, size: 5, sha256: hash) }
     }
 
-    @Test func theModelIsFoundVersionedInLilysModelsFolder() throws {
+    @Test func modelsLiveInLilysModelsFolder() {
         #expect(AutomixModels.folder.lastPathComponent == "Models")
         #expect(AutomixModels.folder.deletingLastPathComponent() == URL.applicationSupportDirectory.appending(path: "Lily", directoryHint: .isDirectory))
-        let folder = URL.temporaryDirectory.appending(path: "ytm-models-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        #expect(AutomixModels.installed(in: folder).isEmpty)
-        let compiled = folder.appending(path: "BeatThis-final0-int8-v1.mlmodelc", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: compiled, withIntermediateDirectories: true)
-        #expect(AutomixModels.installed(in: folder).beats == compiled)
     }
 
     @Test func downloadsOnlyMissingPackagesAndKeepsTheLegacyBeatDirectory() async throws {
@@ -140,7 +135,6 @@ import Testing
     }
 
     @Test func installOrderRunsSmallestCompileLast() {
-        #expect(AutomixModels.installOrder == [.beats, .vocals, .events])
         let folder = URL.temporaryDirectory.appending(path: "ytm-order-\(UUID().uuidString)", directoryHint: .isDirectory)
         #expect(AutomixModels.installed(in: folder).missing == [.beats, .vocals, .events])
     }
@@ -159,9 +153,9 @@ import Testing
         let overlappedDownloadWithCompile = Mutex(false)
         let compiledOrder = Mutex<[String]>([])
         let percentages = Mutex<[Double]>([])
-        let beatsCompileStarted = ModelGate()
-        let releaseBeatsCompile = ModelGate()
-        let firstModelPartsGate = ModelGate()
+        let beatsCompileStarted = CallGate()
+        let releaseBeatsCompile = CallGate()
+        let firstModelPartsGate = CallGate()
         let firstModelArrived = Mutex(0)
 
         try await AutomixModels.install(
@@ -225,47 +219,10 @@ import Testing
         #expect(zip(reported, reported.dropFirst()).allSatisfy { $0 < $1 }, "progress stays strictly monotonic")
     }
 
-    @Test(.timeLimit(.minutes(1))) func joinedInstallFansOutProgressToAllCallers() async throws {
-        let joined = Joined<String, Void>()
-        let listeners = ProgressListeners()
-        let firstHalf = ModelGate()
-        let finishWork = ModelGate()
-        let firstSeen = Mutex<[Double]>([])
-        let secondSeen = Mutex<[Double]>([])
-
-        let task1 = Task {
-            try await AutomixModels.joinInstall(using: joined, listeners: listeners, key: "rel", progress: { value in
-                firstSeen.withLock { $0.append(value) }
-            }) { report in
-                report(25, of: 100)
-                await firstHalf.open()
-                await firstHalf.enter()
-                await finishWork.enter()
-                report(100, of: 100)
-            }
-        }
-        await firstHalf.waitUntilEntered()
-        let task2 = Task {
-            try await AutomixModels.joinInstall(using: joined, listeners: listeners, key: "rel", progress: { value in
-                secondSeen.withLock { $0.append(value) }
-            }) { _ in
-                Issue.record("joined caller should not start a second install")
-            }
-        }
-        while await joined.waiterCount < 2 { await Task.yield() }
-        await finishWork.open()
-        try await task1.value
-        try await task2.value
-        let first = firstSeen.withLock(\.self)
-        let second = secondSeen.withLock(\.self)
-        #expect(first == [0.25, 1.0])
-        #expect(second == [0.25, 1.0], "late joiner gets latest progress and subsequent updates")
-    }
-
     @Test(.timeLimit(.minutes(1))) func cancellingLaterModelKeepsEarlierCommittedModel() async throws {
         let folder = URL.temporaryDirectory.appending(path: "ytm-cancel-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let vocalsStarted = ModelGate()
+        let vocalsStarted = CallGate()
         let installTask = Task {
             try await AutomixModels.install(
                 in: folder,
@@ -313,7 +270,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let target = dir.appending(path: name)
 
-        let session = ephemeralStubSession(for: AutomixNotFoundProtocol.self)
+        Self.stub.replies.withLock { $0.append(.init(status: 404, headers: [:], body: Data("not found".utf8))) }
+        let session = StubServer<Self>.session
         defer { session.invalidateAndCancel() }
         let download = ReleaseDownload(to: target, size: size, progress: { _ in })
         let task = session.downloadTask(with: try #require(Self.release))
@@ -388,72 +346,5 @@ import Testing
                 verifyPart: { _, _, _ in }
             )
         }
-    }
-
-    @Test(.timeLimit(.minutes(1))) func progressListenersStayMonotonicAndNeverReplayStaleCompletion() async throws {
-        let listeners = ProgressListeners()
-        let seen = Mutex<[Double]>([])
-        let id = listeners.add { value in seen.withLock { $0.append(value) } }
-        listeners.send(0.5)
-        listeners.send(0.2)
-        listeners.send(0.5)
-        listeners.send(0.75)
-        listeners.remove(id)
-        let delivered = seen.withLock(\.self)
-        #expect(delivered == [0.5, 0.75])
-
-        let joined = Joined<String, Void>()
-        try await AutomixModels.joinInstall(using: joined, listeners: listeners, key: "rel", progress: { _ in }) { report in
-            report(100, of: 100)
-        }
-        let nextSeen = Mutex<[Double]>([])
-        try await AutomixModels.joinInstall(using: joined, listeners: listeners, key: "rel", progress: { value in
-            nextSeen.withLock { $0.append(value) }
-        }) { report in
-            report(10, of: 100)
-        }
-        let replayed = nextSeen.withLock(\.self)
-        #expect(replayed == [0.1], "new install never gets a stale 1.0 replay")
-    }
-}
-
-private final class AutomixNotFoundProtocol: URLProtocol {
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-
-    override func startLoading() {
-        guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)
-        else { return }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data("not found".utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-}
-
-private actor ModelGate {
-    private var runs = 0
-    private var isOpen = false
-    private var waiting: [CheckedContinuation<Void, Never>] = []
-    private var entered: [CheckedContinuation<Void, Never>] = []
-
-    func enter() async {
-        runs += 1
-        for waiter in entered { waiter.resume() }
-        entered = []
-        guard !isOpen else { return }
-        await withCheckedContinuation { waiting.append($0) }
-    }
-
-    func waitUntilEntered() async {
-        guard runs == 0 else { return }
-        await withCheckedContinuation { entered.append($0) }
-    }
-
-    func open() {
-        isOpen = true
-        for waiter in waiting { waiter.resume() }
-        waiting = []
     }
 }

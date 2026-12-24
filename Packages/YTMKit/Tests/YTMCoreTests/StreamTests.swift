@@ -170,6 +170,7 @@ import Testing
 
     @Test func scrambledURLsCountAsNone() throws {
         #expect(throws: StreamResolver.noAudio) { try stream(response(premium)) }
+        #expect(try stream(response(opus, premium)).itag == 251, "a plain one wins over a better scrambled one")
     }
 
     @Test func picksScrambledPremiumFormats() throws {
@@ -323,31 +324,14 @@ import Testing
     }
 
     @Test func fieldMasksIncludeEveryReadField() {
-        func balanced(_ mask: String) -> Bool {
-            var depth = 0
-            for character in mask {
-                if character == "(" {
-                    depth += 1
-                } else if character == ")" {
-                    depth -= 1
-                    if depth < 0 { return false }
-                }
-            }
-            return depth == 0
-        }
-
         let plain = PlayerResponse.plainFieldMask
         let sabr = PlayerResponse.sabrFieldMask
         let premiumFormat = PlayerResponse.premiumFormatMask
         let premium = PlayerResponse.premiumFieldMask
         let loudness = PlayerResponse.loudnessFieldMask
         let tracking = PlayReport.fieldMask
-        for mask in [plain, sabr, premiumFormat, premium, loudness, tracking] {
-            #expect(balanced(mask))
-        }
         let shared = [
-            "status",
-            "reason",
+            "playabilityStatus(status,reason,",
             "errorScreen.playerErrorMessageRenderer.subreason(simpleText,runs.text)",
             "itag",
             "url",
@@ -355,11 +339,11 @@ import Testing
             "mimeType",
             "contentLength",
             "approxDurationMs",
-            "loudnessDb",
+            ",loudnessDb,",
             "isDrc",
             "audioChannels",
             "audioTrack(audioIsDefault,id),xtags",
-            "loudnessTargetLkfs",
+            "audioConfig(loudnessDb,loudnessTargetLkfs)",
         ]
         for field in shared {
             #expect(plain.contains(field))
@@ -369,7 +353,7 @@ import Testing
         for omittedFromPlain in ["serverAbrStreamingUrl", "signatureCipher", "videoPlaybackUstreamerConfig", "lastModified", "playbackTracking", "serviceTrackingParams"] {
             #expect(!plain.contains(omittedFromPlain))
         }
-        for sabrField in ["serverAbrStreamingUrl", "signatureCipher", "lastModified", "xtags", "videoPlaybackUstreamerConfig"] {
+        for sabrField in ["serverAbrStreamingUrl", "signatureCipher", "lastModified", "videoPlaybackUstreamerConfig"] {
             #expect(sabr.contains(sabrField))
         }
         #expect(!sabr.contains("playbackTracking"))

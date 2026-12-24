@@ -33,11 +33,8 @@ extension Markers {
         "playerOverlays.playerOverlayRenderer.decoratedPlayerBarRenderer.decoratedPlayerBarRenderer.playerBar"
         + ".multiMarkersPlayerBarRenderer.markersMap(key,value.chapters.chapterRenderer(title\(FieldMasks.textPlain),timeRangeStartMillis))"
 
-    /// Heat map and chapters together
-    private static let fieldMask = "\(heatmapFieldMask),\(chaptersFieldMask)"
-
     static func fieldMask(includeChapters: Bool) -> String {
-        includeChapters ? fieldMask : heatmapFieldMask
+        includeChapters ? "\(heatmapFieldMask),\(chaptersFieldMask)" : heatmapFieldMask
     }
 
     init(next: JSON) {
@@ -114,7 +111,7 @@ extension ReplayCurve {
 extension YTMusic {
     /// From the web client as YouTube Music has none, omitting chapters on plain songs so YouTube sends only the heat map
     @concurrent
-    package func markers(videoId: String, includeChapters: Bool = true) async throws -> Markers {
+    package func markers(videoId: String, includeChapters: Bool) async throws -> Markers {
         let key = APICache.MarkersKey(videoId: videoId, includeChapters: includeChapters)
         return try await apiCache.markers.value(for: key) { [innerTube] in
             let next = try await innerTube.post(

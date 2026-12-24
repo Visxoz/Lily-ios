@@ -1,5 +1,3 @@
-import Foundation
-
 struct JSToken {
     enum Kind: UInt8 {
         case identifier, number, string, regex, punctuator

@@ -157,13 +157,6 @@ public enum Monochrome {
         if begins { streamsStale.withLock { $0 }?(true) }
     }
 
-    private static func settle(_ trackID: String, _ change: (Lookup?) -> Lookup) {
-        lookups.withLock { cache in
-            let next = change(cache.value(for: trackID))
-            cache.set(next, for: trackID)
-        }
-    }
-
     /// `track`'s lossless copy, nil on any doubt; a failure rests Monochrome so the songs after don't wait on it
     public static func stream(for track: Track) async -> Found? {
         guard allowed.load(ordering: .relaxed) else { return nil }
@@ -216,7 +209,10 @@ public enum Monochrome {
                 }
                 guard let hit = try match(track, in: candidates(in: rows)) else { return (nil, .noMatch) }
                 // Kept through a failure after, so a retry skips the search
-                settle(track.id) { Lookup(id: hit, outcome: $0?.outcome, until: $0?.until) }
+                lookups.withLock { cache in
+                    let old = cache.value(for: track.id)
+                    cache.set(Lookup(id: hit, outcome: old?.outcome, until: old?.until), for: track.id)
+                }
                 id = hit
             }
             let answer = try await ask(session: &held, sessions: sessions, fetch: fetch) {

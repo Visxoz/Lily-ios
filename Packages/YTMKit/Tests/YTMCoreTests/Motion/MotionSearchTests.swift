@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 import Testing
 @testable import YTMCore
@@ -6,12 +5,6 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct MotionSearchTests {
     private let motion = MotionArtwork(directory: URL.temporaryDirectory.appending(path: UUID().uuidString), storefront: "us")
     private let cover = MotionCover(video: URL.temporaryDirectory.appending(path: "album.mp4"), still: nil)
-
-    private func waitFor(_ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !(await condition()), ContinuousClock.now < deadline { await Task.yield() }
-        try #require(await condition())
-    }
 
     @Test func skippingTheSongStopsTheLastSearchWithoutCachingAMiss() async {
         let (started, start) = AsyncStream<Void>.makeStream()
@@ -285,12 +278,7 @@ private struct KeptMotionFixture {
         clip = directory.appending(path: source.name + ".mp4")
         still = directory.appending(path: source.name + ".jpg")
         try Data(count: 256).write(to: clip)
-        let pixels = try #require(CGContext(
-            data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        let image = try #require(pixels.makeImage())
-        let jpeg = try #require(ImagePipeline.jpeg(image))
+        let jpeg = try #require(ImagePipeline.jpeg(try sampleStill()))
         try jpeg.write(to: still)
     }
 

@@ -33,12 +33,9 @@ extension YTMusic {
         case .newReleases: try await newReleasesPage()
         case .charts: try await chartsPage(reload: reload)
         case .moodsAndGenres: try await moodsAndGenresPage()
-        case .downloads: throw YTMError(.notFound, String(localized: "Downloads are kept on the phone, not on YouTube."))
-        case .replay: throw YTMError(.notFound, String(localized: "Replay is kept on the phone, not on YouTube."))
-        case .releaseRadar: throw YTMError(.notFound, String(localized: "Release Radar is made on the phone, not on YouTube."))
-        case .yourFiles: throw YTMError(.notFound, String(localized: "Your files are kept on the phone, not on YouTube."))
-        case .folder: throw YTMError(.notFound, String(localized: "Folders are kept on the phone, not on YouTube."))
-        case .localPlaylist: throw YTMError(.notFound, String(localized: "This playlist is kept on the phone, not on YouTube."))
+        // Kept on the phone, so the app opens these itself
+        case .downloads, .replay, .releaseRadar, .yourFiles, .folder, .localPlaylist:
+            throw YTMError(.notFound, String(localized: "This page doesn't exist."))
         }
     }
 
@@ -58,21 +55,21 @@ extension YTMusic {
         switch page.more {
         case nil:
             break
-        case .tracks(let token, var seen, let fetched, let followed)?:
-            page.more = nil
-            guard case .tracks(let list)? = page.sections.first else { return (page, whole) }
+        case .tracks(let token, var seen, _, _)?:
+            guard case .tracks(let list)? = page.sections.first else {
+                page.more = nil
+                return (page, whole)
+            }
             let entries = page.header?.editable == true
             let hasUploads = list.tracks.contains(where: \.isUpload)
             let locale = innerTube.currentLocale()
-            let before = seen.count
             guard let batch = try await playlistBatch(
                 after: token, asOwner: true, entries: entries, includeDeleteMenu: hasUploads, locale: locale, seen: &seen
             ) else {
+                page.more = nil
                 return (page, false)
             }
-            page = Renderers.addingBatch(
-                batch, to: page, followed: followed.union([token]), seen: seen, newEntries: seen.count > before, fetched: fetched
-            )
+            page = Renderers.addingBatch(batch, to: page, seen: seen)
         case .searchShelves(let query)?:
             guard let shelves = try await remainingSearchShelves(query) else { return (page, false) }
             page.sections += shelves

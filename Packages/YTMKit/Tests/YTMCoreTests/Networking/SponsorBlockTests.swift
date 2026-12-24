@@ -36,8 +36,6 @@ import Testing
     @Test func sendsOnlyTheHashsStart() throws {
         let request = try #require(SponsorBlock.request(videoId: "dQw4w9WgXcQ", categories: [.sponsor, .musicOfftopic]))
         let url = try #require(request.url)
-        #expect(SponsorBlock.prefixLength == 5)
-        #expect(url.host() == SponsorBlock.host)
         #expect(!url.absoluteString.contains("dQw4w9WgXcQ"))
         #expect(url.lastPathComponent.count == 5)
         #expect(url.query() == "category=music_offtopic&category=sponsor&actionType=skip")

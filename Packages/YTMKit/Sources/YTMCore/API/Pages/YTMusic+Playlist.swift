@@ -33,9 +33,9 @@ extension YTMusic {
     }
 
     /// First batch of tracks and whether more follow, skipping the header when callers discard it
-    func playlistFirstBatch(_ id: String, asOwner: Bool = true, locale: ContentLocale) async throws -> (tracks: [Track], hasMore: Bool) {
+    func playlistFirstBatch(_ id: String, locale: ContentLocale) async throws -> (tracks: [Track], hasMore: Bool) {
         let shelf = Renderers.trackShelf(in: try await playlistResponse(
-            id, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks(authenticated:), locale: locale
+            id, asOwner: true, fieldMask: FieldMasks.playlistTracks(authenticated:), locale: locale
         ))
         var seen = Set<String>()
         let (tracks, _) = Renderers.playlistRows(shelf["contents"].elements, language: locale.hl, seen: &seen)
@@ -44,7 +44,8 @@ extension YTMusic {
 
     func playlistTracks(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> [Track] {
         let locale = locale ?? innerTube.currentLocale()
-        let strict = await isStrict(whole && asOwner)
+        // A whole read holds to the account if there is one, one begun signed out reads the public list
+        let strict = whole ? await auth.isSignedIn : false
         let shelf = Renderers.trackShelf(in: try await playlistResponse(
             id, asOwner: asOwner, strict: strict, fieldMask: FieldMasks.playlistTracks(authenticated:), locale: locale
         ))
@@ -69,12 +70,12 @@ extension YTMusic {
         return tracks
     }
 
-    /// Reads only video IDs from a playlist so `addMissing` avoids pulling titles, thumbnails and artist runs
-    func playlistVideoIds(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> Set<String> {
-        let locale = locale ?? innerTube.currentLocale()
-        let strict = await isStrict(whole && asOwner)
+    /// Reads only video IDs from a whole playlist so `addMissing` avoids pulling titles, thumbnails and artist runs
+    func playlistVideoIds(_ id: String, limit: Int) async throws -> Set<String> {
+        let locale = innerTube.currentLocale()
+        let strict = await auth.isSignedIn
         let shelf = Renderers.trackShelf(in: try await playlistResponse(
-            id, asOwner: asOwner, strict: strict, fieldMask: FieldMasks.videoIdsOnly(authenticated:), locale: locale
+            id, asOwner: true, strict: strict, fieldMask: FieldMasks.videoIdsOnly(authenticated:), locale: locale
         ))
         var seen = Set<String>()
         let first = Renderers.playlistVideoIds(shelf["contents"].elements, seen: &seen)
@@ -85,15 +86,14 @@ extension YTMusic {
         while let current = token, fetched < limit, followed.insert(current).inserted {
             let response: JSON
             do {
-                response = try await asAccount(asOwner, strict: strict) {
+                response = try await asAccount(true, strict: strict) {
                     try await self.sharedBatch(
                         current, authenticated: $0, fieldMask: FieldMasks.videoIdsContinuation(authenticated: $0), locale: locale
                     )
                 }.response
             } catch {
                 try Task.checkCancellation()
-                if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
-                break
+                throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded."))
             }
             let (items, next) = Renderers.continuationItems(in: response)
             let batch = Renderers.playlistVideoIds(items, seen: &seen)
@@ -120,10 +120,9 @@ extension YTMusic {
 
     func playlistBatch(
         after token: String, asOwner: Bool, strict: Bool = false, entries: Bool = false, includeDeleteMenu: Bool = false,
-        locale: ContentLocale? = nil, seen: inout Set<String>
+        locale: ContentLocale, seen: inout Set<String>
     ) async throws -> (tracks: [Track], fetched: Int, next: String?)? {
         do {
-            let locale = locale ?? innerTube.currentLocale()
             let response = try await asAccount(asOwner, strict: strict) {
                 let mask = FieldMasks.playlistContinuation(authenticated: $0, includeDeleteMenu: includeDeleteMenu)
                 return try await self.sharedBatch(token, authenticated: $0, fieldMask: mask, locale: locale)
@@ -135,12 +134,6 @@ extension YTMusic {
             try Task.checkCancellation()
             return nil
         }
-    }
-
-    /// Whether a whole read has an account to hold to; one begun signed out reads the public list
-    private func isStrict(_ whole: Bool) async -> Bool {
-        guard whole else { return false }
-        return await auth.isSignedIn
     }
 
     private func playlistResponse(
@@ -272,22 +265,23 @@ extension Renderers {
         fetched > 0 && kept == 0 && !newEntries
     }
 
-    /// `page` with the batch `YTMusic.playlistBatch` fetched after the last of `followed`, and the next step if one is
-    /// due. `fetched`, the tracks before this batch with repeats, counts towards `YTMusic.cap(for:)`.
+    /// `page` with the batch `YTMusic.playlistBatch` fetched for its `more`, and the next step if one is due.
+    /// `seen` is `more`'s with the batch's entries added.
     static func addingBatch(
-        _ batch: (tracks: [Track], fetched: Int, next: String?), to page: Page, followed: Set<String>,
-        seen: Set<String>, newEntries: Bool, fetched: Int
+        _ batch: (tracks: [Track], fetched: Int, next: String?), to page: Page, seen: Set<String>
     ) -> Page {
+        guard case .tracks(let token, let seenBefore, let fetched, var followed)? = page.more else { return page }
         var page = page
         page.more = nil
         guard case .tracks(var section)? = page.sections.first else { return page }
+        followed.insert(token)
         section.tracks += batch.tracks
         page.sections[0] = .tracks(section)
         // A batch all greyed out still leads on, counted so the cap bounds it
         let total = fetched + max(batch.fetched, 1)
         if let next = batch.next, !followed.contains(next),
            total < YTMusic.cap(for: page.header?.playlistId ?? ""),
-           !wentRound(fetched: batch.fetched, kept: batch.tracks.count, newEntries: newEntries) {
+           !wentRound(fetched: batch.fetched, kept: batch.tracks.count, newEntries: seen.count > seenBefore.count) {
             page.more = .tracks(token: next, seen: seen, fetched: total, followed: followed)
         }
         if page.header != nil {

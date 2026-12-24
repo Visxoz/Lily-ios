@@ -110,7 +110,7 @@ extension Renderers {
               // An uploaded or library artist whatever its page type, as their shelves would otherwise drop them
               let kind = id.hasPrefix(uploadedArtistPrefix) || id.hasPrefix(libraryArtistPrefix)
                   ? PageKind.artist
-                  : PageKind(pageType: browse["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string)
+                  : PageKind(pageType: pageType(browse))
         else { return nil }
         switch kind {
         case .playlist: return (kind, playlistId(id))
@@ -215,7 +215,7 @@ extension Renderers {
             let browse = run["navigationEndpoint", "browseEndpoint"]
             guard let id = browse["browseId"].string, let name = run["text"].string else { return nil }
             // Without a page type, a `UC` ID is a channel.
-            let kind = PageKind(pageType: browse["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string)
+            let kind = PageKind(pageType: pageType(browse))
             return kind == .artist || (kind == nil && id.hasPrefix("UC")) ? ArtistRef(id: id, name: name) : nil
         }
     }
@@ -239,7 +239,7 @@ extension Renderers {
         }.first
     }
 
-    static func pageType(_ endpoint: JSON) -> String? {
-        endpoint["browseEndpoint", "browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string
+    static func pageType(_ browseEndpoint: JSON) -> String? {
+        browseEndpoint["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string
     }
 }

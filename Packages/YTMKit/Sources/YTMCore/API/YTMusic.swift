@@ -49,8 +49,7 @@ public final class YTMusic: Sendable {
 
     /// Give Home's first covers a head start while their shelves are on the way.
     @concurrent
-    public static func preconnect(signedIn: Bool? = nil) async {
-        let signedIn = if let signedIn { signedIn } else { await GoogleAuth.shared.isSignedIn }
+    public static func preconnect(signedIn: Bool) async {
         await withTaskGroup(of: Void.self) { group in
             for host in artworkHosts(signedIn: signedIn) {
                 guard let url = URL(string: "https://\(host)/generate_204") else { continue }

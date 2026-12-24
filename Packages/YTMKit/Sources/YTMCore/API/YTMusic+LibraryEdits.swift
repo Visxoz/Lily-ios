@@ -52,7 +52,7 @@ extension YTMusic {
             do {
                 try await addToPlaylist(playlistId, videoIds: Array(videoIds[start..<min(start + Self.perRequest, videoIds.count)]))
             } catch let error as YTMError where error.kind == .refused && videoIds.count > 1 {
-                let held = try await playlistVideoIds(playlistId, limit: Self.cap(for: playlistId), asOwner: true, whole: true)
+                let held = try await playlistVideoIds(playlistId, limit: Self.cap(for: playlistId))
                 // Songs before `start` went in just now, so they count as added rather than held
                 let rest = Array(videoIds[start...])
                 let missing = Self.missing(rest, from: held)
@@ -121,7 +121,6 @@ extension YTMusic {
     @concurrent
     public func editPlaylistDetails(_ playlistId: String, title: String?, description: String?) async throws {
         let actions = try Self.detailsActions(title: title, description: description)
-        guard !actions.isEmpty else { return }
         try await editPlaylist(playlistId, actions: actions)
     }
 
@@ -232,7 +231,7 @@ extension YTMusic {
 
     /// `id`, should it be a video's, so no other ID ever goes in as a song.
     static func videoId(_ id: String) throws -> String {
-        guard id.utf8.count == 11, id.isYouTubeIDText else { throw YTMError(.parse, String(localized: "That isn't a YouTube song.")) }
+        guard id.isYouTubeVideoID else { throw YTMError(.parse, String(localized: "That isn't a YouTube song.")) }
         return id
     }
 
@@ -255,6 +254,8 @@ extension StringProtocol {
                 || b == UInt8(ascii: "-") || b == UInt8(ascii: "_")
         }
     }
+
+    package var isYouTubeVideoID: Bool { utf8.count == 11 && isYouTubeIDText }
 }
 
 /// Made with only its first songs, adding the rest failed

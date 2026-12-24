@@ -2,17 +2,11 @@ import Foundation
 
 extension ReplayStats {
     struct YearGrid {
-        private static let gregorianMonths = Array(1...12)
-        private static let commonMonthCounts = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-        private static let leapMonthCounts = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-        private static let commonMonthOffsets = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
-        private static let leapMonthOffsets = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335]
-
         let year: Int
         let jan1: Date
         let nextJan1: Date
         let daysInYear: Int
-        let jan1DayNumber: Int?
+        let jan1DayNumber: Int
         let jan1WeekdayOffset: Int
         let weekCount: Int
         let monthNumbers: [Int]
@@ -24,60 +18,36 @@ extension ReplayStats {
         let weekdayWideNames: [String]
 
         init?(year: Int, calendar: Calendar) {
+            let epoch = DayEpoch(calendar)
             guard let jan1 = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
-                  let nextJan1 = calendar.date(from: DateComponents(year: year + 1, month: 1, day: 1))
+                  let nextJan1 = calendar.date(from: DateComponents(year: year + 1, month: 1, day: 1)),
+                  let jan1DayNumber = epoch.dayNumber(year: year, month: 1, day: 1),
+                  let daysInYear = calendar.dateComponents([.day], from: jan1, to: nextJan1).day,
+                  daysInYear > 0
             else { return nil }
 
-            let epoch = DayEpoch(calendar)
-            let jan1DayNumber = epoch.dayNumber(year: year, month: 1, day: 1)
             let jan1Weekday = calendar.component(.weekday, from: jan1)
             let jan1WeekdayOffset = (jan1Weekday - calendar.firstWeekday + 7) % 7
 
-            let daysInYear: Int
-            let monthNumbers: [Int]
-            let offsets: [Int]
-            let counts: [Int]
-            // Modern Gregorian years use fixed month tables to skip twenty-four ICU lookups
-            if calendar.identifier == .gregorian, year >= 1600 {
-                let isLeap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-                daysInYear = isLeap ? 366 : 365
-                monthNumbers = Self.gregorianMonths
-                offsets = isLeap ? Self.leapMonthOffsets : Self.commonMonthOffsets
-                counts = isLeap ? Self.leapMonthCounts : Self.commonMonthCounts
-            } else {
-                guard let resolvedDays = calendar.dateComponents([.day], from: jan1, to: nextJan1).day,
-                      resolvedDays > 0
-                else { return nil }
-                daysInYear = resolvedDays
-                // Non-Gregorian calendars like Hebrew skip month six in common years while still numbering Elul thirteen
-                let upperMonth = max(12, calendar.maximumRange(of: .month)?.upperBound.advanced(by: -1) ?? 12)
-                var computedMonths: [Int] = []
-                var computedOffsets: [Int] = []
-                var computedCounts: [Int] = []
-                computedMonths.reserveCapacity(upperMonth)
-                computedOffsets.reserveCapacity(upperMonth)
-                computedCounts.reserveCapacity(upperMonth)
-                for month in 1...upperMonth {
-                    guard let monthStart = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
-                          calendar.component(.year, from: monthStart) == year,
-                          calendar.component(.month, from: monthStart) == month
-                    else { continue }
-                    let offset: Int
-                    if let jan1Day = jan1DayNumber, let monthDay = epoch.dayNumber(year: year, month: month, day: 1) {
-                        offset = monthDay - jan1Day
-                    } else {
-                        offset = calendar.dateComponents([.day], from: jan1, to: monthStart).day ?? 0
-                    }
-                    computedMonths.append(month)
-                    computedOffsets.append(min(max(offset, 0), max(0, daysInYear - 1)))
-                    computedCounts.append(calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 0)
-                }
-                monthNumbers = computedMonths
-                offsets = computedOffsets
-                counts = computedCounts
+            // Non-Gregorian calendars like Hebrew skip month six in common years while still numbering Elul thirteen
+            let upperMonth = max(12, calendar.maximumRange(of: .month)?.upperBound.advanced(by: -1) ?? 12)
+            var monthNumbers: [Int] = []
+            var offsets: [Int] = []
+            var counts: [Int] = []
+            monthNumbers.reserveCapacity(upperMonth)
+            offsets.reserveCapacity(upperMonth)
+            counts.reserveCapacity(upperMonth)
+            for month in 1...upperMonth {
+                guard let monthStart = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
+                      calendar.component(.year, from: monthStart) == year,
+                      calendar.component(.month, from: monthStart) == month,
+                      let monthDay = epoch.dayNumber(year: year, month: month, day: 1)
+                else { continue }
+                monthNumbers.append(month)
+                offsets.append(min(max(monthDay - jan1DayNumber, 0), daysInYear - 1))
+                counts.append(calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 0)
             }
 
-            let firstIndex = min(max(calendar.firstWeekday - 1, 0), 6)
             let weekdays = calendar.standaloneWeekdaySymbols
             self.year = year
             self.jan1 = jan1
@@ -92,16 +62,7 @@ extension ReplayStats {
             self.monthWideNames = Self.monthSymbols(calendar.standaloneMonthSymbols, for: monthNumbers)
             self.monthShortNames = Self.monthSymbols(calendar.shortStandaloneMonthSymbols, for: monthNumbers)
             self.monthNarrowNames = Self.monthSymbols(calendar.veryShortStandaloneMonthSymbols, for: monthNumbers)
-            self.weekdayWideNames = weekdays.count == 7
-                ? (0..<7).map { weekdays[(firstIndex + $0) % 7] }
-                : Array(repeating: "", count: 7)
-        }
-
-        func slotIndex(forMonth month: Int) -> Int? {
-            if month >= 1, month <= monthNumbers.count, monthNumbers[month - 1] == month {
-                return month - 1
-            }
-            return monthNumbers.firstIndex(of: month)
+            self.weekdayWideNames = (0..<7).map { weekdays[(calendar.firstWeekday - 1 + $0) % 7] }
         }
 
         func resolveDay(_ doy: Int, calendar: Calendar) -> (month: Int, date: Date)? {
@@ -123,18 +84,13 @@ extension ReplayStats {
         func elapsedDays(now: Date, calendar: Calendar) -> Int {
             if now >= nextJan1 || now < jan1 { return daysInYear }
             let startOfToday = calendar.startOfDay(for: now)
-            let elapsed = (calendar.dateComponents([.day], from: jan1, to: startOfToday).day ?? 0) + 1
-            return min(max(elapsed, 1), daysInYear)
+            return (calendar.dateComponents([.day], from: jan1, to: startOfToday).day ?? 0) + 1
         }
 
         private static func monthSymbols(_ symbols: [String], for months: [Int]) -> [String] {
-            let active = months.prefix(12)
-            if active.count == 12, active.elementsEqual(1...12), symbols.count >= 12 {
-                return Array(symbols.prefix(12))
-            }
             var names: [String] = []
             names.reserveCapacity(12)
-            for month in active {
+            for month in months.prefix(12) {
                 let index = month - 1
                 names.append(symbols.indices.contains(index) ? symbols[index] : String(month))
             }
@@ -213,25 +169,22 @@ extension ReplayStats {
         var maxWeekSeconds = 0
         for (doy, seconds) in daySeconds.enumerated() where seconds > 0 {
             let week = (grid.jan1WeekdayOffset + doy) / 7
-            guard week >= 0, week < weeklySeconds.count else { continue }
             weeklySeconds[week] += seconds
             if weeklySeconds[week] > maxWeekSeconds { maxWeekSeconds = weeklySeconds[week] }
         }
-        let weeklyIntensity = weeklySeconds.map {
-            maxWeekSeconds > 0 ? Double($0) / Double(maxWeekSeconds) : 0
-        }
+        let weeklyIntensity = weeklySeconds.map { Double($0) / Double(maxWeekSeconds) }
 
         let streakWeekRange: ClosedRange<Int>?
         let streakMonthRange: ClosedRange<Int>?
-        if scan.longestStreak >= 2, let startDay = scan.longestStreakStartDay, grid.weekCount > 0 {
+        if scan.longestStreak >= 2, let startDay = scan.longestStreakStartDay {
             let endDay = startDay + scan.longestStreak - 1
-            let startWeek = min((grid.jan1WeekdayOffset + startDay) / 7, grid.weekCount - 1)
-            let endWeek = min((grid.jan1WeekdayOffset + endDay) / 7, grid.weekCount - 1)
-            streakWeekRange = startWeek...max(startWeek, endWeek)
+            let startWeek = (grid.jan1WeekdayOffset + startDay) / 7
+            let endWeek = (grid.jan1WeekdayOffset + endDay) / 7
+            streakWeekRange = startWeek...endWeek
             // Month slots follow the real start offsets, so short and leap months land right
             let startMonth = grid.monthStartOffsets.lastIndex { $0 <= startDay } ?? 0
             let endMonth = grid.monthStartOffsets.lastIndex { $0 <= endDay } ?? 0
-            streakMonthRange = startMonth...max(startMonth, endMonth)
+            streakMonthRange = startMonth...endMonth
         } else {
             streakWeekRange = nil
             streakMonthRange = nil
@@ -256,7 +209,6 @@ extension ReplayStats {
         calendar: Calendar
     ) -> ReplayYearStory.BingeDay? {
         guard let doy = scan.biggestDay,
-              scan.biggestDaySeconds > 0,
               let resolved = grid.resolveDay(doy, calendar: calendar)
         else { return nil }
         let minutes = Self.minutes(scan.biggestDaySeconds)
@@ -289,9 +241,7 @@ extension ReplayStats {
         grid: YearGrid,
         monthArcs: [ReplayYearStory.MonthArc]
     ) -> (record: Day?, monthTop: ReplayYearStory.RankedTrack?) {
-        let record = grid.jan1DayNumber.flatMap { jan1Day in
-            daily.first { $0.key == jan1Day + doy && $0.total.seconds == seconds }
-        }
+        let record = daily.first { $0.key == grid.jan1DayNumber + doy && $0.total.seconds == seconds }
         let monthTop = monthArcs.indices.contains(month - 1) ? monthArcs[month - 1].topTrack : nil
         return (record, monthTop)
     }

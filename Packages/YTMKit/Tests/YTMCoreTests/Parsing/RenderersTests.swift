@@ -100,16 +100,17 @@ private let homePage = #"""
 
 @Suite struct ItemTests {
     @Test func readsSearchResultSongs() throws {
+        let byline = #"""
+        {"text":"Song"},{"text":" • "},{"text":"aespa","navigationEndpoint":\#(browse("UCaespa", "MUSIC_PAGE_TYPE_ARTIST"))},
+        {"text":" • "},{"text":"Girls - The 2nd Mini Album","navigationEndpoint":\#(browse("MPREb_g", "MUSIC_PAGE_TYPE_ALBUM"))},
+        {"text":" • "},{"text":"4:01"}
+        """#
         let item = try json(#"""
         {"flexColumnDisplayStyle":"MUSIC_RESPONSIVE_LIST_ITEM_FLEX_COLUMN_DISPLAY_STYLE_TWO_LINE_STACK",
          "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/x/a.jpg","width":120,"height":120}]}}},
          "flexColumns":[
-          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Girls","navigationEndpoint":{"watchEndpoint":{"videoId":"vid",
-            "watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_ATV"}}}}}]}}},
-          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"},{"text":" • "},
-            {"text":"aespa","navigationEndpoint":{"browseEndpoint":{"browseId":"UCaespa","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}},
-            {"text":" • "},{"text":"Girls - The 2nd Mini Album","navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_g","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}},
-            {"text":" • "},{"text":"4:01"}]}}}]}
+          \#(column(#"{"text":"Girls","navigationEndpoint":{"watchEndpoint":{"videoId":"vid",\#(watchConfig("MUSIC_VIDEO_TYPE_ATV"))}}}"#)),
+          \#(column(byline))]}
         """#)
         let track = try #require(Renderers.track(item))
         #expect(track.id == "vid" && track.title == "Girls")
@@ -121,7 +122,7 @@ private let homePage = #"""
     @Test func fillsAlbumTracksFromTheirPage() throws {
         let item = try json(#"""
         {"index":{"runs":[{"text":"3"}]},"playlistItemData":{"videoId":"v3","playlistSetVideoId":"S3"},
-         "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}],
+         "flexColumns":[\#(column(#"{"text":"Track"}"#))],
          "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"3:32"}]}}}]}
         """#)
         let album = AlbumRef(id: "MPREb_a", name: "The Album")
@@ -129,12 +130,12 @@ private let homePage = #"""
         let track = try #require(Renderers.track(item, context: ItemContext(album: album, artists: [artist])))
         #expect(track.trackNumber == 3 && track.duration == 212)
         #expect(track.album == album && track.artists == [artist] && !track.isVideo)
-        #expect(Renderers.track(try json(#"{"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"No ID"}]}}}]}"#)) == nil)
+        #expect(Renderers.track(try json(#"{"flexColumns":[\#(column(#"{"text":"No ID"}"#))]}"#)) == nil)
     }
 
     @Test func readsTheExplicitBadgeAndSavesItOnlyWhenSet() throws {
         let item = try json(#"""
-        {"playlistItemData":{"videoId":"v1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}],
+        {"playlistItemData":{"videoId":"v1"},"flexColumns":[\#(column(#"{"text":"Track"}"#))],
          "badges":[{"musicInlineBadgeRenderer":{"icon":{"iconType":"MUSIC_EXPLICIT_BADGE"}}}]}
         """#)
         let track = try #require(Renderers.track(item))
@@ -164,7 +165,7 @@ private let homePage = #"""
     @Test func readsARowsLikeAndSavesItOnlyWhenSet() throws {
         func rating(_ status: String) throws -> Rating? {
             let row = try json(#"""
-            {"playlistItemData":{"videoId":"TjsfgUkT0eg"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}],
+            {"playlistItemData":{"videoId":"TjsfgUkT0eg"},"flexColumns":[\#(column(#"{"text":"Track"}"#))],
              "menu":{"menuRenderer":{"topLevelButtons":[{"buttonRenderer":{}},{"likeButtonRenderer":{"likeStatus":"\#(status)"}}]}}}
             """#)
             return Renderers.track(row)?.rating
@@ -172,7 +173,7 @@ private let homePage = #"""
         #expect(try rating("LIKE") == .like)
         #expect(try rating("DISLIKE") == .dislike)
         #expect(try rating("INDIFFERENT") == Rating.none)
-        let bare = try json(#"{"playlistItemData":{"videoId":"v1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}]}"#)
+        let bare = try json(#"{"playlistItemData":{"videoId":"v1"},"flexColumns":[\#(column(#"{"text":"Track"}"#))]}"#)
         #expect(Renderers.track(bare)?.rating == Rating.none, "no like button, no rating")
         let panel = try json(#"""
         {"videoId":"TjsfgUkT0eg","title":{"runs":[{"text":"Track"}]},
@@ -186,131 +187,92 @@ private let homePage = #"""
         #expect(try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(track)).rating == .dislike)
     }
 
-    @Test func composesCardSubtitlesAsYTMNative() throws {
+    /// Bullet-separated runs, as subtitles list them
+    private func runs(_ texts: [String]) -> String {
+        texts.map { #"{"text":"\#($0)"}"# }.joined(separator: #",{"text":" • "},"#)
+    }
+
+    private func tileSubtitle(
+        _ title: String, _ subtitle: [String], _ id: String, _ pageType: String, context: ItemContext = ItemContext()
+    ) throws -> String? {
+        let tile = try json(#"""
+        {"title":{"runs":[{"text":"\#(title)"}]},"subtitle":{"runs":[\#(runs(subtitle))]},"navigationEndpoint":\#(browse(id, pageType))}
+        """#)
+        return Renderers.twoRowCard(tile, context: context)?.subtitle
+    }
+
+    private func topArtistSubtitle(_ name: String, _ subtitle: [String], _ id: String, language: String) throws -> String? {
+        let shelf = try json(#"""
+        {"musicCardShelfRenderer":{"title":{"runs":[{"text":"\#(name)"}]},"subtitle":{"runs":[\#(runs(subtitle))]},
+          "onTap":\#(browse(id, "MUSIC_PAGE_TYPE_ARTIST"))}}
+        """#)
+        guard case .cards(let top)? = Renderers.section(shelf, context: ItemContext(language: language)) else { return nil }
+        return top.cards.first?.subtitle
+    }
+
+    @Test func composesCardSubtitles() throws {
+        let byline = #"""
+        {"text":"Single"},{"text":" • "},{"text":"aespa","navigationEndpoint":\#(browse("UCaespa", "MUSIC_PAGE_TYPE_ARTIST"))},
+        {"text":" • "},{"text":"2021"}
+        """#
         let album = try json(#"""
-        {"flexColumns":[
-          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Next Level"}]}}},
-          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Single"},{"text":" • "},
-            {"text":"aespa","navigationEndpoint":{"browseEndpoint":{"browseId":"UCaespa","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}},
-            {"text":" • "},{"text":"2021"}]}}}],
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_n","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
+        {"flexColumns":[\#(column(#"{"text":"Next Level"}"#)),\#(column(byline))],
+         "navigationEndpoint":\#(browse("MPREb_n", "MUSIC_PAGE_TYPE_ALBUM"))}
         """#)
         let card = try #require(Renderers.listCard(album))
         #expect(card.kind == .album && card.subtitle == "Single • aespa • 2021")
 
-        let artist = try json(#"""
-        {"title":{"runs":[{"text":"Test Shot Starfish"}]},"subtitle":{"runs":[{"text":"1.66K subscribers"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"UCt","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(artist)?.subtitle == "1.7K subscribers")
-
-        let single = try json(#"""
-        {"title":{"runs":[{"text":"One"}]},"subtitle":{"runs":[{"text":"2022"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_o","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
-        """#)
+        #expect(try tileSubtitle("Test Shot Starfish", ["1.66K subscribers"], "UCt", "MUSIC_PAGE_TYPE_ARTIST") == "1.7K subscribers")
         let context = ItemContext(artists: [ArtistRef(id: "UCx", name: "Someone")], albumType: .single)
-        #expect(Renderers.twoRowCard(single, context: context)?.subtitle == "Single • Someone • 2022")
-
-        let playlist = try json(#"""
-        {"title":{"runs":[{"text":"Hits"}]},"subtitle":{"runs":[{"text":"Playlist"},{"text":" • "},{"text":"YouTube Music"},{"text":" • "},{"text":"53 songs"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLx","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(playlist)?.subtitle == "Playlist • 53 songs")
+        #expect(try tileSubtitle("One", ["2022"], "MPREb_o", "MUSIC_PAGE_TYPE_ALBUM", context: context) == "Single • Someone • 2022")
+        #expect(try tileSubtitle("Hits", ["Playlist", "YouTube Music", "53 songs"], "VLPLx", "MUSIC_PAGE_TYPE_PLAYLIST") == "Playlist • 53 songs")
     }
 
     @Test func composesLocalisedCardSubtitles() throws {
         let ja = ItemContext(language: "ja")
+        let byline = #"""
+        {"text":"シングル"},{"text":" • "},{"text":"米津玄師","navigationEndpoint":\#(browse("UCyonezu", "MUSIC_PAGE_TYPE_ARTIST"))},
+        {"text":" • "},{"text":"2026年"}
+        """#
         let jaAlbum = try json(#"""
-        {"flexColumns":[
-          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"KICK BACK"}]}}},
-          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"シングル"},{"text":" • "},
-            {"text":"米津玄師","navigationEndpoint":{"browseEndpoint":{"browseId":"UCyonezu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}},
-            {"text":" • "},{"text":"2026年"}]}}}],
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_kb","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
+        {"flexColumns":[\#(column(#"{"text":"KICK BACK"}"#)),\#(column(byline))],
+         "navigationEndpoint":\#(browse("MPREb_kb", "MUSIC_PAGE_TYPE_ALBUM"))}
         """#)
         #expect(Renderers.listCard(jaAlbum, context: ja)?.subtitle == "Single • 米津玄師 • 2026")
 
-        let jaPlaylist = try json(#"""
-        {"title":{"runs":[{"text":"J-Pop ヒット"}]},"subtitle":{"runs":[{"text":"YouTube Music"},{"text":" • "},{"text":"130 曲"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLjp","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(jaPlaylist, context: ja)?.subtitle == "Playlist • 130 songs")
+        #expect(try tileSubtitle("J-Pop ヒット", ["YouTube Music", "130 曲"], "VLPLjp", "MUSIC_PAGE_TYPE_PLAYLIST", context: ja) == "Playlist • 130 songs")
+        #expect(try tileSubtitle("米津玄師", ["アーティスト", "月間視聴者数: 5070万 人"], "UCyonezu", "MUSIC_PAGE_TYPE_ARTIST", context: ja) == "50.7M subscribers")
 
-        let jaArtist = try json(#"""
-        {"title":{"runs":[{"text":"米津玄師"}]},"subtitle":{"runs":[{"text":"アーティスト"},{"text":" • "},{"text":"月間視聴者数: 5070万 人"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"UCyonezu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(jaArtist, context: ja)?.subtitle == "50.7M subscribers")
+        let tr = ItemContext(language: "tr")
+        #expect(try tileSubtitle("Tarkan", ["Sanatçı", #"42\u00A0B abone"#], "UCtarkan", "MUSIC_PAGE_TYPE_ARTIST", context: tr) == "42K subscribers")
 
-        let trArtist = try json(#"""
-        {"title":{"runs":[{"text":"Tarkan"}]},"subtitle":{"runs":[{"text":"Sanatçı"},{"text":" • "},{"text":"42\u00A0B abone"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"UCtarkan","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(trArtist, context: ItemContext(language: "tr"))?.subtitle == "42K subscribers")
+        let de = ItemContext(language: "de")
+        #expect(try tileSubtitle("Top Hits", ["YouTube Music", "1.204 Titel"], "VLPLde", "MUSIC_PAGE_TYPE_PLAYLIST", context: de) == "Playlist • 1,204 songs")
+        #expect(try tileSubtitle("Rammstein", ["Künstler", #"7,5\u00A0Mio. Abonnenten"#], "UCramm", "MUSIC_PAGE_TYPE_ARTIST", context: de) == "7.5M subscribers")
 
-        let dePlaylist = try json(#"""
-        {"title":{"runs":[{"text":"Top Hits"}]},"subtitle":{"runs":[{"text":"YouTube Music"},{"text":" • "},{"text":"1.204 Titel"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLde","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(dePlaylist, context: ItemContext(language: "de"))?.subtitle == "Playlist • 1,204 songs")
-
-        let deArtist = try json(#"""
-        {"title":{"runs":[{"text":"Rammstein"}]},"subtitle":{"runs":[{"text":"Künstler"},{"text":" • "},{"text":"7,5\u00A0Mio. Abonnenten"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"UCramm","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(deArtist, context: ItemContext(language: "de"))?.subtitle == "7.5M subscribers")
-
-        let zhCompilation = try json(#"""
-        {"title":{"runs":[{"text":"精选合辑"}]},"subtitle":{"runs":[{"text":"专辑"},{"text":" • "},{"text":"群星"},{"text":" • "},{"text":"2024"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_zh","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(zhCompilation, context: ItemContext(language: "zh-Hans"))?.subtitle == "Album • 2024")
+        let zh = ItemContext(language: "zh-Hans")
+        #expect(try tileSubtitle("精选合辑", ["专辑", "群星", "2024"], "MPREb_zh", "MUSIC_PAGE_TYPE_ALBUM", context: zh) == "Album • 2024")
         #expect(Renderers.unlinkedArtists([[try json(#"{"text":"群星"}"#)]], language: "zh-Hans").isEmpty)
 
-        let program = try json(#"""
-        {"title":{"runs":[{"text":"Mixtape"}]},"subtitle":{"runs":[{"text":"Album"},{"text":" • "},{"text":"Program"},{"text":" • "},{"text":"2024"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_en","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
-        """#)
         let english = ItemContext(language: InnerTube.english)
-        #expect(Renderers.twoRowCard(program, context: english)?.subtitle == "Album • Program • 2024", "another language's label is an English name")
+        let program = try tileSubtitle("Mixtape", ["Album", "Program", "2024"], "MPREb_en", "MUSIC_PAGE_TYPE_ALBUM", context: english)
+        #expect(program == "Album • Program • 2024", "another language's label is an English name")
         #expect(AlbumType(label: "Program", language: InnerTube.english) == nil)
         #expect(AlbumType(label: "Program", language: "tr") == .show)
-        let audiobook = try json(#"""
-        {"title":{"runs":[{"text":"Memoir"}]},"subtitle":{"runs":[{"text":"Audiobook"},{"text":" • "},{"text":"Jane Doe"},{"text":" • "},{"text":"2024"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_ab","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(audiobook, context: english)?.subtitle == "Audiobook • Jane Doe • 2024")
+        let audiobook = try tileSubtitle("Memoir", ["Audiobook", "Jane Doe", "2024"], "MPREb_ab", "MUSIC_PAGE_TYPE_ALBUM", context: english)
+        #expect(audiobook == "Audiobook • Jane Doe • 2024")
         let titel = [[try json(#"{"text":"Titel"}"#)], [try json(#"{"text":"Kraftklub"}"#)]]
         #expect(Renderers.unlinkedArtists(titel, language: "de").map(\.name) == ["Kraftklub"])
         #expect(Renderers.unlinkedArtists(titel, language: InnerTube.english).map(\.name) == ["Titel"])
 
-        let deTop = try json(#"""
-        {"musicCardShelfRenderer":{"title":{"runs":[{"text":"Rammstein"}]},
-          "subtitle":{"runs":[{"text":"Künstler"},{"text":" • "},{"text":"59,8\u00A0Mio. Abonnenten"}]},
-          "onTap":{"browseEndpoint":{"browseId":"UCramm","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}
-        """#)
-        if case .cards(let top)? = Renderers.section(deTop, context: ItemContext(language: "de")) {
-            #expect(top.cards.first?.subtitle == "59.8M subscribers")
-        } else {
-            Issue.record("expected top result card")
-        }
-
-        let jaTop = try json(#"""
-        {"musicCardShelfRenderer":{"title":{"runs":[{"text":"米津玄師"}]},
-          "subtitle":{"runs":[{"text":"アーティスト"},{"text":" • "},{"text":"5980万人"}]},
-          "onTap":{"browseEndpoint":{"browseId":"UCyonezu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}
-        """#)
-        if case .cards(let top)? = Renderers.section(jaTop, context: ItemContext(language: "ja")) {
-            #expect(top.cards.first?.subtitle == "59.8M subscribers")
-        } else {
-            Issue.record("expected top result card")
-        }
+        #expect(try topArtistSubtitle("Rammstein", ["Künstler", #"59,8\u00A0Mio. Abonnenten"#], "UCramm", language: "de") == "59.8M subscribers")
+        #expect(try topArtistSubtitle("米津玄師", ["アーティスト", "5980万人"], "UCyonezu", language: "ja") == "59.8M subscribers")
     }
 
     @Test func skipsBuiltInPlaylists() throws {
         let liked = try json(#"""
-        {"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Liked music"}]}}}],
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"VLLM","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}}
+        {"flexColumns":[\#(column(#"{"text":"Liked music"}"#))],
+         "navigationEndpoint":\#(browse("VLLM", "MUSIC_PAGE_TYPE_PLAYLIST"))}
         """#)
         #expect(Renderers.listCard(liked) == nil)
     }
@@ -328,7 +290,7 @@ private let homePage = #"""
 
     @Test func mapsEndpointsToRoutes() throws {
         func route(_ text: String) throws -> Route? { Renderers.route(try json(text)) }
-        #expect(try route(#"{"browseEndpoint":{"browseId":"MPREb_x","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}"#) == .album("MPREb_x"))
+        #expect(try route(browse("MPREb_x", "MUSIC_PAGE_TYPE_ALBUM")) == .album("MPREb_x"))
         #expect(try route(#"{"browseEndpoint":{"browseId":"VLPLx"}}"#) == .playlist("PLx"))
         #expect(try route(#"{"browseEndpoint":{"browseId":"UCx"}}"#) == .artist("UCx"))
         #expect(try route(#"{"browseEndpoint":{"browseId":"FEmusic_charts","params":"p"}}"#) == .charts)

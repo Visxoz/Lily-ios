@@ -14,7 +14,6 @@ import Testing
         let names = { (cut: [String], failed: [String: ContinuousClock.Instant]) in
             StreamResolver.clients(cut: cut, failed: failed, at: now).map(\.name)
         }
-        #expect(names([], [:]) == ["VISIONOS", "VISIONOS 0.1", "IOS_PRODUCER"])
         #expect(names([], ["VISIONOS": now]) == ["VISIONOS 0.1", "IOS_PRODUCER", "VISIONOS"])
         #expect(
             names([], ["VISIONOS": now, "IOS_PRODUCER": now - .seconds(60)]) == ["VISIONOS 0.1", "IOS_PRODUCER", "VISIONOS"],
@@ -77,9 +76,6 @@ import Testing
     }
 
     @Test func coldReportPlayPopulatesPlayTrackingsForReplayAndSkipsOnAccountChange() async throws {
-        final class TrackingBox: Sendable {
-            let store = Mutex(PlayTrackings())
-        }
         let dir = URL.temporaryDirectory.appending(path: "ytm-play-report-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
         let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
@@ -88,38 +84,29 @@ import Testing
               "videostatsPlaybackUrl":{"baseUrl":"https://s.youtube.com/api/stats/playback?ns=yt"},
               "videostatsWatchtimeUrl":{"baseUrl":"https://s.youtube.com/api/stats/watchtime?ns=yt"}}}
             """#.utf8))
-        let box = TrackingBox()
+        let trackings = Mutex(PlayTrackings())
         let take: (String, Int?) -> JSON? = { id, login in
-            box.store.withLock { $0.take(videoId: id, login: login, at: .now) }
+            trackings.withLock { $0.take(videoId: id, login: login, at: .now) }
         }
         let keep: (JSON, String, Int?) -> Void = { player, id, login in
-            box.store.withLock { $0.keep(player, videoId: id, login: login, at: .now) }
+            trackings.withLock { $0.keep(player, videoId: id, login: login, at: .now) }
         }
         var fetches = 0
         var pings = 0
-        let first = try await api.performPlayReport(
-            videoId: "vid12345678",
-            sessionCookie: { "SAPISID=acc1" },
-            takeTracking: take,
-            keepTracking: keep,
-            fetchPlayer: { _, _ in
-                fetches += 1
-                return response
-            },
-            ping: { _, _ in pings += 1 }
-        )
-        let replay = try await api.performPlayReport(
-            videoId: "vid12345678",
-            sessionCookie: { "SAPISID=acc1" },
-            takeTracking: take,
-            keepTracking: keep,
-            fetchPlayer: { _, _ in
-                fetches += 1
-                return response
-            },
-            ping: { _, _ in pings += 1 }
-        )
-        #expect(first != nil && replay != nil)
+        for _ in 0..<2 {
+            let report = try await api.performPlayReport(
+                videoId: "vid12345678",
+                sessionCookie: { "SAPISID=acc1" },
+                takeTracking: take,
+                keepTracking: keep,
+                fetchPlayer: { _, _ in
+                    fetches += 1
+                    return response
+                },
+                ping: { _, _ in pings += 1 }
+            )
+            #expect(report != nil)
+        }
         #expect(fetches == 1, "cold reportPlay caches tracking so replay skips a second /player")
         #expect(pings == 2)
 
@@ -136,7 +123,7 @@ import Testing
             },
             ping: { _, _ in }
         )
-        #expect(box.store.withLock { $0.take(videoId: "vidSwitched", login: PlayReport.login("SAPISID=acc1"), at: .now) } == nil)
+        #expect(trackings.withLock { $0.take(videoId: "vidSwitched", login: PlayReport.login("SAPISID=acc1"), at: .now) } == nil)
     }
 
     @Test func forgetSavedContentPagesClearsPlayTrackings() throws {

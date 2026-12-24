@@ -65,7 +65,6 @@ public actor GoogleAuth {
 
     /// Read lazily, on this actor rather than whichever thread made the instance.
     private lazy var saved: Sessions = persists ? Self.loadSessions() : Sessions()
-    private var cookie: String? { saved.current?.cookie }
     /// When the cookies were last sent for renewing, kept so the gap between renewals holds across launches.
     private lazy var renewed: Date? = persists
         ? Keychain.data(for: Self.renewedKey)
@@ -91,10 +90,6 @@ public actor GoogleAuth {
         lost = continuation
     }
 
-    isolated deinit {
-        pendingPersist?.cancel()
-    }
-
     /// Waits for the first unlock after a restart, as the logins and proxy are read once and locked ones would pass
     /// for none until the app next starts
     @concurrent
@@ -104,10 +99,10 @@ public actor GoogleAuth {
         }
     }
 
-    public var isSignedIn: Bool { cookie != nil }
+    public var isSignedIn: Bool { sessionCookie != nil }
 
     /// The stored `Cookie` header, kept current by the cookies signed-in answers set.
-    var sessionCookie: String? { cookie }
+    var sessionCookie: String? { saved.current?.cookie }
 
     /// The login and its channel, safe to use as a key without keeping a copy of the cookie
     struct Identity: Hashable, Sendable {
@@ -128,7 +123,7 @@ public actor GoogleAuth {
 
     /// How long until the next renewal is due; all of `interval` signed out, zero when none was noted within it.
     public func renewalDue(every interval: Duration) -> Duration {
-        cookie == nil ? interval : Duration.left(of: interval, since: renewed, now: .now)
+        sessionCookie == nil ? interval : Duration.left(of: interval, since: renewed, now: .now)
     }
 
     func noteRenewal() {
@@ -145,7 +140,6 @@ public actor GoogleAuth {
         let session = Session(id: UUID(), cookie: header)
         saved.list.append(session)
         saved.active = session.id
-        cachedAuth = nil
         persist()
         // Fresh cookies need no renewal for the first interval
         noteRenewal()
@@ -160,6 +154,7 @@ public actor GoogleAuth {
     public func remove(_ id: UUID) {
         saved.list.removeAll { $0.id == id }
         if saved.active == id { saved.active = saved.list.first?.id }
+        // Don't hold a signed-out login's cookie in memory
         cachedAuth = nil
         persist()
     }
@@ -168,7 +163,6 @@ public actor GoogleAuth {
     public func activate(_ id: UUID) -> Bool {
         guard saved.active != id, saved.list.contains(where: { $0.id == id }) else { return false }
         saved.active = id
-        cachedAuth = nil
         persist()
         return true
     }
@@ -221,18 +215,12 @@ public actor GoogleAuth {
         guard persists || saveSessions != nil else { return }
         needsPersist = true
         guard pendingPersist == nil else { return }
-        let delay = persistDelay
-        pendingPersist = Task { [weak self] in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled, let self else { return }
-            await self.finishScheduledPersist()
+        pendingPersist = Task {
+            try? await Task.sleep(for: persistDelay)
+            guard !Task.isCancelled else { return }
+            pendingPersist = nil
+            flush()
         }
-    }
-
-    private func finishScheduledPersist() {
-        guard !Task.isCancelled else { return }
-        pendingPersist = nil
-        flush()
     }
 
     /// Moves the one cookie older builds kept into the list, deleting it only once the list is saved
@@ -275,7 +263,7 @@ public actor GoogleAuth {
 
     /// Nil when signed out.
     func headers(origin: String) -> [String: String]? {
-        guard let cookie else { return nil }
+        guard let cookie = sessionCookie else { return nil }
         let now = Int(Date.now.timeIntervalSince1970)
         let authHeader: String?
         if let cachedAuth, cachedAuth.cookie == cookie, cachedAuth.origin == origin, cachedAuth.time == now {
@@ -320,13 +308,12 @@ public actor GoogleAuth {
         guard let setCookie = response.value(forHTTPHeaderField: "Set-Cookie"),
               let url = response.url, HTTP.isYouTube(url.host()),
               Self.mayContainEssentialCookie(setCookie),
-              let stored = cookie, let login = Self.login(sent), Self.login(stored) == login
+              let stored = sessionCookie, let login = Self.login(sent), Self.login(stored) == login
         else { return }
         // Foundation splits the joined header, whose Expires dates hold commas too.
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: url)
         guard let merged = Self.merge(stored, setting: cookies, now: .now), let index = activeIndex else { return }
         saved.list[index].cookie = merged
-        cachedAuth = nil
         persistSoon()
     }
 

@@ -28,7 +28,7 @@ import Testing
         let reads = await CoreBench.runAsync("playlist_reopen_5000", samples: 9) {
             UInt64(await store.loadTimed(route)?.page.headerTracks.count ?? 0)
         }
-        #expect(reads.digest > 0)
+        #expect(reads > 0)
         let saved = try #require(await store.loadTimed(route))
         #expect(saved.page == page.kept && saved.fetchedAt == date)
         if CoreBench.full {
@@ -44,13 +44,13 @@ import Testing
         let queries = try ["z", "ze", "zem", "zemf", "zemfi", "zemfir", "zemfira"].map {
             try #require(RowQuery($0))
         }
-        let report = await CoreBench.runAsync("rowsearch_typing_5000", unit: "sequence") {
+        let digest = await CoreBench.runAsync("rowsearch_typing_5000", unit: "sequence") {
             var count = 0
             for query in queries {
                 count += await search.matches(query, in: sections)?.rows(0, in: sections).count ?? 0
             }
             return UInt64(count)
         }
-        #expect(report.digest > 0)
+        #expect(digest > 0)
     }
 }

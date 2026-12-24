@@ -10,7 +10,7 @@ struct HistoryStorageTests {
     }
 
     private func check(_ expected: PlayHistory, _ store: FileStore) throws {
-        let saved = try #require(store.load(PlayHistory.self, from: .history))
+        let saved = try #require(try store.loadHistory())
         #expect(saved.tracks == expected.tracks)
         #expect(saved.skipped == expected.skipped.intersection(expected.tracks.map(\.id)))
     }
@@ -63,7 +63,7 @@ struct HistoryStorageTests {
             try check(history, store)
             store.remove(.history)
             #expect(!store.exists(.history) && !store.exists(.recentHistory))
-            #expect(FileStore(directory: folder).load(PlayHistory.self, from: .history) == nil)
+            #expect(try FileStore(directory: folder).loadHistory() == nil)
         }
     }
 
@@ -72,7 +72,7 @@ struct HistoryStorageTests {
             var history = PlayHistory(tracks: [Track(id: "a", title: "A")])
             try Data().write(to: folder)
             store.saveHistory(history)
-            #expect(store.load(PlayHistory.self, from: .history) == nil)
+            #expect((try? store.loadHistory()) == nil)
             try FileManager.default.removeItem(at: folder)
             history.record(Track(id: "b", title: "B"))
             store.saveHistory(history)
@@ -116,7 +116,7 @@ struct HistoryStorageTests {
             let damaged = Data("not json".utf8)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try damaged.write(to: folder.appending(path: StoreFile.history.rawValue + ".json"))
-            #expect(store.load(PlayHistory.self, from: .history) == nil)
+            #expect(try store.loadHistory() == nil)
             let history = PlayHistory(tracks: [Track(id: "a", title: "A")])
             store.saveHistory(history)
             try check(history, store)

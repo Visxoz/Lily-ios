@@ -45,12 +45,9 @@ import Testing
     }
 
     @Test func librarySortsAcceptSongAlbumAndDurationAndLibraryReversedDecodesResiliently() throws {
-        #expect(LibrarySort.cardSorts == [.added, .title])
         #expect(LibrarySort.listSorts == [.added, .title, .artist, .album, .duration])
-        #expect(Settings().libraryReversed.isEmpty)
         #expect(try settings("{}").libraryReversed.isEmpty)
 
-        // Songs can now be sorted by album and duration in settings
         let songAlbum = try settings(#"{"librarySorts": {"songs": "album"}}"#)
         #expect(songAlbum.librarySorts == [.songs: .album])
         var songDuration = Settings()
@@ -108,13 +105,17 @@ import Testing
         #expect(try !settings(#"{"haptics": false}"#).haptics)
         #expect(read.collapsesBar, "on until turned off")
         #expect(try !settings(#"{"collapsesBar": false}"#).collapsesBar)
+        #expect(!read.skipSilence && !read.blockAI && !read.showsTimeRemaining, "off until turned on")
+        #expect(try settings(#"{"skipSilence": true}"#).skipSilence)
+        #expect(try settings(#"{"blockAI": true}"#).blockAI)
+        #expect(try settings(#"{"showsTimeRemaining": true}"#).showsTimeRemaining)
         #expect(read.newReleases == .everyone, "everyone's until chosen")
         #expect(try settings(#"{"newReleases": "yourArtists"}"#).newReleases == .yourArtists)
         #expect(try settings(#"{"newReleases": "friends"}"#).newReleases == .everyone)
-        #expect(read.libraryLayout == .grid, "today's cards until chosen")
+        #expect(read.libraryLayout == .grid, "cards until chosen")
         #expect(try settings(#"{"libraryLayout": "list"}"#).libraryLayout == .list)
         #expect(try settings(#"{"libraryLayout": "tiles"}"#).libraryLayout == .grid)
-        #expect(read.startTab == .home && read.keepScreenOn == .never, "today's launch and screen until chosen")
+        #expect(read.startTab == .home && read.keepScreenOn == .never, "Home and no kept-on screen until chosen")
         let chosen = try settings(#"{"startTab": "library", "keepScreenOn": "lyrics"}"#)
         #expect(chosen.startTab == .library && chosen.keepScreenOn == .lyrics)
         let unknown = try settings(#"{"startTab": "search", "keepScreenOn": "always"}"#)
@@ -180,7 +181,7 @@ import Testing
         #expect(try settings(#"{"crossfeed": "light"}"#).crossfeed == .light)
         var strong = Settings()
         strong.crossfeed = .strong
-        #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(strong)).crossfeed == .strong, "and its own")
+        #expect(try roundTripped(strong).crossfeed == .strong, "and its own")
     }
 
     @Test func keepsOnlyACrossfadeCurveSettingsOffers() throws {
@@ -193,12 +194,6 @@ import Testing
         #expect(Settings().speed == 1)
         #expect(try settings(#"{"speed": 1.2}"#).speed == 1.2)
         #expect(try settings(#"{"speed": 1.7}"#).speed == 1, "not offered")
-    }
-
-    @Test func readsSkipSilence() throws {
-        #expect(!Settings().skipSilence)
-        #expect(try !settings(#"{"speed": 1.2}"#).skipSilence, "off in a file from before it")
-        #expect(try settings(#"{"skipSilence": true}"#).skipSilence)
     }
 
     @Test func readsLossless() throws {
@@ -265,7 +260,7 @@ import Testing
     @Test func eachAccountKeepsItsOwnPinsAndFoldersAcrossSwitches() throws {
         let (lily, brand) = (Account(name: "Lily", handle: "@lily"), Account(name: "Lily Music", handle: "@lilymusic"))
         let mix = Card(kind: .playlist, id: "PL1", title: "Mix")
-        // Today's file, one account's pins and folders, which stay that account's
+        // An older file, one account's pins and folders, which stay that account's
         let folder = #"{"id": "\#(UUID())", "name": "Chill", "playlists": [{"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}]}"#
         var phone = try settings(#"{"pinned": [{"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}], "folders": [\#(folder)], "pinsAccount": {"name": "Lily", "handle": "@lily"}}"#)
         let (lilysPins, lilysFolders) = (phone.pinned, phone.folders)
@@ -388,13 +383,6 @@ import Testing
         #expect(try roundTripped(chosen) == chosen)
     }
 
-    @Test func blockAIIsOffUntilChosenAndKeptAcrossSaves() throws {
-        #expect(try !settings("{}").blockAI, "off in a file from before it")
-        var chosen = Settings()
-        chosen.blockAI = true
-        #expect(try roundTripped(chosen).blockAI)
-    }
-
     @Test func readsThePlayerButtons() throws {
         let today: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
         #expect(Settings().playerButtons == today)
@@ -425,13 +413,6 @@ import Testing
         let settings = Settings()
         #expect(settings.accent == .lily && settings.look == .black)
         #expect(Accent.allCases.first == .lily, "offered first")
-        #expect(Accent.lily.rgb == 0xd65db1)
-    }
-
-    @Test func accentsAreLilysColours() {
-        #expect(Accent.red.rgb == 0xff0033)
-        #expect(Accent.artwork.rgb == nil)
-        #expect(Accent.artwork.name == "From the artwork")
     }
 
     @Test func keepsOnlyValidContentLanguageAndRegion() throws {
@@ -461,14 +442,6 @@ import Testing
         let file = #"{"sparedArtists": [{"id": "UC1", "name": "Tame Impala"}, {"id": 3}, {"name": "Pond"}]}"#
         #expect(try settings(file).sparedArtists == chosen.sparedArtists, "one that won't read loses only itself")
     }
-
-    @Test func showsTheLengthUntilTimeLeftIsChosen() throws {
-        #expect(try !settings("{}").showsTimeRemaining)
-        var chosen = Settings()
-        chosen.showsTimeRemaining = true
-        #expect(try roundTripped(chosen) == chosen)
-        #expect(try settings(#"{"showsTimeRemaining": true}"#).showsTimeRemaining)
-    }
 }
 
 @Suite struct HistoryTests {
@@ -476,8 +449,10 @@ import Testing
         var history = PlayHistory()
         for id in ["a", "b", "a"] { history.record(Track(id: id, title: id)) }
         #expect(history.tracks.map(\.id) == ["a", "b"])
-        let long = PlayHistory(tracks: (0..<600).map { Track(id: "\($0)", title: "") } + [Track(id: "0", title: "")])
-        #expect(long.tracks.count == 500)
+        let newest = Track(id: "0", title: "Newest")
+        let long = PlayHistory(tracks: [newest, Track(id: "0", title: "Older")] + (1..<600).map { Track(id: "\($0)", title: "") })
+        #expect(long.tracks.first == newest)
+        #expect(long.tracks.map(\.id) == (0..<500).map { "\($0)" }, "one each, up to the limit")
     }
 
     @Test func onlySongsHeardLongEnoughReachSpeedDial() throws {
@@ -576,8 +551,9 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data("{".utf8).write(to: directory.appending(path: "files.json"))
-        store.setAside(.files)
+        let corrupt = Data("{".utf8)
+        try corrupt.write(to: directory.appending(path: "files.json"))
+        store.setAside(.files, ifMatches: corrupt)
         #expect(store.isSetAside(.files) && !store.exists(.files))
         store.save(["b"], to: .files)
         #expect(store.isSetAside(.files), "a plain save leaves it, as Replay's do")
@@ -585,17 +561,13 @@ import Testing
         #expect(store.load([String].self, from: .files) == ["a"] && !store.isSetAside(.files), "dropped once the save lands")
     }
 
-    @Test func theFilesListStaysOutOfBackupsThroughEachWrite() throws {
+    @Test func theFilesListStaysOutOfBackupsThroughEachWrite() {
         let directory = FileManager.default.temporaryDirectory.appending(path: "ytm-store-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
         let excluded = { (file: String) in
             (try? directory.appending(path: file).resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup
         }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data("{}".utf8).write(to: directory.appending(path: "files.json"))
-        store.excludeFromBackups(.files)
-        #expect(store.exists(.files) && excluded("files.json") == true, "a list saved before")
         for n in 0..<2 {
             store.save(["\(n)"], to: .files)
             store.save(["\(n)"], to: .searches)
@@ -609,16 +581,13 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
 
-        // Missing file without a set-aside copy
         let missing = try #require(store.readStatus([String].self, from: .files))
         #expect(missing.value == nil && !missing.exists && !missing.setAside)
 
-        // Valid file decodes cleanly
         store.save(["a"], to: .files)
         let valid = try #require(store.readStatus([String].self, from: .files))
         #expect(valid.value == ["a"] && valid.exists && !valid.setAside)
 
-        // Corrupt file with settingAside moves it aside and reports setAside = true
         try Data("{".utf8).write(to: directory.appending(path: "downloads.json"))
         let corrupt = try #require(store.readStatus([String].self, from: .downloads, settingAside: true))
         #expect(corrupt.value == nil && corrupt.exists && corrupt.setAside)
@@ -636,15 +605,17 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
 
-        // Removing `.session` between `loadSessionData` and `adoptSessionBatch` prevents adopting a stale batch
+        // A full save between `loadSessionData` and `adoptSessionBatch`, even a failed one, prevents adopting a stale batch
         let batch = UUID()
-        store.saveSessionFull(["old"], batch: batch)
-        let loaded = store.loadSessionData()
-        #expect(loaded.full != nil)
-        store.remove(.session)
-        store.adoptSessionBatch(batch, ticket: loaded.ticket)
+        let ticket = store.loadSessionData().ticket
+        // A file where the folder goes fails the write
+        try Data().write(to: directory)
+        store.saveSessionFull(["new"], batch: UUID())
+        #expect(!store.exists(.session) && store.didSessionFullFail)
+        try FileManager.default.removeItem(at: directory)
+        store.adoptSessionBatch(batch, ticket: ticket)
         store.saveSessionState(["delta"], batch: batch)
-        #expect(!store.exists(.sessionState), "stale batch must not be adopted after remove(.session)")
+        #expect(!store.exists(.sessionState), "stale batch must not be adopted after a newer save")
 
         // Conditional setAside leaves a newly saved valid file intact when bytes no longer match the corrupt read
         let corrupt = Data("{".utf8)

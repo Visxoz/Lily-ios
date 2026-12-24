@@ -1,5 +1,3 @@
-import Foundation
-
 /// AutoEq's correction for one output device
 public struct HeadphoneProfile: Codable, Equatable, Sendable {
     /// The audio route's port UID

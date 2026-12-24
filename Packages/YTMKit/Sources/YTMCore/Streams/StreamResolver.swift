@@ -9,8 +9,6 @@ struct StreamResolver: Sendable {
     /// Holds the player script the token path unscrambles with
     var store: FileStore = .shared
 
-    private static let log = Logger(subsystem: "Lily", category: "Streams")
-
     private struct State: Sendable {
         /// Clients whose URLs googlevideo cuts off here, refused longest ago first, kept for the session
         var cutOffClients: [String] = []
@@ -24,11 +22,10 @@ struct StreamResolver: Sendable {
     static let demotedFor: Duration = .seconds(10 * 60)
 
     /// Whether every client asked before the token path is cut off once `client` newly is, so songs need tokens
-    @discardableResult
     static func cutOff(client: String) -> Bool {
         guard ClientProfile.plainStreamClients.contains(where: { $0.name == client }),
               let cut = state.withLock({ mark(&$0.cutOffClients, client) ? $0.cutOffClients : nil }) else { return false }
-        log.warning("\(client, privacy: .public) streams are cut off here, asking other clients first from now on")
+        Logger.streams.warning("\(client, privacy: .public) streams are cut off here, asking other clients first from now on")
         return split(ClientProfile.plainStreamClients, cut: cut).open.isEmpty
     }
 
@@ -68,7 +65,7 @@ struct StreamResolver: Sendable {
             return try await resolveWithClients(videoId: videoId, maxKbps: maxKbps, itag: itag, visitorData: visitor)
         } catch is CancellationError {
             throw CancellationError()
-        } catch let error where !Self.freshVisitorMayHelp(error) {
+        } catch where !Self.freshVisitorMayHelp(error) {
             throw error
         } catch {
             let fresh = try await innerTube.candidateVisitorData(replacing: visitor)
@@ -150,7 +147,7 @@ struct StreamResolver: Sendable {
             } else {
                 tokenInternalFailure = true
             }
-            log.info("Token path failed, \(reason(error), privacy: .public)")
+            Logger.streams.info("Token path failed, \(reason(error), privacy: .public)")
         }
         if tokenFirst, let stream = try await askOpen() {
             state.withLock { $0.tokenFirstSince = nil }
@@ -165,7 +162,7 @@ struct StreamResolver: Sendable {
                 errors.append(error)
             }
         }
-        if tokenInternalFailure, errors.isEmpty || errors.allSatisfy({ ($0 as? YTMError)?.kind == .network }) {
+        if tokenInternalFailure, errors.allSatisfy({ ($0 as? YTMError)?.kind == .network }) {
             errors.append(noAudio)
         }
         throw failure(aboutTheSong(errors))
@@ -255,10 +252,8 @@ struct StreamResolver: Sendable {
         return rest.contains { ($0 as? YTMError)?.kind != .network } ? rest : errors
     }
 
-    func resolve(
-        videoId: String, as client: ClientProfile, maxKbps: Int?, itag: Int? = nil, visitorData: String? = nil
-    ) async throws -> ResolvedStream {
-        try Self.stream(in: await player(videoId: videoId, as: client, visitorData: visitorData), from: client, maxKbps: maxKbps, itag: itag)
+    func resolve(videoId: String, as client: ClientProfile) async throws -> ResolvedStream {
+        try Self.stream(in: await player(videoId: videoId, as: client), from: client, maxKbps: nil, itag: nil)
     }
 
     private static func stream(in json: JSON, from client: ClientProfile, maxKbps: Int?, itag: Int?) throws -> ResolvedStream {
@@ -268,7 +263,9 @@ struct StreamResolver: Sendable {
     }
 
     /// Asked signed out, with `visitorData` or else the saved visitor ID
-    func player(videoId: String, as client: ClientProfile, visitorData: String? = nil) async throws -> JSON {
+    func player(
+        videoId: String, as client: ClientProfile, visitorData: String? = nil, fieldMask: String = PlayerResponse.plainFieldMask
+    ) async throws -> JSON {
         // Not retried, because the next client is the retry, so a broken one costs a request rather than the song
         try await innerTube.post(
             "player",
@@ -277,29 +274,17 @@ struct StreamResolver: Sendable {
             authenticated: false,
             visitorData: visitorData,
             retries: 0,
-            fieldMask: PlayerResponse.plainFieldMask,
+            fieldMask: fieldMask,
             locale: .english
         )
     }
 
     /// Fetches loudness alone without the format list, for local files missing ReplayGain tags
     func loudness(videoId: String) async throws -> Double? {
-        let visitor = try await innerTube.visitorData()
         let client = Self.clients(cut: [], failed: Self.state.withLock { $0.failedClients }).first ?? .visionOS
-        let json = try await innerTube.post(
-            "player",
-            body: ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true],
-            client: client,
-            authenticated: false,
-            visitorData: visitor,
-            retries: 0,
-            fieldMask: PlayerResponse.loudnessFieldMask,
-            locale: .english
-        )
+        let json = try await player(videoId: videoId, as: client, fieldMask: PlayerResponse.loudnessFieldMask)
         let audio = json["playerConfig", "audioConfig"]
-        guard let db = audio["loudnessDb"].double else { return nil }
-        let shift = audio["loudnessTargetLkfs"].double.map { $0 + 14 } ?? 0
-        return db + shift
+        return audio["loudnessDb"].double.map { $0 + PlayerResponse.shift(in: audio) }
     }
 
     /// The best plain-URL stream, or with `itag`, that one. A client that answers with scrambled URLs only has none.
@@ -317,6 +302,11 @@ struct StreamResolver: Sendable {
     }
 
     static let noAudio = YTMError(.unplayable, String(localized: "YouTube offered no audio the app can play."))
+}
+
+extension Logger {
+    /// How songs' streams were found and unlocked, for Console, never cookies or URLs
+    static let streams = Logger(subsystem: "Lily", category: "Streams")
 }
 
 extension YTMusic {

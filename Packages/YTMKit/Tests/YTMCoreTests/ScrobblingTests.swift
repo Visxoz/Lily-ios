@@ -27,7 +27,7 @@ import Testing
         #expect(String(decoding: body, as: UTF8.self) == "a+b=J%C3%B3ga%26Co+%3D1%2A%7E&x=")
     }
 
-    @Test func readsErrorCodesAsYTMNativeDoes() {
+    @Test func readsLastFMErrorCodes() {
         #expect(LastFMAPI.failure(code: 4, message: "", method: "auth.getSession") == .rejected("Last.fm error 4: "))
         #expect(LastFMAPI.failure(code: 4, message: "", method: "track.scrobble") == .failed("Last.fm error 4: "))
         #expect(LastFMAPI.failure(code: 15, message: "", method: "track.scrobble") == .failed("Last.fm error 15: "))
@@ -163,20 +163,14 @@ import Testing
 
     @Test func parsesRetryAfterAndListenBrainzRateLimitHeaders() throws {
         let url = try #require(URL(string: "https://api.listenbrainz.org/1/submit-listens"))
-        let retryAfter = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "12"]))
-        #expect(ScrobbleService.rateLimitDelay(in: retryAfter) == .seconds(12))
-
-        let resetIn = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["X-RateLimit-Reset-In": "7.5"]))
-        #expect(ScrobbleService.rateLimitDelay(in: resetIn) == .milliseconds(7_500))
-
-        let clampedLow = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["X-RateLimit-Reset-In": "0"]))
-        #expect(ScrobbleService.rateLimitDelay(in: clampedLow) == .seconds(1))
-
-        let clampedHigh = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "9999"]))
-        #expect(ScrobbleService.rateLimitDelay(in: clampedHigh) == .seconds(1800))
-
-        let none = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: nil))
-        #expect(ScrobbleService.rateLimitDelay(in: none) == nil)
+        func delay(_ headers: [String: String]?) throws -> Duration? {
+            ScrobbleService.rateLimitDelay(in: try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: headers)))
+        }
+        #expect(try delay(["Retry-After": "12"]) == .seconds(12))
+        #expect(try delay(["X-RateLimit-Reset-In": "7.5"]) == .milliseconds(7_500))
+        #expect(try delay(["X-RateLimit-Reset-In": "0"]) == .seconds(1), "clamped low")
+        #expect(try delay(["Retry-After": "9999"]) == .seconds(1800), "clamped high")
+        #expect(try delay(nil) == nil, "no header")
     }
 
     private static func recentTracksPage(_ page: Int, total: Int) throws -> JSON {

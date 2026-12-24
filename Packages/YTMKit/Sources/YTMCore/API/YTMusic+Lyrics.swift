@@ -51,7 +51,7 @@ extension YTMusic {
         plan: WaveTwoPlan,
         excluding wrong: Set<LyricsSource>,
         own: Lyrics?,
-        checked: ((Lyrics?) -> Lyrics?)? = nil,
+        checked: (Lyrics?) -> Lyrics?,
         direct: @escaping @Sendable (LyricsSource, Track) async -> Lyrics?
     ) async throws -> (apple: [Lyrics], others: [Lyrics]) {
         let sources: [LyricsSource] = [
@@ -60,12 +60,6 @@ extension YTMusic {
             plan.lrclib && !wrong.contains(.lrclib) ? .lrclib : nil,
             plan.netease && !wrong.contains(.netease) ? .netease : nil,
         ].compactMap(\.self)
-        guard !sources.isEmpty else {
-            try Task.checkCancellation()
-            return ([], [])
-        }
-        // Reuse the first round's split of YouTube's words when the caller already made one
-        let checked = checked ?? Lyrics.checking(against: own)
         let agreedBySource = await withTaskGroup(of: (LyricsSource, Lyrics?).self) { group in
             for source in sources {
                 group.addTask { (source, await direct(source, track)) }
@@ -131,16 +125,15 @@ extension YTMusic {
     }
 
     func youtubeCaptions(
-        videoId: String, language: String, deadline: Duration = .seconds(6),
-        fetch: @escaping @Sendable () async throws -> Lyrics?
+        videoId: String, language: String, fetch: @escaping @Sendable () async throws -> Lyrics?
     ) async -> Lyrics? {
         let key = "\(videoId)|\(language)"
         return try? await apiCache.captions.value(for: key, keep: { $0.map(DirectLyrics.fits) ?? true }) {
-            switch await LyricsSite.withinResult(deadline, fetch) {
+            switch await LyricsSite.withinResult(.seconds(6), fetch) {
             case .answered(let lyrics):
                 return lyrics
             case .failed:
-                throw Task.isCancelled ? CancellationError() : YTMError.unreadable
+                throw YTMError.unreadable
             }
         }
     }
@@ -163,7 +156,7 @@ extension YTMusic {
         let wantsWords = own != nil && !agreed.contains(where: \.isWordSynced)
         let wantsLines = !hasSynced && needsLRCLIB(for: track, answered: answered)
         // The hub stops at word timing before checking it, so lrc.red runs here when word timing is still needed
-        let wantsLrcRed = wantsWords && !answered.contains("binimum")
+        let wantsLrcRed = wantsWords && !answered.contains(LyricsSource.lrcRed.rawValue)
         // NetEase has line timing alone, and the hub never asks it
         return WaveTwoPlan(kugou: wantsWords, lrclib: wantsLines, lrcRed: wantsLrcRed, netease: !hasSynced)
     }
@@ -235,14 +228,12 @@ extension YTMusic {
                 if let lyrics = hubResult.byProvider[source.rawValue] { found[source] = lyrics }
             }
         }
-        let directSources = missingDirectSources(requested: needed.subtracting([.kugou, .netease]), found: found, hub: hubResult, for: track)
-        if !directSources.isEmpty {
-            let directResults = await withTaskGroup(of: (LyricsSource, Lyrics?).self) { group in
-                for source in directSources { group.addTask { (source, await direct(source, track)) } }
-                return await group.reduce(into: [LyricsSource: Lyrics]()) { $0[$1.0] = $1.1 }
-            }
-            for (source, lyrics) in directResults { found[source] = lyrics }
+        let directSources = missingDirectSources(requested: needed, found: found, hub: hubResult, for: track)
+        let directResults = await withTaskGroup(of: (LyricsSource, Lyrics?).self) { group in
+            for source in directSources { group.addTask { (source, await direct(source, track)) } }
+            return await group.reduce(into: [LyricsSource: Lyrics]()) { $0[$1.0] = $1.1 }
         }
+        for (source, lyrics) in directResults { found[source] = lyrics }
         if let netease = await neteaseTask { found[.netease] = netease }
         let directKugou = await kugouTask
         if let existingKuGou, directKugou?.isWordSynced != true {
@@ -269,19 +260,17 @@ extension YTMusic {
         await LyricsSearch.lyrics(record: record, from: source)
     }
 
-    /// Direct sites still worth querying after keeping `existing` and whatever the hub already streamed
+    /// Which of lrc.red and LRCLIB are still worth asking after whatever the hub streamed, `fetchSources` asks the rest itself
     static func missingDirectSources(
         requested: Set<LyricsSource>, found: [LyricsSource: Lyrics], hub: LyricsHub.Found?, for track: Track
     ) -> Set<LyricsSource> {
-        let directable = requested.subtracting(LyricsSource.hubOnly.union([.youtube]))
         let answered = hub?.answered ?? []
-        return directable.filter { source in
+        return requested.filter { source in
             guard found[source] == nil else { return false }
             return switch source {
-            case .kugou, .netease: true
             case .lrcRed: !LrcRed.searchesAsGiven(track) || !answered.contains(source.rawValue)
             case .lrclib: needsLRCLIB(for: track, answered: answered)
-            case .youtube, .betterLyrics, .spicyLyrics, .qqMusic, .captions: false
+            case .youtube, .betterLyrics, .spicyLyrics, .qqMusic, .kugou, .netease, .captions: false
             }
         }
     }
@@ -349,10 +338,7 @@ extension YTMusic {
 
     /// Reads `lengthText` directly so `lyricsNextWithLength` can omit item titles, artists and thumbnails
     static func queueLength(in next: JSON, videoId: String) -> Int? {
-        guard let panel = Renderers.watchNextTabs(next).lazy
-            .map({ $0["content", "musicQueueRenderer", "content", "playlistPanelRenderer"] })
-            .first(where: \.exists)
-        else { return nil }
+        guard let panel = Renderers.queuePanel(in: next) else { return nil }
         for item in panel["contents"].array {
             let renderer = Renderers.panelVideo(item)
             guard renderer["videoId"].string == videoId else { continue }
@@ -386,7 +372,7 @@ extension YTMusic {
                 case .hub(var answer):
                     // lrc.red's answer already in is kept past word timing, so it isn't asked again
                     guard asksLrcRedNow(&answer, for: track)
-                        || (lrcRedAnswer != nil && !answer.answered.contains("binimum"))
+                        || (lrcRedAnswer != nil && !answer.answered.contains(LyricsSource.lrcRed.rawValue))
                     else { return answer }
                     found = answer
                 case .hubSlow: break
@@ -399,7 +385,7 @@ extension YTMusic {
                 guard var found, let lrcRedAnswer else { continue }
                 if let lrcRedAnswer { found.apple.append(lrcRedAnswer) }
                 // Its own answer stands for the hub's, so it isn't asked again once YouTube's lyrics are in.
-                found.answered.insert("binimum")
+                found.answered.insert(LyricsSource.lrcRed.rawValue)
                 return found
             }
             return found ?? LyricsHub.Found()
@@ -415,8 +401,9 @@ extension YTMusic {
     /// Keeps binimum, lrc.red, as answered only where it searched as lrc.red would, asks lrc.red now only without
     /// Apple Music word timing
     static func asksLrcRedNow(_ found: inout LyricsHub.Found, for track: Track) -> Bool {
-        if found.answered.contains("binimum"), !LrcRed.searchesAsGiven(track) { found.answered.remove("binimum") }
-        guard !found.answered.contains("binimum") else { return false }
+        let lrcRed = LyricsSource.lrcRed.rawValue
+        if found.answered.contains(lrcRed), !LrcRed.searchesAsGiven(track) { found.answered.remove(lrcRed) }
+        guard !found.answered.contains(lrcRed) else { return false }
         return !found.apple.contains(where: \.isWordSynced)
     }
 

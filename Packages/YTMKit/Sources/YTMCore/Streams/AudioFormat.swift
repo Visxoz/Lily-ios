@@ -4,7 +4,6 @@ struct PlayerResponse: Sendable {
     let formats: [Format]
     /// The player-wide loudness, for formats that carry none of their own.
     let loudnessDb: Double?
-    /// What moves a loudness to -14 LKFS, the plain clients' target, as the web client measures against -7
     let loudnessShift: Double
     /// SABR's address, `n` still scrambled, and the config its requests repeat, base64url
     let sabrAddress: String?
@@ -26,9 +25,14 @@ struct PlayerResponse: Sendable {
         formats = json["streamingData", "adaptiveFormats"].elements.compactMap(Format.init(json:))
         let audio = json["playerConfig", "audioConfig"]
         loudnessDb = audio["loudnessDb"].double
-        loudnessShift = audio["loudnessTargetLkfs"].double.map { $0 + 14 } ?? 0
+        loudnessShift = Self.shift(in: audio)
         sabrAddress = json["streamingData", "serverAbrStreamingUrl"].string
         sabrConfig = json["playerConfig", "mediaCommonConfig", "mediaUstreamerRequestConfig", "videoPlaybackUstreamerConfig"].string
+    }
+
+    /// What moves a loudness to -14 LKFS, the plain clients' target, as the web client measures against -7
+    static func shift(in audioConfig: JSON) -> Double {
+        audioConfig["loudnessTargetLkfs"].double.map { $0 + 14 } ?? 0
     }
 
     private static let playabilityMask =

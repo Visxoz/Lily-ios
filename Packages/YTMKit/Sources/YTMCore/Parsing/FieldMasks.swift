@@ -1,5 +1,3 @@
-import Foundation
-
 /// `X-Goog-FieldMask` filters that keep only the fields our parsers read from InnerTube
 enum FieldMasks {
     // MARK: - Shared building blocks
@@ -180,7 +178,6 @@ enum FieldMasks {
     }
 
     private static let publicPanelItem = panelItem(authenticated: false)
-    private static let accountPanelItem = panelItem(authenticated: true)
     private static let panelLength = "playlistPanelVideoRenderer(videoId,lengthText\(textPlain))"
     static let jamTrack = "queueDatas.content(\(publicPanelItem),playlistPanelVideoWrapperRenderer.primaryRenderer.\(publicPanelItem))"
     private static let watchNextTab =
@@ -204,25 +201,28 @@ enum FieldMasks {
         authenticated ? accountContext : ""
     }
 
+    /// A mask's signed-in and signed-out versions, built once
+    private struct AccountPair {
+        private let signedIn: String
+        private let signedOut: String
+
+        init(_ make: (_ authenticated: Bool) -> String) {
+            signedIn = make(true)
+            signedOut = make(false)
+        }
+
+        subscript(authenticated: Bool) -> String { authenticated ? signedIn : signedOut }
+    }
+
     // MARK: - Home, Explore & Browse
 
-    private static func makeBrowse(authenticated: Bool) -> String {
-        context(authenticated: authenticated)
-            + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer"
-            + (authenticated ? homeSectionList : sectionList)
-    }
-
-    private static let browseAuthenticated = makeBrowse(authenticated: true)
-    private static let browseUnauthenticated = makeBrowse(authenticated: false)
-
-    /// Single-column section-list first pages with their continuation token, omitting sign-out tracking when signed out
-    static func browse(authenticated: Bool) -> String {
-        authenticated ? browseAuthenticated : browseUnauthenticated
-    }
+    /// A signed-in Home mood's first page with its continuation token
+    static let browse =
+        "\(accountContext)contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer\(homeSectionList)"
 
     /// Signed-in Home's first page with the mood chips over it, a mood's own feed lists them unread, so takes `browse`
     static let homeFeed =
-        String(browseAuthenticated.dropLast())
+        String(browse.dropLast())
         + ",header.chipCloudRenderer.chips.chipCloudChipRenderer(text\(textPlain),navigationEndpoint.browseEndpoint(browseId,params)))"
 
     /// Signed-in Home's later pages, the only section-list continuations fetched with this shape
@@ -262,12 +262,11 @@ enum FieldMasks {
             + "\(contData),contents(\(shelves),musicPlaylistShelfRenderer\(rows.playlist)))"
     }
 
-    private static let browsePageAuthenticated = makeBrowsePage(authenticated: true)
-    private static let browsePageUnauthenticated = makeBrowsePage(authenticated: false)
+    private static let browsePages = AccountPair(makeBrowsePage)
 
     /// Generic browse / "More" pages such as New releases, Charts and artist discographies
     static func browsePage(authenticated: Bool) -> String {
-        authenticated ? browsePageAuthenticated : browsePageUnauthenticated
+        browsePages[authenticated]
     }
 
     private static func makeNextBatch(authenticated: Bool) -> String {
@@ -280,12 +279,11 @@ enum FieldMasks {
             + "onResponseReceivedActions.appendContinuationItemsAction.continuationItems(\(twoRow),\(rows.items),\(contItem))"
     }
 
-    private static let nextBatchAuthenticated = makeNextBatch(authenticated: true)
-    private static let nextBatchUnauthenticated = makeNextBatch(authenticated: false)
+    private static let nextBatches = AccountPair(makeNextBatch)
 
     /// Shelf and grid continuation batches from `/browse`
     static func nextBatch(authenticated: Bool) -> String {
-        authenticated ? nextBatchAuthenticated : nextBatchUnauthenticated
+        nextBatches[authenticated]
     }
 
     /// Grid-only continuation batches such as artist discographies (`MPAD`)
@@ -332,19 +330,24 @@ enum FieldMasks {
         authenticated ? accountIds.first : publicIds.first
     }
 
-    /// The first batch's IDs and the song count, so a change shows without loading the list
+    /// A playlist's headers and shelves in either layout
     /// YouTube refuses the whole request if the tab's contents name musicDetailHeaderRenderer
+    private static func playlistLayouts(responsive: String, detail: String, editable: String, shelves: String) -> String {
+        "header(\(responsive),\(detail),\(editable)),"
+            + "contents("
+            + "twoColumnBrowseResultsRenderer("
+            + "tabs.tabRenderer.content.sectionListRenderer.contents(\(responsive),\(editable)),"
+            + "secondaryContents.sectionListRenderer.contents(\(shelves))),"
+            + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents(\(shelves)))"
+    }
+
+    /// The first batch's IDs and the song count, so a change shows without loading the list
     static func playlistStamp(authenticated: Bool) -> String {
         let responsive = "musicResponsiveHeaderRenderer.secondSubtitle\(textPlain)"
         let detail = "musicDetailHeaderRenderer.secondSubtitle\(textPlain)"
         let editable = "musicEditablePlaylistDetailHeaderRenderer.header(\(responsive),\(detail))"
         return context(authenticated: authenticated)
-            + "header(\(responsive),\(detail),\(editable)),"
-            + "contents("
-            + "twoColumnBrowseResultsRenderer("
-            + "tabs.tabRenderer.content.sectionListRenderer.contents(\(responsive),\(editable)),"
-            + "secondaryContents.sectionListRenderer.contents(\(ids.shelves))),"
-            + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents(\(ids.shelves)))"
+            + playlistLayouts(responsive: responsive, detail: detail, editable: editable, shelves: ids.shelves)
     }
 
     static func videoIdsContinuation(authenticated: Bool) -> String {
@@ -358,21 +361,14 @@ enum FieldMasks {
         let detail = "musicDetailHeaderRenderer(\(detailCore))"
         let editable = "musicEditablePlaylistDetailHeaderRenderer(editHeader.musicPlaylistEditHeaderRenderer.privacy,header(\(responsive),\(detail)))"
         return context(authenticated: authenticated)
-            + "header(\(responsive),\(detail),\(editable)),"
-            + "contents("
-            + "twoColumnBrowseResultsRenderer("
-            + "tabs.tabRenderer.content.sectionListRenderer.contents(\(responsive),\(editable)),"
-            + "secondaryContents.sectionListRenderer.contents(\(rows.shelves))),"
-            + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents("
-            + "\(rows.shelves)))"
+            + playlistLayouts(responsive: responsive, detail: detail, editable: editable, shelves: rows.shelves)
     }
 
-    private static let playlistPageAuthenticated = makePlaylistPage(authenticated: true)
-    private static let playlistPageUnauthenticated = makePlaylistPage(authenticated: false)
+    private static let playlistPages = AccountPair(makePlaylistPage)
 
     /// Playlist page with ownership/save header plus first batch of tracks
     static func playlistPage(authenticated: Bool) -> String {
-        authenticated ? playlistPageAuthenticated : playlistPageUnauthenticated
+        playlistPages[authenticated]
     }
 
     private static func makeAlbum(authenticated: Bool, isUpload: Bool) -> String {
@@ -438,12 +434,11 @@ enum FieldMasks {
             + "title\(textPlain),moreContentButton.buttonRenderer.navigationEndpoint.\(routeEp)),contents(\(twoRow),\(listItem))))"
     }
 
-    private static let artistAuthenticated = makeArtist(authenticated: true)
-    private static let artistUnauthenticated = makeArtist(authenticated: false)
+    private static let artists = AccountPair(makeArtist)
 
     /// Artist page with header, top songs and release/related carousels
     static func artist(authenticated: Bool) -> String {
-        authenticated ? artistAuthenticated : artistUnauthenticated
+        artists[authenticated]
     }
 
     /// Play needs the songs and the videos in the carousels, plus the channel behind an alias
@@ -455,11 +450,10 @@ enum FieldMasks {
             + "contents(\(twoRow(links: watchEp)),\(listItem))))"
     }
 
-    private static let accountArtistTracks = makeArtistTracks(authenticated: true)
-    private static let publicArtistTracks = makeArtistTracks(authenticated: false)
+    private static let artistTracks = AccountPair(makeArtistTracks)
 
     static func artistSongs(authenticated: Bool) -> String {
-        authenticated ? accountArtistTracks : publicArtistTracks
+        artistTracks[authenticated]
     }
 
     /// Artist releases alone for Release Radar, skipping top songs, bio, banner and radio buttons
@@ -487,12 +481,11 @@ enum FieldMasks {
             + "contents.twoColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.\(responsive)"
     }
 
-    private static let podcastHeaderAuthenticated = makePodcastHeader(authenticated: true)
-    private static let podcastHeaderUnauthenticated = makePodcastHeader(authenticated: false)
+    private static let podcastHeaders = AccountPair(makePodcastHeader)
 
     /// Podcast show header (`MPSP`) without duplicating the episodes list
     static func podcastHeader(authenticated: Bool) -> String {
-        authenticated ? podcastHeaderAuthenticated : podcastHeaderUnauthenticated
+        podcastHeaders[authenticated]
     }
 
     // MARK: - Search
@@ -589,23 +582,18 @@ enum FieldMasks {
 
     /// Liked music card (`VLLM`) cover and count without full track metadata
     static let likedMusicCard: String = {
-        let header = "musicResponsiveHeaderRenderer(secondSubtitle\(textPlain),thumbnail\(thumbRenderer))"
+        let responsive = "musicResponsiveHeaderRenderer(secondSubtitle\(textPlain),thumbnail\(thumbRenderer))"
         let detail = "musicDetailHeaderRenderer(secondSubtitle\(textPlain),thumbnail\(thumbRenderer))"
-        let editable = "musicEditablePlaylistDetailHeaderRenderer.header(\(header),\(detail))"
+        let editable = "musicEditablePlaylistDetailHeaderRenderer.header(\(responsive),\(detail))"
         let row =
             "musicResponsiveListItemRenderer("
             + "playlistItemData.videoId,flexColumns.musicResponsiveListItemFlexColumnRenderer.text\(textPlain),\(rowBadges),"
             + "navigationEndpoint.browseEndpoint.browseId,\(playNav).watchEndpoint.videoId)"
-        let pShelf = "(\(contData),contents(\(row),\(contItem)))"
-        let mShelf = "(\(contData),contents.\(row))"
+        let shelves =
+            "musicPlaylistShelfRenderer(\(contData),contents(\(row),\(contItem))),"
+            + "musicShelfRenderer(\(contData),contents.\(row))"
         return accountContext
-            + "header(\(header),\(detail),\(editable)),"
-            + "contents("
-            + "twoColumnBrowseResultsRenderer("
-            + "tabs.tabRenderer.content.sectionListRenderer.contents(\(header),\(editable)),"
-            + "secondaryContents.sectionListRenderer.contents(musicPlaylistShelfRenderer\(pShelf),musicShelfRenderer\(mShelf))),"
-            + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents("
-            + "musicPlaylistShelfRenderer\(pShelf),musicShelfRenderer\(mShelf)))"
+            + playlistLayouts(responsive: responsive, detail: detail, editable: editable, shelves: shelves)
     }()
 
     /// Listening history shelves with each row's remove-from-history feedback token
@@ -645,15 +633,16 @@ enum FieldMasks {
     /// Like button status plus the Lyrics tab endpoint from `/next`, so `rating` warms the lyrics browse ID cache
     static let rating =
         "playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer.likeStatus,"
-        + "responseContext.serviceTrackingParams,"
+        + accountContext
         + watchNextTabsEndpoint
 
-    private static let radioUnauthenticated = watchNextPanel(publicPanelItem)
-    private static let radioAuthenticated = accountContext + watchNextPanel(accountPanelItem)
+    private static let radios = AccountPair {
+        context(authenticated: $0) + watchNextPanel(panelItem(authenticated: $0))
+    }
 
     /// Radio queue from `/next`, piggybacking the Lyrics tab endpoint and omitting sign-out tracking when signed out
     static func radio(authenticated: Bool) -> String {
-        authenticated ? radioAuthenticated : radioUnauthenticated
+        radios[authenticated]
     }
 
     /// The Lyrics and Related tabs' browse IDs alone from `/next`
@@ -688,7 +677,7 @@ enum FieldMasks {
 
     /// Account playlists list for "Save to playlist" (playlistAddToOptionRenderer has no `thumbnail` field)
     static let getAddToPlaylist =
-        "responseContext.serviceTrackingParams,"
+        accountContext
         + "contents.addToPlaylistRenderer.playlists.playlistAddToOptionRenderer("
         + "playlistId,title\(textPlain),containsSelectedVideos)"
 
@@ -696,16 +685,16 @@ enum FieldMasks {
     static let signedInOnly = "responseContext.serviceTrackingParams"
 
     /// Newly created playlist ID alone
-    static let createPlaylistResponse = "responseContext.serviceTrackingParams,playlistId"
+    static let createPlaylistResponse = "\(accountContext)playlistId"
 
     /// Write calls checked only for engagement-panel refusals
-    static let editResponse = "responseContext.serviceTrackingParams,actions.showEngagementPanelEndpoint"
+    static let editResponse = "\(accountContext)actions.showEngagementPanelEndpoint"
 
     /// `browse/edit_playlist` status and refusal actions without `playlistEditResults`
-    static let editPlaylistResponse = "responseContext.serviceTrackingParams,status,actions"
+    static let editPlaylistResponse = "\(accountContext)status,actions"
 
     /// What a feedback token's post answers, for history removals and library toggles
-    static let feedbackResponse = "responseContext.serviceTrackingParams,feedbackResponses.isProcessed"
+    static let feedbackResponse = "\(accountContext)feedbackResponses.isProcessed"
 
     /// One part of a song from `music/get_queue`, plain or wrapped
     private static func queuedSong(_ part: String) -> String {

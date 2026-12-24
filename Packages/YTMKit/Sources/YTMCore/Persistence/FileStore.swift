@@ -79,7 +79,7 @@ public final class FileStore: Sendable {
     private struct SessionState: Sendable {
         /// Only a successful full `session.json` save lets track advances write tiny `session-state.json`.
         var batch: UUID?
-        /// Queue-serialised generation bumped on every `.session` write or removal so stale restores never adopt a batch
+        /// Queue-serialised generation bumped on every `.session` write so stale restores never adopt a batch
         var generation: UInt64 = 0
         var fullFailed = false
     }
@@ -89,11 +89,11 @@ public final class FileStore: Sendable {
     private let session = Mutex(SessionState())
     /// Unreadable player versions cached per store, populated and mutated under `queue`
     private let unreadablePlayers = Mutex<[String]?>(nil)
+    private static let unreadableCap = 16
     /// The app version stamped on the unreadable player list, as a later one's trimmer may read those players
     private let build: String?
-    /// Queue-isolated codec instances, only touched on `queue`
+    /// Only touched on `queue`
     private let encoder = JSONEncoder()
-    private let queueDecoder = JSONDecoder()
     private static let log = Logger(subsystem: "Lily", category: "FileStore")
 
     /// `directory` is created on the first save.
@@ -129,7 +129,6 @@ public final class FileStore: Sendable {
 
     /// Waits for saves already queued, so it reads the latest; call it off the main actor.
     public func load<T: Decodable>(_ type: T.Type, from file: StoreFile) -> T? {
-        if file == .history, type == PlayHistory.self { return try? loadHistory() as? T }
         let url = url(file)
         guard let data = queue.sync(execute: { try? Data(contentsOf: url) }) else { return nil }
         return decode(type, from: data, file: file)
@@ -232,7 +231,7 @@ public final class FileStore: Sendable {
         }
     }
 
-    /// Records a restored `session.json` batch without touching disk, unless a newer session write or removal landed
+    /// Records a restored `session.json` batch without touching disk, unless a newer session write landed
     package func adoptSessionBatch(_ batch: UUID, ticket: UInt64) {
         queue.async {
             self.session.withLock { state in
@@ -276,7 +275,6 @@ public final class FileStore: Sendable {
         queue.async {
             guard self.isLatest(ticket, for: file), let url = self.write(value, to: file) else { return }
             self.replaceBatch(of: file, with: nil)
-            if file == .session { self.replaceSessionBatch(with: nil) }
             if let modifiedAt { url.touch(at: modifiedAt) }
             if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
         }
@@ -301,7 +299,7 @@ public final class FileStore: Sendable {
         unlink(url(recent).path(percentEncoded: false))
     }
 
-    private func replaceSessionBatch(with batch: UUID?) {
+    private func replaceSessionBatch(with batch: UUID) {
         session.withLock { state in
             state.generation &+= 1
             state.batch = batch
@@ -322,7 +320,6 @@ public final class FileStore: Sendable {
         let url = url(file)
         queue.async {
             self.replaceBatch(of: file, with: nil)
-            if file == .session { self.replaceSessionBatch(with: nil) }
             if file == .playerUnreadable { self.unreadablePlayers.withLock { $0 = nil } }
             for url in [url, Self.aside(url)] { try? FileManager.default.removeItem(at: url) }
         }
@@ -337,12 +334,12 @@ public final class FileStore: Sendable {
     }
 
     /// Serialises unreadable player updates with disk persistence so concurrent marks never race
-    func markUnreadablePlayer(_ id: String, cap: Int) {
+    func markUnreadablePlayer(_ id: String) {
         queue.sync {
             var ids = unreadablePlayerIds()
             ids.removeAll { $0 == id }
             ids.append(id)
-            if ids.count > cap { ids.removeFirst(ids.count - cap) }
+            if ids.count > Self.unreadableCap { ids.removeFirst(ids.count - Self.unreadableCap) }
             unreadablePlayers.withLock { $0 = ids }
             save(UnreadablePlayers(build: build, ids: ids), to: .playerUnreadable)
         }
@@ -351,16 +348,10 @@ public final class FileStore: Sendable {
     /// Cached, else this build's list from disk, on `queue`, another build's or an unstamped older one is dropped
     private func unreadablePlayerIds() -> [String] {
         if let cached = unreadablePlayers.withLock({ $0 }) { return cached }
-        let saved = (try? Data(contentsOf: url(.playerUnreadable))).flatMap { try? queueDecoder.decode(UnreadablePlayers.self, from: $0) }
+        let saved = (try? Data(contentsOf: url(.playerUnreadable))).flatMap { decode(UnreadablePlayers.self, from: $0, file: .playerUnreadable) }
         let ids = saved.flatMap { $0.build == build ? $0.ids : nil } ?? []
         unreadablePlayers.withLock { $0 = ids }
         return ids
-    }
-
-    /// For one saved before it was flagged
-    package func excludeFromBackups(_ file: StoreFile) {
-        let url = url(file)
-        queue.async { url.excludeFromBackups() }
     }
 
     private enum ReadResult {
@@ -430,6 +421,12 @@ public final class FileStore: Sendable {
         }
     }
 
+    /// `loadUnlessLocked` for callers on the main actor
+    @concurrent
+    package func readUnlessLocked<T: Decodable & Sendable>(from file: StoreFile, or empty: T) async -> T? {
+        loadUnlessLocked(T.self, from: file, or: empty)
+    }
+
     /// Waits for saves already queued, so call it off the main actor
     package func exists(_ file: StoreFile) -> Bool {
         isThere(url(file))
@@ -445,8 +442,7 @@ public final class FileStore: Sendable {
 
     /// Returns the remaining count, nil if a later insert should retry
     @discardableResult
-    package static func trimDirectory(_ folder: URL, keeping limit: Int) -> Int? {
-        let keep = max(0, limit)
+    package static func trimDirectory(_ folder: URL, keeping keep: Int) -> Int? {
         // APFS can count entries without listing them, discard any count cached before the write
         var current = folder
         current.removeCachedResourceValue(forKey: .directoryEntryCountKey)
@@ -489,15 +485,6 @@ public final class FileStore: Sendable {
             if unlinkat(fd, entry.name, 0) != 0, errno != ENOENT { complete = false }
         }
         return complete ? keep : nil
-    }
-
-    /// For an undecodable file, one locked before first unlock stays
-    public func setAside(_ file: StoreFile) {
-        let url = url(file)
-        queue.async {
-            guard (try? Data(contentsOf: url, options: .mappedIfSafe)) != nil else { return }
-            try? FileManager.default.moveItem(at: url, to: Self.aside(url))
-        }
     }
 
     /// Moves an undecodable file aside only if the bytes on disk still match `data`, so a concurrent save stays

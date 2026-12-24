@@ -141,7 +141,7 @@ extension SpotifyCanvas {
     /// From the first entry until Spotify's count or `cap` items, fetching full pages in parallel after offset 0 reveals
     /// the total while keeping exact offset order, `cut` when more were left, `failing` on an empty page short of total
     static func pages<Item: Sendable>(
-        pageSize: Int = trackPage, cap: Int, width: Int = pageWidth, failing unread: YTMError,
+        pageSize: Int = trackPage, cap: Int, failing unread: YTMError,
         _ fetch: @escaping @Sendable (Int) async throws -> Page<Item>
     ) async throws -> (items: [Item], cut: Bool) {
         var items: [Item] = [], offset = 0, total = 0
@@ -159,7 +159,7 @@ extension SpotifyCanvas {
         let first = try await fetch(0)
         if first.total > 0 { items.reserveCapacity(min(first.total, cap, 4_096)) }
         var finished = try take(first, at: 0)
-        var sequential = first.read != pageSize || width <= 1
+        var sequential = first.read != pageSize
         while !finished {
             try Task.checkCancellation()
             if sequential {
@@ -168,7 +168,7 @@ extension SpotifyCanvas {
             }
             // Never ask past the cap, written so a cap of .max can't overflow
             let remaining = cap - items.count
-            let wanted = min(width, remaining / pageSize + (remaining % pageSize == 0 ? 0 : 1))
+            let wanted = min(pageWidth, remaining / pageSize + (remaining % pageSize == 0 ? 0 : 1))
             let starts = Array(stride(from: offset, to: min(total, offset + wanted * pageSize), by: pageSize))
             let landed = try await batch(starts, fetch)
             for (start, result) in zip(starts, landed) {

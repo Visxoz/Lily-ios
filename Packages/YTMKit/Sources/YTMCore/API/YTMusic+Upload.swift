@@ -18,9 +18,6 @@ extension YTMusic {
         let size = try Self.checkUpload(file, size: try file.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         let client = ClientProfile.webRemix
         let identity = await auth.identity
-        guard identity.id != nil else {
-            throw YTMError(.notSignedIn, String(localized: "Sign in to upload songs."))
-        }
         // Uploads take no channel, so they'd land on the login's own one.
         guard identity.page == nil else {
             throw YTMError(.refused, String(localized: "Switch to your own channel to upload songs."))
@@ -30,7 +27,7 @@ extension YTMusic {
         }
         var parts = URLComponents(string: "https://upload.youtube.com/upload/usermusic/http")
         parts?.queryItems = [URLQueryItem(name: "authuser", value: account["X-Goog-AuthUser"])]
-        guard let url = parts?.url else { throw YTMError(.parse, String(localized: "The request couldn't be made.")) }
+        guard let url = parts?.url else { throw YTMError.unsendable }
         // Uploads authenticate with cookies, avoiding a cold visitor_id round trip
         var headers = client.headers(visitorData: await innerTube.cachedVisitorData()).merging(account) { $1 }
         headers["Content-Type"] = "application/x-www-form-urlencoded;charset=utf-8"

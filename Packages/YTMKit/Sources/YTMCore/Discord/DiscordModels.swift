@@ -26,15 +26,11 @@ public struct DiscordUser: Codable, Equatable, Sendable {
     }
 
     public var avatarURL: URL? {
-        if let avatar, Self.isSafeSegment(id), Self.isSafeSegment(avatar) {
+        if let avatar, !id.isEmpty, id.isYouTubeIDText, !avatar.isEmpty, avatar.isYouTubeIDText {
             return URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(avatar).webp?size=128")
         }
         let index = ((UInt64(id) ?? 0) >> 22) % 6
         return URL(string: "https://cdn.discordapp.com/embed/avatars/\(index).png")
-    }
-
-    private static func isSafeSegment(_ text: String) -> Bool {
-        !text.isEmpty && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
     }
 }
 
@@ -104,7 +100,7 @@ public struct DiscordPreferences: Equatable, Sendable {
         appName = settings.discordAppName
     }
 
-    public init(
+    init(
         enabled: Bool = true, displayStyle: DiscordDisplayStyle = .song, showWhenPaused: Bool = false,
         showButton: Bool = true, hideEpisodes: Bool = false, status: DiscordStatus = .online, appName: String = ""
     ) {

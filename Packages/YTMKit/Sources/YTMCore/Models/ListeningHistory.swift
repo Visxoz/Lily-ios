@@ -71,8 +71,7 @@ public struct ListeningHistory: Sendable {
         let wording = Self.wording(watched.compactMap { $0["title"].string })
         for entry in watched {
             guard let title = entry["title"].string, title.count > wording.prefix + wording.suffix, let at = Self.date(entry["time"].string) else { continue }
-            let channel = entry["subtitles"][0]["name"].string ?? ""
-            let artist = channel.hasSuffix(" - Topic") ? String(channel.dropLast(8)) : channel
+            let artist = LyricsMatch.withoutTopic(entry["subtitles"][0]["name"].string ?? "")
             append(title: String(title.dropFirst(wording.prefix).dropLast(wording.suffix)), artist: artist, album: "", at: at)
         }
         return true
@@ -132,8 +131,6 @@ public struct ListeningHistory: Sendable {
 
     private static func date(_ text: String?) -> Date? {
         guard let text else { return nil }
-        // Takeout's times mostly carry milliseconds, so the likelier style goes first
-        let (likely, other) = text.contains(".") ? (fractional, plain) : (plain, fractional)
-        return (try? likely.parse(text)) ?? (try? other.parse(text))
+        return try? (text.contains(".") ? fractional : plain).parse(text)
     }
 }

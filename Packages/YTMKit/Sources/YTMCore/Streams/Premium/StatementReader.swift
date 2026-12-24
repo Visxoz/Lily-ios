@@ -1,5 +1,3 @@
-import Foundation
-
 /// Just enough of the grammar to tell where each statement ends and what a top-level one declares or assigns.
 struct StatementReader {
     struct Statement {
@@ -278,8 +276,7 @@ struct StatementReader {
         var depth = 0
         while !(depth == 0 && isPunct(token, "{")) {
             guard token.kind != .end else { throw JSTokenizer.malformed }
-            if isOpening(token) { depth += 1 }
-            if isClosing(token) { depth -= 1 }
+            depth += Int(token.nesting)
             try advance()
         }
         try skipBalanced()
@@ -293,8 +290,7 @@ struct StatementReader {
         var previous = continuing ? last : nil
         while token.kind != .end {
             if depth == 0, atExpressionEnd(stopAtComma: stopAtComma, previous: previous) { return }
-            if isOpening(token) { depth += 1 }
-            if isClosing(token) { depth -= 1 }
+            depth += Int(token.nesting)
             previous = token
             try advance()
         }
@@ -302,7 +298,7 @@ struct StatementReader {
     }
 
     private func atExpressionEnd(stopAtComma: Bool, previous: JSToken?) -> Bool {
-        if token.kind == .end || isPunct(token, ";") || isClosing(token) || stopAtComma && isPunct(token, ",") {
+        if token.kind == .end || isPunct(token, ";") || token.nesting < 0 || stopAtComma && isPunct(token, ",") {
             return true
         }
         guard token.newlineBefore, let previous else { return false }
@@ -310,12 +306,11 @@ struct StatementReader {
     }
 
     mutating func skipBalanced() throws {
-        guard isOpening(token) else { throw JSTokenizer.malformed }
+        guard token.nesting > 0 else { throw JSTokenizer.malformed }
         var depth = 0
         repeat {
             guard token.kind != .end else { throw JSTokenizer.malformed }
-            if isOpening(token) { depth += 1 }
-            if isClosing(token) { depth -= 1 }
+            depth += Int(token.nesting)
             try advance()
         } while depth > 0
     }
@@ -332,14 +327,6 @@ struct StatementReader {
 
     func isWord(_ token: JSToken, _ word: Word) -> Bool {
         token.isWord(word, in: source)
-    }
-
-    func isOpening(_ token: JSToken) -> Bool {
-        token.nesting > 0
-    }
-
-    func isClosing(_ token: JSToken) -> Bool {
-        token.nesting < 0
     }
 
     /// `"value"` or `'value'`, written without escapes.

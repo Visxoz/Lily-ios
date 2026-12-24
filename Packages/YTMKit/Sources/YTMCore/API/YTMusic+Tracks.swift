@@ -90,21 +90,12 @@ extension YTMusic {
     /// Only the same title by one of the same artists counts, so an edit is never swapped for the original or a
     /// namesake by someone else. Labels such as "(Official Video)" and the artist a video leads with aside.
     static func isSongVersion(of video: Track, _ song: Track) -> Bool {
-        func same(_ a: ArtistRef, _ b: ArtistRef) -> Bool {
-            if let id = a.id, id == b.id { return true }
-            // Only ASCII letters fold.
-            return a.name.utf8.elementsEqual(b.name.utf8) { asciiLower($0) == asciiLower($1) }
-        }
-        guard song.artists.contains(where: { s in video.artists.contains { same(s, $0) } }) else { return false }
+        guard song.isBy(anyOf: video.artists) else { return false }
         let videoTitle = LyricsMatch.songTitle(video), songTitle = LyricsMatch.songTitle(song)
         // The raw titles' versions too, lest a version after a bare "ft." credit be cut with it
         return LyricsMatch.title(videoTitle).caseInsensitiveCompare(LyricsMatch.title(songTitle)) == .orderedSame
             && LyricsMatch.versions(videoTitle) == LyricsMatch.versions(songTitle)
             && LyricsMatch.creditTail(videoTitle) == LyricsMatch.creditTail(songTitle)
-    }
-
-    private static func asciiLower(_ byte: UInt8) -> UInt8 {
-        (0x41...0x5A).contains(byte) ? byte | 0x20 : byte
     }
 }
 

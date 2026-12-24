@@ -1,10 +1,11 @@
 import Testing
 @testable import YTMCore
 
+private func finds(_ query: String, in text: String) throws -> Bool {
+    try #require(RowQuery(query)).matches(RowQuery.key(text))
+}
+
 @Test func rowQueryIgnoresCaseAccentsWidthChineseFormAndScript() throws {
-    func finds(_ query: String, in text: String) throws -> Bool {
-        try #require(RowQuery(query)).matches(RowQuery.key(text))
-    }
     #expect(try finds("beyonce", in: "BEYONCÉ"))
     #expect(try finds("abc", in: "ＡＢＣ"), "full width")
     #expect(try finds("周杰倫", in: "周杰伦"), "Traditional finds Simplified")
@@ -24,9 +25,6 @@ import Testing
 }
 
 @Test func rowQueryMatchesWholeCharactersAndOnlyStartsLatinReadingsAtWords() throws {
-    func finds(_ query: String, in text: String) throws -> Bool {
-        try #require(RowQuery(query)).matches(RowQuery.key(text))
-    }
     // Mid-word so the Latin reading alone can't match
     #expect(try finds("음", in: "x\u{110B}\u{1173}\u{11B7}"))
     #expect(try finds("\u{110B}\u{1173}\u{11B7}", in: "x음"))

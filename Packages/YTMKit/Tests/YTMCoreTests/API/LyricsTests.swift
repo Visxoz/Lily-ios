@@ -5,10 +5,10 @@ import Testing
 
 @Suite struct LyricsTests {
     private func timed(_ lines: String) throws -> JSON {
-        try JSON(data: Data(#"""
+        try json(#"""
             {"contents":{"elementRenderer":{"newElement":{"type":{"componentType":{"model":{"timedLyricsModel":{"lyricsData":{
               "timedLyricsData":[\#(lines)],"sourceMessage":"Source: Musixmatch"}}}}}}}},"frameworkUpdates":{"big":[1,2,3]}}
-            """#.utf8))
+            """#)
     }
 
     @Test func choosesOtherSitesOnlyWhereTheyAgreeWithYouTube() {
@@ -40,17 +40,13 @@ import Testing
         #expect(chosen(nil) == nil)
     }
 
-    private func timedLines(_ lines: [String], _ starts: [Double], ends: [Double] = [], words: [[Lyrics.Word]] = []) -> Lyrics {
-        Lyrics(lines: lines, starts: starts, ends: ends, words: words)
-    }
-
     private func words(_ spans: [(Double, Double)]) -> [Lyrics.Word] {
         spans.map { Lyrics.Word(text: "la ", start: $0.0, end: $0.1) }
     }
 
     @Test func sungByWordsJoinsThoseABreathApart() {
-        let lyrics = timedLines(
-            ["One", "Two", "Three"], [1, 5, 20],
+        let lyrics = Lyrics(
+            lines: ["One", "Two", "Three"], starts: [1, 5, 20],
             // Out of order, overlapping, and one ending before it starts; a line without words is sung as a line.
             words: [words([(1, 1.5), (1.9, 2.4), (3.1, 3.5)]), words([(6, 7), (5, 6.5), (9, 8)]), []]
         )
@@ -60,41 +56,44 @@ import Testing
 
     @Test func sungDetailMarksSyntheticOpenWordEndAsApproximate() {
         // Enhanced LRC leaves `ends` empty, so a last word over 1.5 s gets capped at `lineEnd(i)` and isn't exact
-        let openLong = timedLines(["One"], [10], words: [words([(10, 10.5), (10.5, 15)])])
+        let openLong = Lyrics(lines: ["One"], starts: [10], words: [words([(10, 10.5), (10.5, 15)])])
         #expect(openLong.sungDetail?.exactEnds == [false])
         // A short final word, 1.5 s or less, stays exact even when it lands on `lineEnd(i)` with empty `ends`
-        let openShort = timedLines(["One", "♪"], [10, 11.5], words: [words([(10, 10.5), (10.5, 11.5)]), []])
+        let openShort = Lyrics(lines: ["One", "♪"], starts: [10, 11.5], words: [words([(10, 10.5), (10.5, 11.5)]), []])
         #expect(openShort.sungDetail?.exactEnds == [true])
         // Explicit line `ends` vouch for the timing, so even a long final word stays exact
-        let closedLong = timedLines(["One"], [10], ends: [15], words: [words([(10, 10.5), (10.5, 15)])])
+        let closedLong = Lyrics(lines: ["One"], starts: [10], ends: [15], words: [words([(10, 10.5), (10.5, 15)])])
         #expect(closedLong.sungDetail?.exactEnds == [true])
         // Merging across `sungGap` takes exactness from whichever span ends last, and a tie counts as exact
-        var tieUpgrade = timedLines(["One"], [10], ends: [15])
+        var tieUpgrade = Lyrics(lines: ["One"], starts: [10], ends: [15])
         tieUpgrade.backgroundWords = [words([(12, 15)])]
         #expect(tieUpgrade.sungDetail?.spans == [10..<15] && tieUpgrade.sungDetail?.exactEnds == [true])
-        var earlierExact = timedLines(["One"], [10], ends: [15])
+        var earlierExact = Lyrics(lines: ["One"], starts: [10], ends: [15])
         earlierExact.backgroundWords = [words([(10.2, 13)])]
         #expect(earlierExact.sungDetail?.spans == [10..<15] && earlierExact.sungDetail?.exactEnds == [false])
     }
 
     @Test func sungByLinesRunsToTheNextAtMostAWhile() {
-        #expect(timedLines(["One", "♪", "Two", "Three"], [0, 10, 12, 13]).sung == [0..<5, 12..<18])
+        #expect(Lyrics(lines: ["One", "♪", "Two", "Three"], starts: [0, 10, 12, 13]).sung == [0..<5, 12..<18])
     }
 
     @Test func sungByLinesEndsWhereTheyEnd() {
         // Shorter than the cap, longer, past the next line, and not after its start.
-        let lyrics = timedLines(["One", "♪", "Two", "Three", "♪", "Four"], [0, 10, 12, 22, 25, 35], ends: [3, 11, 20, 40, 31, 34])
+        let lyrics = Lyrics(lines: ["One", "♪", "Two", "Three", "♪", "Four"], starts: [0, 10, 12, 22, 25, 35], ends: [3, 11, 20, 40, 31, 34])
         #expect(lyrics.sung == [0..<3, 12..<17, 22..<25, 35..<40])
     }
 
     @Test func sungCountsBackgroundVocals() {
-        var lyrics = timedLines(["One"], [1], words: [words([(1, 2)])])
+        var lyrics = Lyrics(lines: ["One"], starts: [1], words: [words([(1, 2)])])
         lyrics.backgroundWords = [words([(4, 5)])]
         #expect(lyrics.sung == [1..<2, 4..<5])
     }
 
-    @Test func decodesLyricsSavedBeforeDuetsAndBackgroundVocals() throws {
-        let saved = #"{"lines":["One"],"starts":[1],"ends":[],"words":[],"translations":[],"romanised":[],"source":"S"}"#
+    @Test func decodesLyricsSavedBeforeRefills() throws {
+        let saved = #"""
+            {"lines":["One"],"starts":[1],"ends":[],"words":[],"translations":[],"romanised":[],
+            "trailing":{"indexes":[]},"background":[],"backgroundWords":[],"source":"S"}
+            """#
         #expect(try JSONDecoder().decode(Lyrics.self, from: Data(saved.utf8)) == Lyrics(lines: ["One"], starts: [1], source: "S"))
         let duet = Lyrics(lines: ["One", "Two"], trailing: [1], background: ["", "(two)"], backgroundWords: [[], words([(1, 2)])])
         #expect(try JSONDecoder().decode(Lyrics.self, from: JSONEncoder().encode(duet)) == duet)
@@ -103,11 +102,11 @@ import Testing
     @Test func sungIsUnknownWithoutTiming() {
         #expect(Lyrics(lines: ["One", "Two"]).sung == nil)
         #expect(Lyrics(lines: []).sung == nil)
-        #expect(timedLines(["", "♪"], [0, 4]).sung == nil)
+        #expect(Lyrics(lines: ["", "♪"], starts: [0, 4]).sung == nil)
     }
 
     @Test func peeksAtTheLineSungOrANoteThroughABreak() {
-        let timed = timedLines(["One", "♪", "Two"], [1, 2, 3])
+        let timed = Lyrics(lines: ["One", "♪", "Two"], starts: [1, 2, 3])
         #expect(timed.peekLine(at: 0, translations: []) == "One" && timed.peekLine(at: 2, translations: []) == "Two")
         #expect(timed.peekLine(at: nil, translations: []) == "♪" && timed.peekLine(at: 1, translations: []) == "♪", "before the first, and a break")
         #expect(timed.peekLine(at: 3, translations: []) == "♪", "another song's index")
@@ -143,23 +142,22 @@ import Testing
 
     @Test func otherShapesAreNone() throws {
         #expect(Lyrics(timed: try timed("")) == nil, "no lines")
-        #expect(Lyrics(timed: try JSON(data: Data(#"{"contents":{"sectionListRenderer":{}}}"#.utf8))) == nil)
+        #expect(Lyrics(timed: try json(#"{"contents":{"sectionListRenderer":{}}}"#)) == nil)
     }
 
     @Test func readsPlainLyrics() throws {
-        let json = try JSON(data: Data(#"""
+        let lyrics = try #require(try Lyrics(plain: json(#"""
             {"contents":{"sectionListRenderer":{"contents":[{"musicDescriptionShelfRenderer":{
               "description":{"runs":[{"text":"One\r\nTwo\n\nThree\n"}]},"footer":{"runs":[{"text":"Source: LyricFind"}]}}}]}}}
-            """#.utf8))
-        let lyrics = try #require(try Lyrics(plain: json))
+            """#)))
         #expect(lyrics == Lyrics(lines: ["One", "Two", "", "Three"], source: "Source: LyricFind"))
         #expect(!lyrics.isSynced)
     }
 
     @Test func aMessageIsNoLyrics() throws {
-        let message = try JSON(data: Data(#"{"contents":{"messageRenderer":{"text":{"runs":[{"text":"Lyrics not available"}]}}}}"#.utf8))
+        let message = try json(#"{"contents":{"messageRenderer":{"text":{"runs":[{"text":"Lyrics not available"}]}}}}"#)
         #expect(try Lyrics(plain: message) == nil)
-        #expect(throws: YTMError.self) { try Lyrics(plain: JSON(data: Data(#"{"contents":{"sectionListRenderer":{"contents":[]}}}"#.utf8))) }
+        #expect(throws: YTMError.self) { try Lyrics(plain: json(#"{"contents":{"sectionListRenderer":{"contents":[]}}}"#)) }
     }
 
     @Test func splitsLinesAsRust() {
@@ -195,7 +193,7 @@ import Testing
         // Case 1: clean lrc.red word-synced cancels slow KuGou immediately
         let case1Cancelled = CancelledSources()
         let fullPlan = YTMusic.WaveTwoPlan(kugou: true, lrclib: false, lrcRed: true, netease: false)
-        let case1 = try await YTMusic.runWaveTwo(for: track, plan: fullPlan, excluding: [], own: own) { source, _ in
+        let case1 = try await YTMusic.runWaveTwo(for: track, plan: fullPlan, excluding: [], own: own, checked: Lyrics.checking(against: own)) { source, _ in
             if source == .lrcRed { return cleanLrcRed }
             return await case1Cancelled.stall(source)
         }
@@ -210,7 +208,7 @@ import Testing
         let donorKuGou = Lyrics(lines: uncensoredLines, starts: [1, 2, 3], source: KuGou.source)
         #expect(censoredLrcRed.hasCensoredWords)
         #expect(!cleanLrcRed.hasCensoredWords)
-        let case2 = try await YTMusic.runWaveTwo(for: track, plan: fullPlan, excluding: [], own: censoredOwn) { source, _ in
+        let case2 = try await YTMusic.runWaveTwo(for: track, plan: fullPlan, excluding: [], own: censoredOwn, checked: Lyrics.checking(against: censoredOwn)) { source, _ in
             if source == .lrcRed { return censoredLrcRed }
             try? await Task.sleep(for: .milliseconds(20))
             return donorKuGou
@@ -220,7 +218,7 @@ import Testing
         // Case 3: without lrc.red planned, clean KuGou word-synced cancels slow line providers
         let case3Cancelled = CancelledSources()
         let kugouPlan = YTMusic.WaveTwoPlan(kugou: true, lrclib: true, lrcRed: false, netease: true)
-        let case3 = try await YTMusic.runWaveTwo(for: track, plan: kugouPlan, excluding: [], own: own) { source, _ in
+        let case3 = try await YTMusic.runWaveTwo(for: track, plan: kugouPlan, excluding: [], own: own, checked: Lyrics.checking(against: own)) { source, _ in
             if source == .kugou { return cleanKuGou }
             return await case3Cancelled.stall(source)
         }
@@ -230,7 +228,7 @@ import Testing
         // Case 4: with only line-synced providers planned, clean synced LRCLIB cancels slow NetEase
         let case4Cancelled = CancelledSources()
         let linePlan = YTMusic.WaveTwoPlan(kugou: false, lrclib: true, lrcRed: false, netease: true)
-        let case4 = try await YTMusic.runWaveTwo(for: track, plan: linePlan, excluding: [], own: nil) { source, _ in
+        let case4 = try await YTMusic.runWaveTwo(for: track, plan: linePlan, excluding: [], own: nil, checked: Lyrics.checking(against: nil)) { source, _ in
             if source == .lrclib { return cleanLRCLIB }
             return await case4Cancelled.stall(source)
         }
@@ -240,7 +238,7 @@ import Testing
         // Case 5: fast clean NetEase must never cancel still-pending LRCLIB
         let cleanNetEase = Lyrics(lines: sharedLines, starts: [1, 2, 3], source: NetEase.source)
         let case5Cancelled = CancelledSources()
-        let case5 = try await YTMusic.runWaveTwo(for: track, plan: linePlan, excluding: [], own: nil) { source, _ in
+        let case5 = try await YTMusic.runWaveTwo(for: track, plan: linePlan, excluding: [], own: nil, checked: Lyrics.checking(against: nil)) { source, _ in
             if source == .netease { return cleanNetEase }
             try? await Task.sleep(for: .milliseconds(25))
             if Task.isCancelled { case5Cancelled.mark(source) }
@@ -255,7 +253,7 @@ import Testing
         let donorLRCLIB = Lyrics(lines: uncensoredLines, starts: [1, 2, 3], source: LyricsSource.lrclib.credit)
         let case6Cancelled = CancelledSources()
         let donorPlan = YTMusic.WaveTwoPlan(kugou: true, lrclib: true, lrcRed: true, netease: false)
-        let case6 = try await YTMusic.runWaveTwo(for: track, plan: donorPlan, excluding: [], own: censoredOwn) { source, _ in
+        let case6 = try await YTMusic.runWaveTwo(for: track, plan: donorPlan, excluding: [], own: censoredOwn, checked: Lyrics.checking(against: censoredOwn)) { source, _ in
             switch source {
             case .lrcRed:
                 return censoredLrcRed

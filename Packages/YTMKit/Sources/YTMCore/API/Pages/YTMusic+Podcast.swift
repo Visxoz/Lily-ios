@@ -21,8 +21,7 @@ extension YTMusic {
         return page
     }
 
-    func podcastsPage(_ header: PageHeader, _ sorts: [LibraryList: LibrarySort], locale: ContentLocale? = nil) async throws -> Page {
-        let locale = locale ?? innerTube.currentLocale()
+    func podcastsPage(_ header: PageHeader, _ sorts: [LibraryList: LibrarySort], locale: ContentLocale) async throws -> Page {
         async let new = try? playlistFirstBatch(BuiltInPlaylist.newEpisodes, locale: locale)
         let shows = try await libraryCards(libraryShelf(.podcasts, sorts, locale: locale), all: true, locale: locale).filter { $0.id != BuiltInPlaylist.newEpisodes }
         let episodes = await new

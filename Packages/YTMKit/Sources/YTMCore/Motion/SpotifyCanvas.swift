@@ -224,7 +224,6 @@ actor SpotifyCanvas {
         }
     }
 
-    /// Reads the durable config file, migrating a valid legacy copy from Caches once if found
     @concurrent
     static func load(_ file: URL, legacyFile: URL? = nil) async -> Config? {
         MotionLookup.loadMigrating(from: file, legacyFile: legacyFile) { data in

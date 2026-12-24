@@ -14,8 +14,8 @@ import Testing
           "overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"up1",\#(uploadWatch)}}}}}},
           "flexColumns":[
             \#(column(#"{"text":"Paper Boats","navigationEndpoint":{"watchEndpoint":{"videoId":"up1"}}}"#)),
-            \#(column(#"{"text":"The Lanterns","navigationEndpoint":\#(browse("FEmusic_library_privately_owned_artist_detaila_po_x", "MUSIC_PAGE_TYPE_UNKNOWN"))}"#)),
-            \#(column(#"{"text":"Harbour Lights","navigationEndpoint":\#(browse("FEmusic_library_privately_owned_release_detailb_po_y", "MUSIC_PAGE_TYPE_ALBUM"))}"#))],
+            \#(column(#"{"text":"The Lanterns","navigationEndpoint":\#(browse(artistId, "MUSIC_PAGE_TYPE_UNKNOWN"))}"#)),
+            \#(column(#"{"text":"Harbour Lights","navigationEndpoint":\#(browse(releaseId, "MUSIC_PAGE_TYPE_ALBUM"))}"#))],
           "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"5:46"}]}}}],
           "playlistItemData":{"videoId":"up1"}}}
         """#
@@ -27,6 +27,7 @@ import Testing
     """#
 
     private let artistId = "FEmusic_library_privately_owned_artist_detaila_po_x"
+    private let releaseId = "FEmusic_library_privately_owned_release_detailb_po_y"
 
     /// Uploaded artists' list row, a count of songs where an artist's has subscribers
     private var artistRow: String {
@@ -76,7 +77,7 @@ import Testing
         #expect(track.id == "up1" && track.title == "Paper Boats" && track.duration == 346)
         #expect(track.isUpload && !track.isVideo, "an upload has no song version to swap in")
         #expect(track.artists == [ArtistRef(id: nil, name: "The Lanterns")], "an upload artist's page isn't an artist page")
-        #expect(track.album?.id == "FEmusic_library_privately_owned_release_detailb_po_y")
+        #expect(track.album?.id == releaseId)
         #expect(track.thumbnail?.hasPrefix("https://i9.ytimg.com/vi_locker/up1/") == true)
         guard case .tracks(let next, _, let fetched, _)? = page.more else { throw Unexpected() }
         #expect(next == "NEXT" && fetched == 1)
@@ -92,8 +93,8 @@ import Testing
     @Test func readsUploadedAlbumsWithTheGridsToken() throws {
         let tile = #"""
         {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Harbour Lights"}]},
-          "subtitle":{"runs":[{"text":"Album"},{"text":" • "},{"text":"The Lanterns","navigationEndpoint":\#(browse("FEmusic_library_privately_owned_artist_detaila_po_x", "MUSIC_PAGE_TYPE_UNKNOWN"))}]},
-          "navigationEndpoint":\#(browse("FEmusic_library_privately_owned_release_detailb_po_y", "MUSIC_PAGE_TYPE_ALBUM"))}}
+          "subtitle":{"runs":[{"text":"Album"},{"text":" • "},{"text":"The Lanterns","navigationEndpoint":\#(browse(artistId, "MUSIC_PAGE_TYPE_UNKNOWN"))}]},
+          "navigationEndpoint":\#(browse(releaseId, "MUSIC_PAGE_TYPE_ALBUM"))}}
         """#
         let grid = #"{"gridRenderer":{"items":[\#(tile)],"continuations":[{"nextContinuationData":{"continuation":"MORE"}}]}}"#
         let wrapped = try json(uploadsTab(#"{"contents":[{"itemSectionRenderer":{"contents":[\#(grid)]}}]}"#))
@@ -101,7 +102,7 @@ import Testing
         let shelf = Renderers.uploadsShelf(in: try json(uploadsTab(#"{"contents":[\#(grid)]}"#)))
         #expect(Renderers.continuation(shelf) == "MORE")
         let card = try #require(Renderers.cards(LibraryList.items(shelf)).first)
-        #expect(card.kind == .album && card.route == .album("FEmusic_library_privately_owned_release_detailb_po_y"))
+        #expect(card.kind == .album && card.route == .album(releaseId))
         #expect(card.isUpload && card.subtitle.hasSuffix("The Lanterns"))
         #expect(!Card(kind: .album, id: "MPREb_x", title: "Elsewhere").isUpload)
     }
@@ -113,18 +114,18 @@ import Testing
           "flexColumns":[
             \#(column(#"{"text":"Low Tide","navigationEndpoint":{"watchEndpoint":{"videoId":"up2"}}}"#)),
             {"musicResponsiveListItemFlexColumnRenderer":{}},
-            \#(column(#"{"text":"Harbour Lights","navigationEndpoint":\#(browse("FEmusic_library_privately_owned_release_detailb_po_y", "MUSIC_PAGE_TYPE_ALBUM"))}"#))],
+            \#(column(#"{"text":"Harbour Lights","navigationEndpoint":\#(browse(releaseId, "MUSIC_PAGE_TYPE_ALBUM"))}"#))],
           "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"3:37"}]}}}],
           "playlistItemData":{"videoId":"up2"},"index":{"runs":[{"text":"1"}]}}}
         """#
         let response = try json(#"""
         {"header":{"musicDetailHeaderRenderer":{"title":{"runs":[{"text":"Harbour Lights"}]},
-          "subtitle":{"runs":[{"text":"Album"},{"text":" • "},{"text":"The Lanterns","navigationEndpoint":\#(browse("FEmusic_library_privately_owned_artist_detaila_po_x", "MUSIC_PAGE_TYPE_UNKNOWN"))},{"text":" • "},{"text":"2015"}]},
+          "subtitle":{"runs":[{"text":"Album"},{"text":" • "},{"text":"The Lanterns","navigationEndpoint":\#(browse(artistId, "MUSIC_PAGE_TYPE_UNKNOWN"))},{"text":" • "},{"text":"2015"}]},
           "secondSubtitle":{"runs":[{"text":"9 songs"},{"text":" • "},{"text":"40 minutes"}]},
           "menu":{"menuRenderer":{"topLevelButtons":[{"buttonRenderer":{"navigationEndpoint":{"watchPlaylistEndpoint":{"playlistId":"MLPRb_po_y"}}}}]}}}},
          "contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[\#(row)]}}]}}}}]}}}
         """#)
-        let album = try Renderers.album(response, id: "FEmusic_library_privately_owned_release_detailb_po_y")
+        let album = try Renderers.album(response, id: releaseId)
         #expect(album.trackCount == 9 && !album.needsPlaylist, "an upload's playlist is the account's alone, so none is asked for")
         let page = album.page
         #expect(page.header?.radioId == nil && page.header?.playlistId == "MLPRb_po_y")
@@ -139,7 +140,7 @@ import Testing
             track.uploadEntity = "t_po_\(n)"
             return track
         }
-        let ref = AlbumRef(id: "FEmusic_library_privately_owned_release_detailb_po_y", name: "Harbour Lights")
+        let ref = AlbumRef(id: releaseId, name: "Harbour Lights")
         let album = AlbumDetails(
             ref: ref, type: .album, artists: [], year: 2015, description: nil, cover: .missing, playlistId: nil,
             saved: nil, trackCount: 3, tracks: songs, versions: nil

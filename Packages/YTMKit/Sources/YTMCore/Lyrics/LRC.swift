@@ -116,12 +116,6 @@ enum LRC {
         }
         text += rest
         while let last = text.last, last.isWhitespace { text.removeLast() }
-        if text.first?.isWhitespace == true {
-            let trimmed = text.drop(while: \.isWhitespace)
-            let dropped = text.utf8.count - trimmed.utf8.count
-            text = String(trimmed)
-            for i in stamps.indices { stamps[i].at = max(0, stamps[i].at - dropped) }
-        }
         // Text before the first stamp is sung from the line's start.
         if let first = stamps.first, first.at > 0 { stamps.insert((0, lineStart), at: 0) }
         // One stamp can only time a zero-length word, so skip the copy for plain lines.
@@ -129,7 +123,6 @@ enum LRC {
         let utf8 = text.utf8
         let byteCount = utf8.count
         var cursor = utf8.startIndex
-        var offset = 0
         var words: [Lyrics.Word] = []
         words.reserveCapacity(stamps.count)
         for (i, stamp) in stamps.enumerated() {
@@ -138,17 +131,12 @@ enum LRC {
             let end = min(next.at, byteCount)
             // An end stamp, or one straight after another, times no text of its own.
             if start < end {
-                if start > offset {
-                    utf8.formIndex(&cursor, offsetBy: start - offset)
-                    offset = start
-                }
                 let startIndex = cursor
-                utf8.formIndex(&cursor, offsetBy: end - offset)
-                offset = end
+                utf8.formIndex(&cursor, offsetBy: end - start)
                 words.append(Lyrics.Word(text: String(text[startIndex..<cursor]), start: stamp.time, end: next.time))
             }
         }
-        // A lone stamp at the start times no word, so the line isn't taken for word-synced.
+        // Stamps all sharing one time give no word a length, so the line isn't taken for word-synced.
         return (text, words.allSatisfy { $0.end <= $0.start } ? [] : words)
     }
 }
