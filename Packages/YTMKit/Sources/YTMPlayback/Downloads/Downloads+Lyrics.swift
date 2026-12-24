@@ -1,5 +1,6 @@
 import Foundation
 import os
+import YTMAudio
 import YTMCore
 
 /// Downloaded lyrics, a JSON file per song, empty for none so it isn't asked again
@@ -87,12 +88,10 @@ import YTMCore
         activeLoads[loadID] = LoadChanges()
         let directory = directory
         var kept = await onQueue { () -> Set<String> in
-            let files = FileManager.default
-            var kept = Set<String>()
-            for url in (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-                if ids?.contains(url.lastPathComponent) != false { kept.insert(url.lastPathComponent) } else { try? files.removeItem(at: url) }
-            }
-            return kept
+            let names = directory.fileNames()
+            guard let ids else { return names }
+            for name in names.subtracting(ids) { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
+            return names.intersection(ids)
         }
         let changes = activeLoads.removeValue(forKey: loadID) ?? LoadChanges()
         // Delete any file that existed on disk if `remove` ran before `saved` knew about it
@@ -127,10 +126,11 @@ import YTMCore
         return directory.appending(path: id, directoryHint: .notDirectory)
     }
 
-    /// After queued writes, without holding a thread meanwhile
+    /// After queued writes, without holding a thread meanwhile. Someone waits, the launch's last song too, so not at the
+    /// queue's own low priority
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { done in
-            queue.async { done.resume(returning: work()) }
+            queue.async(qos: .userInitiated, flags: .enforceQoS) { done.resume(returning: work()) }
         }
     }
 }

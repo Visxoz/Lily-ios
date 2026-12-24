@@ -93,11 +93,13 @@ struct DownloadIndex: Codable, Sendable {
     }
     var collectionsSynced: Date?
     var smartRefreshed: Date?
+    /// Set as the file is written, tying the songs finished since to it
+    var batch: UUID?
     /// Bumped whenever `singles`, `collections` or `smart` changes, so `songs` edits skip deep equality
     var wantedGeneration: UInt64 = Self.nextGeneration()
 
     private enum CodingKeys: String, CodingKey {
-        case songs, singles, collections, smart, collectionsSynced, smartRefreshed
+        case songs, singles, collections, smart, collectionsSynced, smartRefreshed, batch
     }
 
     private static func nextGeneration() -> UInt64 {
@@ -131,6 +133,16 @@ struct DownloadIndex: Codable, Sendable {
         }
         return (wanted, seen, collected)
     }
+}
+
+/// Songs finished since the index was last written whole, saved alone as `downloads-recent.json` till the next whole save.
+struct RecentDownloads: Codable, Sendable {
+    /// Beyond these, writing them again each time costs more than the index afresh
+    static let limit = 200
+
+    /// The index's these belong with, any other index leaving them out
+    var batch = UUID()
+    var songs: [String: DownloadedSong] = [:]
 }
 
 struct DownloadedSong: Codable, Sendable {

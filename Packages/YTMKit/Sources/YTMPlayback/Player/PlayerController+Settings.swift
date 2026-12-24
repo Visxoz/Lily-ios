@@ -191,7 +191,10 @@ extension PlayerController {
             audio.equaliser = new.equaliser(on: output?.uid)
         }
         if old?.pauseAtZeroVolume != new.pauseAtZeroVolume { watchVolume(new.pauseAtZeroVolume) }
-        if old?.automix != new.automix { followAutomixModels() }
+        if old?.automix != new.automix {
+            followAutomixModels()
+            Task { await loadAutomix() }
+        }
         if old?.lossless != new.lossless {
             Monochrome.allow(new.lossless)
             // Lossless copies can't play with it off, so they free the play cache's share

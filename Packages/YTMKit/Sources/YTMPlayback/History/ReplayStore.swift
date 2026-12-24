@@ -19,6 +19,10 @@ import YTMCore
     @ObservationIgnored private let loader = LockedFileLoader()
     /// Bumped on clear or restore, so an awaiting write never saves stale data over it
     @ObservationIgnored private var replaceGeneration: UInt64 = 0
+    /// Listens since the last whole save, nil once something else changed, so the next is whole again
+    @ObservationIgnored private var recent: ReplayRecent?
+    /// Balances the few KB every save writes against megabytes every so many
+    static let recentLimit = 64
     /// Most recent month touched by a counted play, so same-month plays skip rollover checks
     @ObservationIgnored private var lastMonth: ReplayMonth?
 
@@ -35,10 +39,10 @@ import YTMCore
         } apply: { [weak self] saved in
             guard let self else { return }
             // Merging into none would lose time held only in month totals
-            guard !saved.isEmpty else { return }
-            var merged = saved
+            guard !saved.stats.isEmpty else { return }
+            var merged = saved.stats
             // Keeps plays and portraits recorded before the read
-            if !stats.isEmpty || stats.hasArtistThumbnails { merged.merge(stats) }
+            if !stats.isEmpty || stats.hasArtistThumbnails { merged.merge(stats) } else { recent = saved.recent }
             stats = merged
             isEmpty = merged.isEmpty
             lastMonth = nil
@@ -55,7 +59,9 @@ import YTMCore
         let month = ReplayMonth(startedAt, calendar: calendar)
         let checkRollover = plays > 0 && month != lastMonth
         let periodsBefore = checkRollover ? stats.periods(now: startedAt, calendar: calendar) : nil
-        guard stats.add(track, plays: plays, seconds: seconds, at: startedAt, calendar: calendar) else { return }
+        let listen = ReplayStats.Listen(track, plays: plays, seconds: seconds, at: startedAt, calendar: calendar)
+        guard stats.add(listen) else { return }
+        recent?.listens.append(listen)
         if plays > 0 { lastMonth = month }
         if isEmpty != stats.isEmpty { isEmpty = stats.isEmpty }
         revision += 1
@@ -74,6 +80,7 @@ import YTMCore
         guard !thumbnails.isEmpty else { return }
         let updates = stats.newArtistThumbnails(thumbnails)
         guard !updates.isEmpty, stats.applyArtistThumbnails(updates) else { return }
+        recent = nil
         guard !saving.isPending else { return }
         saving.schedule { [weak self] in self?.write() }
     }
@@ -96,6 +103,7 @@ import YTMCore
             lastMonth = nil
             revision += 1
             bulkRevision += 1
+            recent = nil
             saving.cancel()
             write()
             return true
@@ -115,19 +123,25 @@ import YTMCore
     }
 
     private func write() {
-        guard !loader.loaded else { return store.save(stats, to: .replay) }
+        guard !loader.loaded else { return save() }
         let generation = replaceGeneration
         Task { [weak self] in
             guard let self else { return }
             await load()
             guard replaceGeneration == generation else { return }
             if loader.loaded {
-                store.save(stats, to: .replay)
+                save()
             } else {
                 // Still locked, tried again later
                 saving.schedule { [weak self] in self?.write() }
             }
         }
+    }
+
+    private func save() {
+        let kept = recent.flatMap { $0.listens.count < Self.recentLimit ? $0 : nil } ?? ReplayRecent()
+        recent = kept
+        store.saveReplay(stats, recent: kept)
     }
 
     public func clear() {
@@ -144,13 +158,14 @@ import YTMCore
     /// A backup's in place of these, saved at once
     func restore(_ backup: ReplayStats) {
         replace(with: backup)
-        store.save(stats, to: .replay)
+        save()
     }
 
     /// Drops any read or write still to come, so neither brings the old stats back
     private func replace(with new: ReplayStats) {
         replaceGeneration &+= 1
         saving.cancel()
+        recent = nil
         loader.markLoaded()
         stats = new
         isEmpty = new.isEmpty
@@ -161,8 +176,15 @@ import YTMCore
 
     /// Nil while the file is locked, empty for none or one set aside
     @concurrent
-    private static func read(_ store: FileStore) async -> ReplayStats? {
+    private static func read(_ store: FileStore) async -> (stats: ReplayStats, recent: ReplayRecent?)? {
         // Set aside rather than saved over, it may hold years of plays
-        store.loadSettingAside(ReplayStats.self, from: .replay, or: ReplayStats())
+        guard var stats = store.loadSettingAside(ReplayStats.self, from: .replay, or: ReplayStats()) else { return nil }
+        guard let batch = stats.batch else { return (stats, nil) }
+        stats.batch = nil
+        guard var recent = store.loadUnlessLocked(ReplayRecent.self, from: .recentReplay, or: ReplayRecent()) else { return nil }
+        if recent.batch != batch { recent = ReplayRecent(batch: batch) }
+        for listen in recent.listens { stats.add(listen) }
+        store.adoptReplayBatch(batch)
+        return (stats, recent)
     }
 }

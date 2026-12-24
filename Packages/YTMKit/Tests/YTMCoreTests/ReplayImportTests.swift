@@ -110,7 +110,7 @@ struct ReplayImportTests {
 
     @Test func lilysOwnPlaysAreLeftOutOfHistoriesHoldingThem() {
         var stats = ReplayStats()
-        stats.add(Track(id: "x", title: "X"), plays: 1, seconds: 60, at: moment(2026, 11, 20), calendar: calendar)
+        stats.add(.init(Track(id: "x", title: "X"), plays: 1, seconds: 60, at: moment(2026, 11, 20), calendar: calendar))
         let entries = ["2026-11-10T12:00:00Z", "2026-11-25T12:00:00Z"].map { time in
             #"{"header": "YouTube Music", "title": "Watched Song", "titleUrl": "https://music.youtube.com/watch?v=abc", "subtitles": [{"name": "Band"}], "time": "\#(time)"}"#
         }

@@ -134,7 +134,7 @@ struct ReplayTests {
         let file = directory.appending(path: "replay.json")
         let path = file.path(percentEncoded: false)
         var old = ReplayStats()
-        old.add(song("a"), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent)
+        old.add(.init(song("a"), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent))
         let bytes = try JSONEncoder().encode(old)
         try bytes.write(to: file)
         // Unreadable as a locked file is, though the folder still takes a write over it
@@ -157,6 +157,139 @@ struct ReplayTests {
         #expect(["a", "b", "c"].allSatisfy { saved.months.first?.songs[$0] == ReplayStats.Tally(plays: 1, seconds: 60) })
     }
 
+    private func json(_ stats: ReplayStats) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(stats)
+    }
+
+    /// As the next launch reads it
+    private func reread(_ directory: URL) async throws -> Data {
+        let replay = ReplayStore(store: FileStore(directory: directory))
+        await replay.load()
+        return try json(replay.stats)
+    }
+
+    @Test func newListensAreSavedAloneAndReadBackOnce() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-replay-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (whole, recent) = (directory.appending(path: "replay.json"), directory.appending(path: "replay-recent.json"))
+        let store = FileStore(directory: directory)
+        // A month full of ties, where the song dropped for a new one must be the same after a relaunch
+        var full = ReplayStats()
+        for index in 0..<ReplayStats.songLimit {
+            full.add(.init(song("s\(index)"), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent))
+        }
+        store.save(full, to: .replay)
+        let replay = ReplayStore(store: store)
+        await replay.load()
+        replay.add(song("a"), plays: 1, seconds: 60, startedAt: .now)
+        replay.saveNow()
+        #expect(!store.exists(.recentReplay), "a file from before is first written again with a stamp")
+        let written = try Data(contentsOf: whole)
+
+        for (index, id) in ["b", "b", "c", "a"].enumerated() {
+            replay.add(song(id), plays: index == 1 ? 0 : 1, seconds: 45.6, startedAt: .now.addingTimeInterval(Double(index)))
+            replay.saveNow()
+            #expect(store.exists(.recentReplay))
+            #expect(try await reread(directory) == json(replay.stats))
+        }
+        let relaunchedStore = FileStore(directory: directory)
+        let relaunched = ReplayStore(store: relaunchedStore)
+        await relaunched.load()
+        relaunched.add(song("f"), plays: 1, seconds: 30, startedAt: .now)
+        relaunched.saveNow()
+        replay.add(song("f"), plays: 1, seconds: 30, startedAt: .now)
+        #expect(relaunchedStore.exists(.recentReplay))
+        #expect(try await reread(directory) == json(relaunched.stats))
+        #expect(try Data(contentsOf: whole) == written, "nor does a relaunch write it whole")
+
+        // As when quitting between writing the whole file and dropping the old list
+        let stale = try Data(contentsOf: recent)
+        for _ in 0..<ReplayStore.recentLimit { replay.add(song("d"), plays: 1, seconds: 10, startedAt: .now) }
+        replay.saveNow()
+        #expect(!store.exists(.recentReplay), "enough to write whole again")
+        try stale.write(to: recent)
+        #expect(try await reread(directory) == json(replay.stats))
+
+        // Locked, the list is waited for rather than left out
+        replay.add(song("e"), plays: 1, seconds: 10, startedAt: .now)
+        replay.saveNow()
+        #expect(store.exists(.recentReplay))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: recent.path(percentEncoded: false))
+        #expect(await ReplayStore(store: FileStore(directory: directory)).backup() == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: recent.path(percentEncoded: false))
+        #expect(try await reread(directory) == json(replay.stats))
+
+        let cleared = try Data(contentsOf: recent)
+        replay.clear()
+        #expect(!store.exists(.replay) && !store.exists(.recentReplay))
+        try cleared.write(to: recent)
+        #expect(try await reread(directory) == json(ReplayStats()), "never without the file it follows")
+    }
+
+    /// Only the whole file holds these, so a save of new listens alone would lose them
+    @Test(arguments: ["portrait", "import", "restore", "played before the read"])
+    func otherChangesAreSavedWhole(_ change: String) async throws {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-replay-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var store = FileStore(directory: directory)
+        var replay = ReplayStore(store: store)
+        await replay.load()
+        for id in ["a", "b"] {
+            replay.add(song(id), plays: 1, seconds: 60, startedAt: .now)
+            replay.saveNow()
+            // Waits for the save, which the next would otherwise overtake
+            #expect(store.exists(.replay))
+        }
+        #expect(store.exists(.recentReplay))
+        switch change {
+        case "portrait":
+            replay.storeArtistThumbnails(["UCx": "https://lh3.googleusercontent.com/x=w240-h240-p-l90-rj"])
+        case "import":
+            var history = ListeningHistory(source: .lastFM)
+            let importedAt = try #require(Calendar.autoupdatingCurrent.date(byAdding: .month, value: -1, to: .now))
+            history.append(title: "Imported", artist: "Band", album: "", at: importedAt)
+            #expect(await replay.add(history, songs: [:]) == true)
+        case "restore":
+            var backup = ReplayStats()
+            backup.add(.init(song("z"), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent))
+            replay.restore(backup)
+        default:
+            store = FileStore(directory: directory)
+            replay = ReplayStore(store: store)
+            replay.add(song("c"), plays: 1, seconds: 60, startedAt: .now)
+            await replay.load()
+        }
+        replay.saveNow()
+        #expect(store.exists(.replay))
+        #expect(try await reread(directory) == json(replay.stats))
+        replay.add(song("d"), plays: 1, seconds: 60, startedAt: .now)
+        replay.saveNow()
+        #expect(store.exists(.replay))
+        #expect(try await reread(directory) == json(replay.stats))
+    }
+
+    @Test func listensAreSavedWholeUntilTheirFileIsOnDisk() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-replay-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileStore(directory: directory)
+        let replay = ReplayStore(store: store)
+        await replay.load()
+        // A file where the folder should be fails the save
+        try Data().write(to: directory)
+        replay.add(song("a"), plays: 1, seconds: 60, startedAt: .now)
+        replay.saveNow()
+        #expect(!store.exists(.replay))
+        try FileManager.default.removeItem(at: directory)
+        for id in ["b", "c"] {
+            replay.add(song(id), plays: 1, seconds: 60, startedAt: .now)
+            replay.saveNow()
+            #expect(!store.exists(.recentReplay))
+            #expect(try await reread(directory) == json(replay.stats))
+        }
+    }
+
     @Test func bulkRevisionTracksBulkMutationsAndRolloverEviction() async throws {
         let calendar = Calendar.autoupdatingCurrent
         let emptyDir = URL.temporaryDirectory.appending(path: "ytm-bulk-empty-\(UUID().uuidString)")
@@ -170,7 +303,7 @@ struct ReplayTests {
         defer { try? FileManager.default.removeItem(at: seededDir) }
         let seededStore = FileStore(directory: seededDir)
         var initial = ReplayStats()
-        initial.add(song("seed"), plays: 1, seconds: 60, at: .now, calendar: calendar)
+        initial.add(.init(song("seed"), plays: 1, seconds: 60, at: .now, calendar: calendar))
         seededStore.save(initial, to: .replay)
         let replay = ReplayStore(store: seededStore)
         await replay.load()
@@ -224,7 +357,7 @@ struct ReplayTests {
         var full = ReplayStats()
         for offset in 1...ReplayStats.monthLimit {
             let date = try #require(calendar.date(byAdding: .month, value: -offset, to: .now))
-            full.add(song("m\(offset)"), plays: 1, seconds: 60, at: date, calendar: calendar)
+            full.add(.init(song("m\(offset)"), plays: 1, seconds: 60, at: date, calendar: calendar))
         }
         replay.restore(full)
         let revBefore = replay.revision
@@ -239,7 +372,7 @@ struct ReplayTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = FileStore(directory: dir)
         var initial = ReplayStats()
-        initial.add(Track(id: "seed", title: "Seed", artists: [ArtistRef(id: "UCx", name: "X")]), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent)
+        initial.add(.init(Track(id: "seed", title: "Seed", artists: [ArtistRef(id: "UCx", name: "X")]), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent))
         store.save(initial, to: .replay)
 
         // Portraits stored before disk load merge into the loaded stats

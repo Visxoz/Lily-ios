@@ -14,6 +14,8 @@ public enum StoreFile: String, Sendable {
     /// Player versions this build can't read, so broken base.js files aren't refetched
     case playerUnreadable = "player-unreadable"
     case downloads
+    /// Songs finished since `downloads.json` was written, tied to it by batch UUID
+    case recentDownloads = "downloads-recent"
     /// Library as it last loaded, for the account signed in.
     case library
     /// The account's library artists, a cache aged by the file's date
@@ -22,6 +24,8 @@ public enum StoreFile: String, Sendable {
     case lyrics
     /// In a settings backup only when ticked
     case replay
+    /// Listens since `replay.json` was last written whole, paired with it by batch UUID
+    case recentReplay = "replay-recent"
     /// For the account signed in
     case radar
     /// Where episodes were left and each show's speed
@@ -34,6 +38,8 @@ public enum StoreFile: String, Sendable {
     case versions
     /// Automix's analyses per file played
     case automix
+    /// Those used since `automix.json` was last written whole
+    case recentAutomix = "automix-recent"
     /// Playlists and saved albums kept on the phone for when signed out
     case locals
     /// WEB_REMIX's client version the daily check last found
@@ -43,8 +49,18 @@ public enum StoreFile: String, Sendable {
     /// the player's script and the session, so a backup holds neither code the app runs nor stream URLs
     var leftOutOfBackups: Bool {
         switch self {
-        case .files, .automix, .player, .playerUnreadable, .libraryArtists, .clientVersion, .session, .sessionState: true
+        case .files, .automix, .recentAutomix, .player, .playerUnreadable, .libraryArtists, .clientVersion, .session, .sessionState: true
         default: false
+        }
+    }
+
+    /// The small file of what's new since this one was written whole
+    fileprivate var recent: StoreFile? {
+        switch self {
+        case .history: .recentHistory
+        case .downloads: .recentDownloads
+        case .replay: .recentReplay
+        default: nil
         }
     }
 }
@@ -68,8 +84,8 @@ public final class FileStore: Sendable {
         var fullFailed = false
     }
 
-    /// Only a successful full save lets later plays write the shorter list.
-    private let historyBatch = Mutex<UUID?>(nil)
+    /// The batch each file was last written whole with, as only a successful full save lets later ones write the shorter list.
+    private let batches = Mutex<[StoreFile: UUID]>([:])
     private let session = Mutex(SessionState())
     /// Unreadable player versions cached per store, populated and mutated under `queue`
     private let unreadablePlayers = Mutex<[String]?>(nil)
@@ -149,13 +165,49 @@ public final class FileStore: Sendable {
         let ticket = nextTicket(for: .history)
         queue.async {
             guard self.isLatest(ticket, for: .history) else { return }
-            let whole = self.historyBatch.withLock { $0 != history.batch }
+            let whole = self.batches.withLock { $0[.history] != history.batch }
             let part = PlayHistory.Saved(history, whole: whole)
             if whole {
-                if self.write(part, to: .history) != nil { self.replaceHistoryBatch(with: history.batch) }
+                if self.write(part, to: .history) != nil { self.replaceBatch(of: .history, with: history.batch) }
             } else if self.write(part, to: .recentHistory) == nil, self.write(history, to: .history) != nil {
                 // The plain file has no stamp, so a stale list can't hide this save.
-                self.replaceHistoryBatch(with: nil)
+                self.replaceBatch(of: .history, with: nil)
+            }
+        }
+    }
+
+    /// Only `recent` while the replay.json it follows is on disk, else all of `stats`, so the next save makes up for a failed one
+    package func saveReplay(_ stats: ReplayStats, recent: ReplayRecent) {
+        let ticket = nextTicket(for: .replay)
+        queue.async {
+            guard self.isLatest(ticket, for: .replay) else { return }
+            let fresh = recent.listens.isEmpty
+            if !fresh, self.batches.withLock({ $0[.replay] == recent.batch }), self.write(recent, to: .recentReplay) != nil { return }
+            var whole = stats
+            // Holding some of the batch's listens it gets no stamp, or a list left behind would count them twice
+            whole.batch = fresh ? recent.batch : nil
+            if self.write(whole, to: .replay) != nil { self.replaceBatch(of: .replay, with: whole.batch) }
+        }
+    }
+
+    /// The replay.json just read takes the next listens beside it, call it before any save that counts on that
+    package func adoptReplayBatch(_ batch: UUID) {
+        queue.async { self.batches.withLock { $0[.replay] = batch } }
+    }
+
+    /// `recent` alone while `whole`, stamped with `batch`, is on disk. Both files share a save ticket, so `recent` holds
+    /// every song since that stamp, and a failed write leaves the last pair as it was.
+    package func saveDownloads(
+        _ whole: some Encodable & Sendable, recent: some Encodable & Sendable, batch: UUID, droppingSetAside: Bool = false
+    ) {
+        let ticket = nextTicket(for: .downloads)
+        queue.async {
+            guard self.isLatest(ticket, for: .downloads) else { return }
+            if self.batches.withLock({ $0[.downloads] == batch }) {
+                _ = self.write(recent, to: .recentDownloads)
+            } else if let url = self.write(whole, to: .downloads) {
+                self.replaceBatch(of: .downloads, with: batch)
+                if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
             }
         }
     }
@@ -223,7 +275,7 @@ public final class FileStore: Sendable {
         let ticket = nextTicket(for: file)
         queue.async {
             guard self.isLatest(ticket, for: file), let url = self.write(value, to: file) else { return }
-            if file == .history { self.replaceHistoryBatch(with: nil) }
+            self.replaceBatch(of: file, with: nil)
             if file == .session { self.replaceSessionBatch(with: nil) }
             if let modifiedAt { url.touch(at: modifiedAt) }
             if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
@@ -243,9 +295,10 @@ public final class FileStore: Sendable {
         }
     }
 
-    private func replaceHistoryBatch(with batch: UUID?) {
-        historyBatch.withLock { $0 = batch }
-        unlink(url(.recentHistory).path(percentEncoded: false))
+    private func replaceBatch(of file: StoreFile, with batch: UUID?) {
+        guard let recent = file.recent else { return }
+        batches.withLock { $0[file] = batch }
+        unlink(url(recent).path(percentEncoded: false))
     }
 
     private func replaceSessionBatch(with batch: UUID?) {
@@ -268,7 +321,7 @@ public final class FileStore: Sendable {
         _ = nextTicket(for: file)
         let url = url(file)
         queue.async {
-            if file == .history { self.replaceHistoryBatch(with: nil) }
+            self.replaceBatch(of: file, with: nil)
             if file == .session { self.replaceSessionBatch(with: nil) }
             if file == .playerUnreadable { self.unreadablePlayers.withLock { $0 = nil } }
             for url in [url, Self.aside(url)] { try? FileManager.default.removeItem(at: url) }

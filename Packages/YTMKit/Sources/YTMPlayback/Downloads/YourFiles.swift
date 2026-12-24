@@ -363,7 +363,8 @@ struct YourFile: Codable, Sendable {
         let files = saved.compactMapValues(\.value)
         let whole = files.count == saved.count && !status.setAside
         if whole { await audio.removeAll(except: Set(files.keys)) }
-        return (files.filter { audio.file(for: $0.key).exists }, whole)
+        let names = audio.directory.fileNames()
+        return (files.filter { names.contains($0.key) || audio.file(for: $0.key).exists }, whole)
     }
 }
 

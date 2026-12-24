@@ -6,7 +6,7 @@ public actor AudioDownloader {
     static let reserveBytes: Int64 = 500 << 20
     static let progressStep = 0.05
 
-    private let directory: URL
+    package nonisolated let directory: URL
     private let playCache: URL
     /// Made on first use, as it clears unfinished parts from the disk.
     private lazy var cache = AudioCache(.init(directory: directory, limit: .max))
@@ -117,5 +117,14 @@ public actor AudioDownloader {
         let free = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
         if let free, free < max(length, 0) + Self.reserveBytes { throw .storage }
+    }
+}
+
+extension URL {
+    /// The folder's own files in one listing, empty when it fails, so a missing name says nothing until its file is checked
+    package func fileNames() -> Set<String> {
+        var names = Set<String>()
+        AudioCache.visitFiles(in: self) { name, _ in names.insert(name) }
+        return names
     }
 }

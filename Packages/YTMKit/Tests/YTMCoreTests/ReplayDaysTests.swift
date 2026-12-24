@@ -14,7 +14,7 @@ struct ReplayDaysTests {
     }
 
     private func play(_ track: Track, _ stats: inout ReplayStats, times: Int = 1, seconds: Double = 60, at date: Date) {
-        for _ in 0..<times { stats.add(track, plays: 1, seconds: seconds, at: date, calendar: calendar) }
+        for _ in 0..<times { stats.add(.init(track, plays: 1, seconds: seconds, at: date, calendar: calendar)) }
     }
 
     private func days(_ from: Date, _ through: Date) throws -> ReplayPeriod {

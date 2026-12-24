@@ -202,7 +202,7 @@ enum BenchFixtures {
             for i in 0..<playsPerMonth {
                 let track = pool[rng.int(below: pool.count)]
                 let dayDate = calendar.date(byAdding: .day, value: i % 27, to: monthDate) ?? monthDate
-                stats.add(track, plays: 1, seconds: Double(150 + (i % 120)), at: dayDate, calendar: calendar)
+                stats.add(.init(track, plays: 1, seconds: Double(150 + (i % 120)), at: dayDate, calendar: calendar))
             }
         }
         let latest = calendar.date(byAdding: .day, value: 27, to: calendar.date(byAdding: .month, value: months - 1, to: start) ?? start) ?? start
@@ -212,7 +212,7 @@ enum BenchFixtures {
             let dayDate = calendar.date(byAdding: .day, value: offset, to: from) ?? from
             for _ in 0..<playsPerDay {
                 let track = pool[rng.int(below: recentPool)]
-                stats.add(track, plays: 1, seconds: 195, at: dayDate, calendar: calendar)
+                stats.add(.init(track, plays: 1, seconds: 195, at: dayDate, calendar: calendar))
             }
         }
         guard let range = ReplayDays(from: from, through: latest, calendar: calendar) else {

@@ -514,7 +514,7 @@ final class AudioCache {
     }
 
     /// Read names directly, creating a Foundation URL for each song dominates large cache scans
-    private static func visitFiles(in directory: URL, _ visit: (String, Int32) -> Void) {
+    static func visitFiles(in directory: URL, _ visit: (String, Int32) -> Void) {
         guard let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name),
               let dir = opendir(directory.path(percentEncoded: false)) else { return }
         defer { closedir(dir) }

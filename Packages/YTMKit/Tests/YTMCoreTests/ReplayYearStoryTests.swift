@@ -35,7 +35,7 @@ struct ReplayYearStoryTests {
     ) {
         let cal = overrideCalendar ?? calendar
         for _ in 0..<times {
-            stats.add(song, plays: 1, seconds: seconds, at: date, calendar: cal)
+            stats.add(.init(song, plays: 1, seconds: seconds, at: date, calendar: cal))
         }
     }
 

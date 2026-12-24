@@ -139,6 +139,31 @@ public struct ReplayStats: Codable, Sendable {
         }
     }
 
+    /// Filed by the phone's calendar as it was heard, so it goes in the same again whatever the time zone since
+    package struct Listen: Codable, Sendable {
+        let id: String
+        let song: Song
+        let tally: Tally
+        let date: Date
+        let month: ReplayMonth
+        let day: Int?
+        let hour: Int?
+        /// From `dayNumber`
+        let number: Int?
+
+        package init(_ track: Track, plays: Int, seconds: Double, at date: Date, calendar: Calendar) {
+            let parts = calendar.dateComponents([.year, .month, .day, .hour], from: date)
+            id = track.id
+            song = Song(track)
+            tally = Tally(plays: plays, seconds: Int(seconds.rounded()))
+            self.date = date
+            month = ReplayMonth(parts)
+            day = parts.day
+            hour = parts.hour
+            number = ReplayStats.dayNumber(year: parts.year, month: parts.month, day: parts.day, calendar: calendar)
+        }
+    }
+
     struct Ranked<Item> {
         var item: Item
         var tally = Tally()
@@ -162,6 +187,8 @@ public struct ReplayStats: Codable, Sendable {
     private(set) var since: Date?
     /// Spans already imported, so a file read again adds nothing
     var imports: [Imported] = []
+    /// Ties `replay-recent.json` to the file it follows, only ever set in the file
+    package var batch: UUID?
 
     package init() {}
 
@@ -238,16 +265,10 @@ public struct ReplayStats: Codable, Sendable {
 
     /// Zero `plays` adds time to one counted, false when nothing changed
     @discardableResult
-    package mutating func add(_ track: Track, plays: Int, seconds: Double, at date: Date, calendar: Calendar) -> Bool {
-        let parts = calendar.dateComponents([.year, .month, .day, .hour], from: date)
-        let song = Song(track)
-        let tally = Tally(plays: plays, seconds: Int(seconds.rounded()))
-        let changed = add(track.id, song, tally, in: ReplayMonth(parts), day: parts.day, hour: parts.hour)
-        guard changed else { return false }
-        since = min(since ?? date, date)
-        if let key = Self.dayNumber(year: parts.year, month: parts.month, day: parts.day, calendar: calendar) {
-            addDay(tally, songs: [track.id: tally], on: key) { _ in song }
-        }
+    package mutating func add(_ listen: Listen) -> Bool {
+        guard add(listen.id, listen.song, listen.tally, in: listen.month, day: listen.day, hour: listen.hour) else { return false }
+        since = min(since ?? listen.date, listen.date)
+        if let number = listen.number { addDay(listen.tally, songs: [listen.id: listen.tally], on: number) { _ in listen.song } }
         return true
     }
 
@@ -562,9 +583,9 @@ public struct ReplayStats: Codable, Sendable {
         guard tally.plays > 0 || months[index].songs[id] != nil else { return true }
         months[index].songs[id, default: Tally()] += tally
         tracks[id] = song
-        // Spares the new song, or a full month never takes one
+        // Spares the new song, or a full month never takes one, ties by ID so listens read back drop the same one
         if months[index].songs.count > Self.songLimit,
-           let least = months[index].songs.lazy.filter({ $0.key != id }).min(by: { $0.value < $1.value }) {
+           let least = months[index].songs.lazy.filter({ $0.key != id }).min(by: { $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value }) {
             months[index].songs[least.key] = nil
             forgetIfUnheld(least.key)
         }
@@ -668,8 +689,19 @@ extension ReplayStats {
         daily = try file.decodeIfPresent([Day].self, forKey: .daily) ?? []
         let oldest = file.contains(.imports) ? nil : months.last.flatMap { Calendar.autoupdatingCurrent.date(from: DateComponents(year: $0.key.year, month: $0.key.month)) }
         since = try file.decodeIfPresent(Date.self, forKey: .since) ?? oldest
+        batch = try? file.decodeIfPresent(UUID.self, forKey: .batch)
         let savedThumbnails = try file.decodeIfPresent([String: String].self, forKey: .artistThumbnails) ?? [:]
         _ = storeArtistThumbnails(savedThumbnails)
+    }
+}
+
+/// Listens since replay.json was last written whole, counted only beside the one of the same batch
+package struct ReplayRecent: Codable, Sendable {
+    package let batch: UUID
+    package var listens: [ReplayStats.Listen] = []
+
+    package init(batch: UUID = UUID()) {
+        self.batch = batch
     }
 }
 

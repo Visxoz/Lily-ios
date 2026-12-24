@@ -38,12 +38,72 @@ struct AutomixMemoryTests {
         #expect(store.load(AutomixMemory.self, from: .automix) != nil)
         let path = directory.appending(path: "automix.json").path(percentEncoded: false)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
-        let rig = await started(Rig(store: store))
+        let rig = Rig(store: store)
+        rig.settings.value.automix = true
+        _ = await started(rig)
         #expect(rig.player.automix == nil, "still locked")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
         await rig.player.loadAutomix()
         let kept = rig.player.automix?.analyses(for: "song-251", bytes: 100)
         #expect(kept != nil)
+    }
+
+    @MainActor @Test func isReadOnlyOnceAutomixIsOn() async throws {
+        let rig = Rig()
+        var memory = AutomixMemory()
+        _ = memory.keep(AutomixAnalyses(), for: "song-251", bytes: 100)
+        rig.store.save(memory, to: .automix)
+        _ = await started(rig)
+        // As the app does each time it opens
+        await rig.player.loadAutomix()
+        #expect(rig.player.automix == nil)
+        rig.settings.value.automix = true
+        rig.player.apply(rig.settings.value)
+        try await waitFor { rig.player.automix != nil }
+        let kept = rig.player.automix?.analyses(for: "song-251", bytes: 100)
+        #expect(kept != nil)
+
+        let again = Rig(store: rig.store)
+        again.settings.value.automix = true
+        async let opening: Void = again.player.loadAutomix()
+        await again.player.start()
+        #expect(again.player.automix != nil, "there before anything resumes on opening")
+        await opening
+    }
+
+    @MainActor @Test func newSongsAreSavedAloneUntilThereAreMany() async throws {
+        let rig = Rig()
+        let start = Date.now - 1_000
+        var memory = AutomixMemory()
+        _ = memory.keep(AutomixAnalyses(), for: "old", bytes: 100, now: start)
+        rig.store.save(memory, to: .automix)
+        rig.settings.value.automix = true
+        _ = await started(rig)
+        func reread() async throws -> AutomixMemory { try #require(await PlayerController.readAutomix(rig.store)) }
+
+        let written = rig.store.modifiedAt(.automix)
+        var tail = AutomixAnalyses()
+        tail.tail = .init(end: 96_000, analysis: Automix.Meter(rate: 48_000, frames: 0).analysis(frames: 0, seed: nil, voice: .unsung, tone: nil))
+        rig.player.keepAnalyses(AutomixAnalyses(), for: "new", bytes: 100)
+        rig.player.keepAnalyses(tail, for: "old", bytes: 100)
+        rig.player.saveAutomix()
+        #expect(rig.store.modifiedAt(.automix) == written)
+        var saved = try await reread()
+        let (new, old) = (saved.analyses(for: "new", bytes: 100), saved.analyses(for: "old", bytes: 100))
+        #expect(new != nil)
+        #expect(old?.tail == tail.tail, "the later one of the two files")
+
+        let stale = try #require(rig.store.load(AutomixMemory.self, from: .recentAutomix))
+        for index in 0..<AutomixMemory.recentLimit { rig.player.keepAnalyses(tail, for: "song-\(index)", bytes: 100) }
+        rig.player.keepAnalyses(tail, for: "new", bytes: 100)
+        rig.player.saveAutomix()
+        #expect(rig.store.modifiedAt(.automix) != written)
+        // Left from before the whole file, so it takes nothing back
+        rig.store.save(stale, to: .recentAutomix)
+        saved = try await reread()
+        let (merged, folded) = (saved.analyses(for: "new", bytes: 100), saved.analyses(for: "song-0", bytes: 100))
+        #expect(merged?.tail == tail.tail)
+        #expect(folded != nil)
     }
 
     @Test func mergesPartialWindowsInsteadOfOverwriting() throws {

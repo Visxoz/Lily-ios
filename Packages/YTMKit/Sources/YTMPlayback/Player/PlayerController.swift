@@ -100,10 +100,9 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var lyricsPicksLoaded = false
     /// Coalesces rapid timing step taps into one `lyrics.json` write
     @ObservationIgnored let lyricsPicksSaving = Debounce()
-    /// Nil until `start` reads them, and while their file is locked
+    /// Nil until read with Automix on, and while their file is locked
     @ObservationIgnored var automix: AutomixMemory?
-    /// So launch and a return to the app never decode it twice
-    @ObservationIgnored var automixReading = false
+    @ObservationIgnored let automixLoader = LockedFileLoader()
     /// A cache, so a minute batches skipped songs into one write, and leaving the app flushes it
     @ObservationIgnored let automixSaving = Debounce(after: .seconds(60))
     /// Split into position and listened revisions so long songs and speed changes never redraw podcast rows
@@ -446,7 +445,6 @@ public struct MotionClip: Sendable {
         let (history, store, replay) = (history, store, replay)
         async let session = SessionSnapshot.load(from: store)
         async let picks = Self.readLyricsPicks(store)
-        async let automixRead: Void = loadAutomix()
         async let episodesRead = Self.readEpisodes(store)
         async let segmentsRead: Void = loadSegments()
         async let versionsRead: Void = loadVersionPicks()
@@ -456,6 +454,7 @@ public struct MotionClip: Sendable {
         // Megabytes nothing at launch waits on
         Task { await replay.load() }
         await settings.load()
+        let automixRead = Task { await loadAutomix() }
         // After the settings, which say what network downloads may use.
         await downloads.load()
         await historyRead
@@ -470,7 +469,6 @@ public struct MotionClip: Sendable {
             lyricsPicks = read
             lyricsPicksLoaded = true
         }
-        await automixRead
         if let read = await episodesRead {
             restoreEpisodes(read)
         }
@@ -485,6 +483,8 @@ public struct MotionClip: Sendable {
             await downloadsAfter()
             self?.downloads.release()
         }
+        // After the song shows, as only one played needs it
+        await automixRead.value
     }
 
     // MARK: The tick

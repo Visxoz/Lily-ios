@@ -14,7 +14,7 @@ struct ReplayStatsTests {
     }
 
     private func play(_ track: Track, _ stats: inout ReplayStats, times: Int = 1, seconds: Double = 0, in date: Date) {
-        for _ in 0..<times { stats.add(track, plays: 1, seconds: seconds, at: date, calendar: calendar) }
+        for _ in 0..<times { stats.add(.init(track, plays: 1, seconds: seconds, at: date, calendar: calendar)) }
     }
 
     @Test func ranksByPlaysThenTime() {
@@ -40,12 +40,12 @@ struct ReplayStatsTests {
 
     @Test func timeOnlyJoinsAPlayAlreadyCounted() {
         var stats = ReplayStats()
-        let early = stats.add(song("a"), plays: 0, seconds: 30, at: day(2026, 11), calendar: calendar)
+        let early = stats.add(.init(song("a"), plays: 0, seconds: 30, at: day(2026, 11), calendar: calendar))
         #expect(!early && stats.isEmpty)
         play(song("a"), &stats, seconds: 20, in: day(2026, 11))
         #expect(stats.summary(of: .allTime, top: 5).minutes == 1, "never none once anything was heard")
-        let more = stats.add(song("a"), plays: 0, seconds: 70, at: day(2026, 11), calendar: calendar)
-        let tiny = stats.add(song("a"), plays: 0, seconds: 0.2, at: day(2026, 11), calendar: calendar)
+        let more = stats.add(.init(song("a"), plays: 0, seconds: 70, at: day(2026, 11), calendar: calendar))
+        let tiny = stats.add(.init(song("a"), plays: 0, seconds: 0.2, at: day(2026, 11), calendar: calendar))
         #expect(more)
         #expect(!tiny, "nothing to add")
         #expect(stats.summary(of: .allTime, top: 5).minutes == 2, "90 s to the nearest minute")
@@ -119,7 +119,7 @@ struct ReplayStatsTests {
         let summary = full.summary(of: .allTime, top: 5)
         #expect(summary.plays == 2 * ReplayStats.songLimit + 1, "a dropped song's plays stay in the month's total")
         #expect(summary.minutes == ReplayStats.songLimit * (ReplayStats.songLimit + 1) / 60)
-        full.add(song("s0"), plays: 0, seconds: 60, at: now, calendar: calendar)
+        full.add(.init(song("s0"), plays: 0, seconds: 60, at: now, calendar: calendar))
         #expect(full.summary(of: .allTime, top: 5).minutes == summary.minutes + 1, "and so does its time")
     }
 
@@ -153,7 +153,7 @@ struct ReplayStatsTests {
     @Test func keepsTimeByDayAndHour() throws {
         var stats = ReplayStats()
         play(song("a"), &stats, seconds: 600, in: moment(2026, 11, 3, 21))
-        stats.add(song("a"), plays: 0, seconds: 60, at: moment(2026, 11, 3, 21), calendar: calendar)
+        stats.add(.init(song("a"), plays: 0, seconds: 60, at: moment(2026, 11, 3, 21), calendar: calendar))
         play(song("b"), &stats, seconds: 120, in: moment(2026, 11, 1, 0))
         play(song("c"), &stats, seconds: 6000, in: moment(2026, 10, 3, 21))
         #expect(stats.minutesByDay(of: ReplayMonth(year: 2026, month: 11)) == [2, 0, 11])
@@ -265,7 +265,7 @@ struct ReplayStatsTests {
         hebrew.timeZone = .gmt
         var lunar = ReplayStats()
         for date in [moment(2026, 9, 1), moment(2026, 9, 20)] {
-            lunar.add(song("a", by: [x]), plays: 1, seconds: 0, at: date, calendar: hebrew)
+            lunar.add(.init(song("a", by: [x]), plays: 1, seconds: 0, at: date, calendar: hebrew))
         }
         #expect(lunar.months.count == 2, "the dates fall in two Hebrew months")
         #expect(lunar.topArtistRun(now: moment(2026, 9, 25), calendar: hebrew)?.months == 2, "months in a row by the calendar")
@@ -296,7 +296,7 @@ struct ReplayStatsTests {
         play(song("a"), &week, seconds: 1740, in: moment(2026, 10, 30))
         play(song("a"), &week, seconds: 600, in: moment(2026, 11, 3))
         #expect(week.change(of: november, now: moment(2026, 11, 8), calendar: calendar) == nil, "29 minutes the week before")
-        week.add(song("a"), plays: 0, seconds: 60, at: moment(2026, 10, 30), calendar: calendar)
+        week.add(.init(song("a"), plays: 0, seconds: 60, at: moment(2026, 10, 30), calendar: calendar))
         #expect(week.change(of: november, now: moment(2026, 11, 7), calendar: calendar) == nil, "under a week")
         #expect(week.change(of: november, now: moment(2026, 11, 8), calendar: calendar)?.days == 7)
         // As in the month days began to be kept

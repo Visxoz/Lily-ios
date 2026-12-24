@@ -15,6 +15,10 @@ import YTMCore
     @ObservationIgnored private var indexStorage = DownloadIndex()
     /// Replacing the index can orphan songs, finishing a wanted download cannot
     @ObservationIgnored private var needsPruning = false
+    /// Begun afresh by any other change to the index, which only a whole save keeps
+    @ObservationIgnored private var recent = RecentDownloads()
+    /// The file may hold songs the index on disk lacks, even once `recent` begins afresh
+    @ObservationIgnored private var savedApart = false
     @ObservationIgnored private var listing: DownloadListing?
     @ObservationIgnored private var progressStorage: [String: DownloadProgress] = [:]
     @ObservationIgnored private var failedStorage: [String: String] = [:]
@@ -28,6 +32,7 @@ import YTMCore
         set {
             let old = indexStorage
             indexStorage = newValue
+            recent = RecentDownloads()
             needsPruning = true
             listing = nil
             revision += 1
@@ -161,8 +166,7 @@ import YTMCore
     @ObservationIgnored private(set) var indexHeld = false
     /// The index and the user's files were read whole, so kept lyrics and artwork no song names may be swept
     @ObservationIgnored private var sweeps = false
-    /// Finished songs save the index at most every 10 s, as it holds every song and a big download
-    /// would otherwise rewrite it once a song.
+    /// Finished songs are saved at most every 10 s, rather than once a song
     @ObservationIgnored private let indexSaving = Debounce(after: .seconds(10))
 
     @ObservationIgnored let music: any MusicService
@@ -465,11 +469,12 @@ import YTMCore
         resume()
     }
 
-    private func adopt(_ saved: (index: DownloadIndex, whole: Bool)) {
+    private func adopt(_ saved: (index: DownloadIndex, joined: Bool, whole: Bool)) {
         indexHeld = false
         indexRead = true
         indexWhole = saved.whole
         index = saved.index
+        if saved.joined { saveRecentSoon() }
         songSlots.notifyAll()
         collectionArtworkDue = Set(indexStorage.collections.compactMap(\.thumbnail))
         // Clears files left by downloads cut short, but not beside a set-aside index, whose songs are still on the phone
@@ -668,7 +673,7 @@ import YTMCore
             if outcome.adopted, wantedIDs.contains(track.id), let art = track.thumbnail {
                 collectionArtworkDue.insert(art)
             }
-            if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveNow() } }
+            saveRecentSoon()
             // Kept with the download, so it skips offline too
             lyrics.player?.fetchSegments(for: track)
         case .failure(AudioFailure.storage):
@@ -693,8 +698,9 @@ import YTMCore
         if active.isEmpty { saveIfPending() }
     }
 
-    private func recordDownloadedSong(_ song: DownloadedSong, for id: String) {
+    func recordDownloadedSong(_ song: DownloadedSong, for id: String) {
         let replaced = indexStorage.songs.updateValue(song, forKey: id) != nil
+        recent.songs[id] = song
         if replaced || listing?.record(song) == false { listing = nil }
         if !wantedIDs.contains(id) { needsPruning = true }
         revision += 1
@@ -736,14 +742,34 @@ import YTMCore
     }
 
     func saveNow(droppingSetAside: Bool = false) {
-        indexSaving.cancel()
-        guard !indexHeld else { return }
-        store.save(indexStorage, to: .downloads, droppingSetAside: droppingSetAside)
+        recent = RecentDownloads()
+        savedApart = false
+        save(droppingSetAside: droppingSetAside)
     }
 
-    /// As downloads stop and the app leaves the screen.
+    private func saveRecentSoon() {
+        if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveRecent() } }
+    }
+
+    /// Only the songs finished since the last whole save, as the index holds every song
+    func saveRecent() {
+        guard recent.songs.count <= RecentDownloads.limit else { return saveNow() }
+        savedApart = true
+        save()
+    }
+
+    private func save(droppingSetAside: Bool = false) {
+        indexSaving.cancel()
+        guard !indexHeld else { return }
+        var whole = indexStorage
+        whole.batch = recent.batch
+        store.saveDownloads(whole, recent: recent, batch: recent.batch, droppingSetAside: droppingSetAside)
+    }
+
+    /// As downloads stop and the app leaves the screen. Whole, as versions before `downloads-recent.json` read
+    /// the index alone and would delete the audio of songs it lacks.
     func saveIfPending() {
-        indexSaving.flush { saveNow() }
+        if indexSaving.isPending || savedApart { saveNow() }
     }
 
     nonisolated static func isNetwork(_ error: any Error) -> Bool {
@@ -887,14 +913,26 @@ import YTMCore
     }
 
     /// Off the main actor, as the index may be large, out of backups, so songs whose files are gone are dropped.
-    /// Nil while locked, and not whole beside a set-aside copy, whose songs' audio must stay.
+    /// Nil while locked, and not whole beside a set-aside copy or an undecodable recent list, whose songs' audio must stay.
     @concurrent
-    private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (index: DownloadIndex, whole: Bool)? {
+    private static func read(
+        _ store: FileStore, _ audio: AudioDownloader
+    ) async -> (index: DownloadIndex, joined: Bool, whole: Bool)? {
         store.downloads.keepOutOfBackups()
         // None yet is a good read, as a phone with the user's files alone has none
         guard let status = store.readStatus(DownloadIndex.self, from: .downloads, settingAside: true) else { return nil }
         var index = status.value ?? DownloadIndex()
-        index.songs = index.songs.filter { audio.file(for: $0.value.key).exists }
-        return (index, !status.setAside)
+        var (joined, whole) = (false, !status.setAside)
+        if let batch = index.batch {
+            guard let saved = store.readStatus(RecentDownloads.self, from: .recentDownloads) else { return nil }
+            if saved.exists, saved.value == nil { whole = false }
+            if let value = saved.value, value.batch == batch {
+                joined = true
+                index.songs.merge(value.songs) { $1 }
+            }
+        }
+        let names = audio.directory.fileNames()
+        index.songs = index.songs.filter { names.contains($0.value.key) || audio.file(for: $0.value.key).exists }
+        return (index, joined, whole)
     }
 }
