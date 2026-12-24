@@ -190,9 +190,7 @@ final class SoundUnit: AUAudioUnit {
                 // Upstream may hand back its own memory, the filters can't write there
                 guard pulled.count == 2, let l = pulled[0].mData, let r = pulled[1].mData,
                       pulled[0].mDataByteSize >= bytes, pulled[1].mDataByteSize >= bytes else { return kAudio_ParamError }
-                if l != left || r != right {
-                    SoundUnit.copyInput(l, r, to: left, right, frames: frames)
-                }
+                SoundUnit.copyInput(l, r, to: left, right, frames: frames)
             }
             out[0] = leftBuffer
             out[1] = rightBuffer

@@ -15,8 +15,8 @@ protocol PacketSource: AnyObject {
     func parse(_ bytes: UnsafeRawBufferPointer) throws
     /// How many bytes the parser can pass over in a finished file
     func skipPayload(upTo limit: Int64) -> Int64
-    /// A source that lists packets from `point` on, given the bytes from its offset. Its padding is never known,
-    /// so only this one, fed from the file's start, ever gives the length.
+    /// A source that lists packets from `point` on, given the bytes from its offset. Rounding in
+    /// `point`'s time can leave its length (WebM) or padding (MP4) slightly off, even read to the file's end.
     func resumed(at point: SeekPoint) -> any PacketSource
 }
 
@@ -42,7 +42,7 @@ extension Array where Element == SeekPoint {
 struct SourceFormat {
     var description: AudioStreamBasicDescription
     /// Only ALAC's decoder needs one
-    var cookie: Data? = nil
+    var cookie: Data?
     /// Codec frames before the music: Opus's pre-skip or AAC's priming.
     var leadingFrames: Int64
     /// The container's stated length in seconds, until the true one is known.
@@ -127,7 +127,7 @@ struct PacketIndex {
     subscript(index: Int) -> Entry { entries[index] }
 
     mutating func reserveCapacity(_ minimumCapacity: Int) {
-        entries.reserveCapacity(min(max(minimumCapacity, 0), Self.capacity))
+        entries.reserveCapacity(minimumCapacity)
     }
 
     mutating func append(offset: Int64, size: Int, frames: Int) throws {
@@ -232,16 +232,8 @@ struct PacketIndex {
         guard offsetsOrdered else {
             return entries.firstIndex { $0.offset == offset }
         }
-        var (low, high) = (0, entries.count)
-        while low < high {
-            let mid = (low + high) >> 1
-            if entries[mid].offset < offset {
-                low = mid + 1
-            } else {
-                high = mid
-            }
-        }
-        return low < entries.count && entries[low].offset == offset ? low : nil
+        let i = entries.partitioningIndex { $0.offset >= offset }
+        return i < entries.count && entries[i].offset == offset ? i : nil
     }
 }
 

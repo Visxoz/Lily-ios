@@ -20,14 +20,6 @@ final class BeatMel {
         let setup: FFTSetup
     }
 
-    /// Immutable mel filterbank kept in contiguous raw buffers so hot frames avoid array bounds checks
-    private struct FilterBank: @unchecked Sendable {
-        let bins: UnsafePointer<Int>
-        let counts: UnsafePointer<Int>
-        let offsets: UnsafePointer<Int>
-        let weights: UnsafePointer<Float>
-    }
-
     /// Immutable Hann window kept in a raw buffer for direct vDSP reads
     private struct SharedWindow: @unchecked Sendable {
         let base: UnsafePointer<Float>
@@ -115,31 +107,15 @@ final class BeatMel {
         let bands = Self.bands
         let total = Self.windowFrames * bands
         let maxKeptCapacity = total + total / 4
-        if first == 0, mel.capacity <= maxKeptCapacity, mel.capacity >= total {
+        if first >= 0, mel.capacity >= total, mel.capacity <= maxKeptCapacity {
             var out = mel
             mel = []
+            out.removeFirst(min(first * bands, out.count))
             if out.count > total {
                 out.removeLast(out.count - total)
             } else if out.count < total {
                 out.append(contentsOf: repeatElement(0, count: total - out.count))
             }
-            return out
-        }
-        if first > 0, mel.count >= total, mel.capacity <= maxKeptCapacity {
-            let to = min(first + Self.windowFrames, frames)
-            var out = mel
-            mel = []
-            out.withUnsafeMutableBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
-                if first < to {
-                    let copyCount = (to - first) * bands
-                    base.update(from: base + first * bands, count: copyCount)
-                    if copyCount < total { vDSP_vclr(base + copyCount, 1, vDSP_Length(total - copyCount)) }
-                } else {
-                    vDSP_vclr(base, 1, vDSP_Length(total))
-                }
-            }
-            if out.count > total { out.removeLast(out.count - total) }
             return out
         }
         let out = window(from: first)
@@ -154,27 +130,11 @@ final class BeatMel {
         let total = Self.windowFrames * bands
         if first == 0, mel.count == total { return mel }
         let (from, to) = (max(first, 0), min(first + Self.windowFrames, frames))
-        return Array(unsafeUninitializedCapacity: total) { buffer, initializedCount in
-            guard let base = buffer.baseAddress else {
-                initializedCount = 0
-                return
-            }
-            if from < to {
-                let dstStart = (from - first) * bands
-                let copyCount = (to - from) * bands
-                if dstStart > 0 { vDSP_vclr(base, 1, vDSP_Length(dstStart)) }
-                mel.withUnsafeBufferPointer { src in
-                    if let srcBase = src.baseAddress {
-                        (base + dstStart).initialize(from: srcBase + from * bands, count: copyCount)
-                    }
-                }
-                let tail = total - (dstStart + copyCount)
-                if tail > 0 { vDSP_vclr(base + dstStart + copyCount, 1, vDSP_Length(tail)) }
-            } else {
-                vDSP_vclr(base, 1, vDSP_Length(total))
-            }
-            initializedCount = total
+        var out = [Float](repeating: 0, count: total)
+        if from < to {
+            out.replaceSubrange((from - first) * bands..<(to - first) * bands, with: mel[from * bands..<to * bands])
         }
+        return out
     }
 
     private func take(_ run: UnsafePointer<Float>, _ taken: Int) {
@@ -218,17 +178,7 @@ final class BeatMel {
         magnitudes[Self.half] = abs(nyquist)
         let f = Self.filters
         for band in 0..<Self.bands {
-            let c = f.counts[band]
-            let m = magnitudes + f.bins[band]
-            let w = f.weights + f.offsets[band]
-            var sum: Float = 0
-            // Narrow low-frequency bands cost more in C call overhead than an inline dot product
-            if c <= 8 {
-                for k in 0..<c { sum += m[k] * w[k] }
-            } else {
-                vDSP_dotpr(m, 1, w, 1, &sum, vDSP_Length(c))
-            }
-            banded[band] = sum
+            banded[band] = f.sum(band, over: magnitudes)
         }
         mel.append(contentsOf: UnsafeBufferPointer(start: banded, count: Self.bands))
     }
@@ -256,31 +206,13 @@ final class BeatMel {
         func hz(_ mel: Double) -> Double { mel < 15 ? mel * 200 / 3 : 1_000 * exp(logStep * (mel - 15)) }
         let (low, high) = (mel(30), mel(11_000))
         let points = (0...bands + 1).map { hz(low + (high - low) * Double($0) / Double(bands + 1)) }
-        var (bins, counts, offsets, weights) = ([Int](), [Int](), [Int](), [Float]())
-        for band in 0..<bands {
+        return FilterBank((0..<bands).map { band in
             let (left, centre, right) = (points[band], points[band + 1], points[band + 2])
-            let covered = (0...half).compactMap { bin -> (Int, Float)? in
+            return (0...half).compactMap { bin -> (Int, Float)? in
                 let f = rate / 2 * Double(bin) / Double(half)
                 let weight = max(0, min((f - left) / (centre - left), (right - f) / (right - centre)))
                 return weight > 0 ? (bin, Float(weight)) : nil
             }
-            bins.append(covered.first?.0 ?? 0)
-            counts.append(covered.count)
-            offsets.append(weights.count)
-            weights += covered.map(\.1)
-        }
-        let meta = UnsafeMutablePointer<Int>.allocate(capacity: 3 * bands)
-        let binsPtr = meta
-        let countsPtr = meta + bands
-        let offsetsPtr = meta + 2 * bands
-        binsPtr.initialize(from: bins, count: bands)
-        countsPtr.initialize(from: counts, count: bands)
-        offsetsPtr.initialize(from: offsets, count: bands)
-        let weightsPtr = UnsafeMutablePointer<Float>.allocate(capacity: max(weights.count, 1))
-        if !weights.isEmpty { weightsPtr.initialize(from: weights, count: weights.count) }
-        return FilterBank(
-            bins: UnsafePointer(binsPtr), counts: UnsafePointer(countsPtr),
-            offsets: UnsafePointer(offsetsPtr), weights: UnsafePointer(weightsPtr)
-        )
+        })
     }()
 }

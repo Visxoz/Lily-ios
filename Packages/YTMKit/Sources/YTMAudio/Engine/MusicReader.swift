@@ -92,7 +92,6 @@ struct MusicReader: MusicReadingSource {
         seconds: Double, ranges: [InstrumentActivityResult.Instrument: [CMTimeRange]], measuredVocals: Bool,
         phrases: [CMTimeRange], beats: [CMTime], bars: [CMTime], detail: MusicCues.Detail = .phrases, confidentOpening: Bool = false
     ) -> MusicReading? {
-        guard seconds.isFinite, seconds > 0 else { return nil }
         func span(_ range: CMTimeRange) -> Range<Double>? {
             guard range.isValid else { return nil }
             let start = range.start.seconds, end = range.end.seconds
@@ -106,7 +105,7 @@ struct MusicReader: MusicReadingSource {
         let vocals = vocalRanges.compactMap(span)
         // An instrumental still has a vocal activity trace. A missing analysis tells us nothing.
         guard !vocals.isEmpty || (vocalRanges.isEmpty && measuredVocals) else { return nil }
-        let starts = Set(phrases.compactMap(span).map(\.lowerBound)).sorted().dropFirst().filter { $0 > 0 }
+        let starts = Array(Set(phrases.compactMap(span).map(\.lowerBound)).sorted().dropFirst())
         guard let cues = MusicCues(
             seconds: seconds, vocals: vocals, bass: (ranges[.bass] ?? []).compactMap(span),
             drums: (ranges[.drum] ?? []).compactMap(span), phrases: starts, detail: detail, confidentOpening: confidentOpening

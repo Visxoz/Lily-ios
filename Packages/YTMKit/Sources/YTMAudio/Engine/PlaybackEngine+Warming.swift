@@ -44,10 +44,8 @@ extension PlaybackEngine {
             guard existing.loader.available <= StreamLoader.warmLength, track.loader.available > existing.loader.available else {
                 return
             }
-            Self.replace(&warmed, with: Warmed(item: track.item, loader: track.loader, task: task))
-        } else {
-            warmed = Warmed(item: track.item, loader: track.loader, task: task)
         }
+        Self.replace(&warmed, with: Warmed(item: track.item, loader: track.loader, task: task))
     }
 
     func takeWarmed(_ item: AudioItem) -> Warmed? {

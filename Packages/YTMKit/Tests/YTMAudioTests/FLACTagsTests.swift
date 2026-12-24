@@ -146,11 +146,7 @@ struct FLACTagsTests {
             for data in [whole, tagged] {
                 for length in 0..<data.count {
                     try data.prefix(length).write(to: url)
-                    do {
-                        _ = try FileTags(reading: url)
-                    } catch {
-                        #expect(error is AudioFailure, "cut at \(length)")
-                    }
+                    #expect(throws: AudioFailure.self, "cut at \(length)") { try FileTags(reading: url) }
                 }
             }
             for length in 0..<pictured.count {

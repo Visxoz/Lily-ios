@@ -11,13 +11,21 @@ final class AudioCache {
 
     /// Complete file names held in memory so cache misses need no directory scan or engine queue hop
     final class Index: Sendable {
-        private enum Names {
-            case uninitialised(removed: Set<String>)
-            case ready([String])
+        private struct Names {
+            /// Sorted, and nil until the folder is scanned
+            var entries: [String]?
+            /// Names gone before that scan, which mustn't bring them back
+            var removed: Set<String> = []
+
+            func find(_ name: String) -> (at: Int, held: Bool) {
+                guard let entries else { return (0, false) }
+                let at = entries.partitioningIndex { !$0.lexicographicallyPrecedes(name) }
+                return (at, at < entries.count && entries[at] == name)
+            }
         }
 
         let directory: URL
-        private let names = Mutex<Names>(.uninitialised(removed: []))
+        private let names = Mutex(Names())
 
         init(directory: URL) {
             self.directory = directory
@@ -29,93 +37,43 @@ final class AudioCache {
             if sorted.allSatisfy({ $0.utf8.allSatisfy { (32...126).contains($0) } }) {
                 sorted.sort()
             } else {
-                sorted.sort(by: Self.precedes)
+                // Order by whole characters like hasPrefix, so combining marks cannot split a run of matches
+                sorted.sort { $0.lexicographicallyPrecedes($1) }
             }
             names.withLock { names in
-                if case .uninitialised(let removed) = names, !removed.isEmpty {
-                    names = .ready(sorted.filter { !removed.contains($0) })
-                } else {
-                    names = .ready(sorted)
-                }
+                names.entries = sorted.filter { !names.removed.contains($0) }
+                names.removed = []
             }
-        }
-
-        // Order by whole characters like hasPrefix, so combining marks cannot split a run of matches
-        private static func precedes(_ lhs: String, _ rhs: String) -> Bool {
-            lhs.lexicographicallyPrecedes(rhs)
-        }
-
-        private static func lowerBound(_ key: String, in entries: [String]) -> Int {
-            var low = 0, high = entries.count
-            while low < high {
-                let mid = low + (high - low) / 2
-                if precedes(entries[mid], key) { low = mid + 1 } else { high = mid }
-            }
-            return low
         }
 
         func insert(_ name: String) {
             var name = name
             name.makeContiguousUTF8()
             names.withLock { names in
-                switch names {
-                case .uninitialised(var removed):
-                    names = .uninitialised(removed: [])
-                    removed.remove(name)
-                    names = .uninitialised(removed: removed)
-                case .ready(var entries):
-                    let at = Self.lowerBound(name, in: entries)
-                    guard at == entries.count || entries[at] != name else { return }
-                    names = .ready([])
-                    entries.insert(name, at: at)
-                    names = .ready(entries)
-                }
+                names.removed.remove(name)
+                let (at, held) = names.find(name)
+                if !held { names.entries?.insert(name, at: at) }
             }
         }
 
         func remove(_ name: String) {
             names.withLock { names in
-                switch names {
-                case .uninitialised(var removed):
-                    names = .uninitialised(removed: [])
-                    removed.insert(name)
-                    names = .uninitialised(removed: removed)
-                case .ready(var entries):
-                    let at = Self.lowerBound(name, in: entries)
-                    guard at < entries.count, entries[at] == name else { return }
-                    names = .ready([])
-                    entries.remove(at: at)
-                    names = .ready(entries)
+                guard names.entries != nil else {
+                    names.removed.insert(name)
+                    return
                 }
+                let (at, held) = names.find(name)
+                if held { names.entries?.remove(at: at) }
             }
         }
 
         func remove(_ dropped: Set<String>) {
-            guard !dropped.isEmpty else { return }
-            names.withLock { names in
-                switch names {
-                case .uninitialised(var removed):
-                    names = .uninitialised(removed: [])
-                    removed.formUnion(dropped)
-                    names = .uninitialised(removed: removed)
-                case .ready(var entries):
-                    names = .ready([])
-                    entries.removeAll(where: dropped.contains)
-                    names = .ready(entries)
-                }
-            }
+            for name in dropped { remove(name) }
         }
 
         func retain(_ kept: Set<String>) {
-            names.withLock { names in
-                switch names {
-                case .uninitialised:
-                    break
-                case .ready(var entries):
-                    names = .ready([])
-                    entries.removeAll { !kept.contains($0) }
-                    names = .ready(entries)
-                }
+            names.withLock { names -> Void in
+                names.entries?.removeAll { !kept.contains($0) }
             }
         }
 
@@ -123,9 +81,8 @@ final class AudioCache {
         func records(prefix: String) -> [Data]? {
             let prefix = AudioCache.safeName(prefix)
             guard let matches = names.withLock({ names -> [String]? in
-                guard case .ready(let entries) = names else { return nil }
-                let start = Self.lowerBound(prefix, in: entries)
-                return Array(entries[start...].prefix { $0.hasPrefix(prefix) })
+                guard let entries = names.entries else { return nil }
+                return Array(entries[names.find(prefix).at...].prefix { $0.hasPrefix(prefix) })
             }) else { return nil }
             var found: [Data] = []
             var missing: Set<String> = []
@@ -139,7 +96,7 @@ final class AudioCache {
                     missing.insert(name)
                 }
             }
-            if !missing.isEmpty { remove(missing) }
+            remove(missing)
             return found
         }
     }
@@ -175,23 +132,11 @@ final class AudioCache {
         limit = location.limit
         self.index = index ?? Index(directory: location.directory)
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)
-        var stale: [String] = []
-        Self.visitFiles(in: directory) { name, fd in
-            if name.hasSuffix(Self.partSuffix) {
-                stale.append(name)
-            } else {
-                var info = stat()
-                guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
-                entries[name] = Entry(size: info.st_size, mtime: info.st_mtimespec)
-                count(name, info.st_size)
-            }
-        }
-        for name in stale { _ = removeFile(at: directory.appending(path: name)) }
+        for part in rescan() { _ = removeFile(at: directory.appending(path: part)) }
         recordDirectoryAfterMutation()
         if limit < .max {
             evict()
         }
-        self.index.populate(Set(entries.keys))
     }
 
     static var defaultDirectory: URL {
@@ -260,18 +205,13 @@ final class AudioCache {
         }
         recordDirectoryAfterMutation()
         var info = stat()
+        let found = urlPath.withCString { lstat($0, &info) == 0 }
         // A lossless copy over its whole share plays on from its open descriptor but isn't kept
-        if Self.isLossless(name), limit < .max, urlPath.withCString({ lstat($0, &info) == 0 }), info.st_size > limit / 2 {
-            if removeFile(at: directory.appending(path: name)) {
-                dropEntry(name)
-                index.remove(name)
-            } else {
-                needsRescan = true
-            }
-            recordDirectoryAfterMutation()
+        if found, Self.isLossless(name), limit < .max, info.st_size > limit / 2 {
+            if !remove(name) { needsRescan = true }
             return false
         }
-        if urlPath.withCString({ lstat($0, &info) == 0 }) {
+        if found {
             if let previous = entries.updateValue(Entry(size: info.st_size, mtime: info.st_mtimespec), forKey: name) {
                 count(name, -previous.size)
             }
@@ -316,14 +256,15 @@ final class AudioCache {
         removeAll(except: [])
     }
 
-    func remove(_ key: String) {
+    @discardableResult
+    func remove(_ key: String) -> Bool {
         noteDirectoryBeforeMutation()
         let name = Self.safeName(key)
-        if removeFile(at: directory.appending(path: name)) {
-            dropEntry(name)
-            recordDirectoryAfterMutation()
-            index.remove(name)
-        }
+        guard removeFile(at: directory.appending(path: name)) else { return false }
+        dropEntry(name)
+        recordDirectoryAfterMutation()
+        index.remove(name)
+        return true
     }
 
     /// Parts under way are left to finish.
@@ -353,7 +294,7 @@ final class AudioCache {
         } else {
             recordDirectoryAfterMutation()
         }
-        index.retain(failed.isEmpty ? kept : kept.union(failed))
+        index.retain(kept.union(failed))
     }
 
     /// Lossless copies are of no use with Lossless off, while files being read stay readable until closed
@@ -391,23 +332,23 @@ final class AudioCache {
 
     /// Evicts least-recently-used entries from memory, rescanning disk only if external changes drifted the index.
     /// Lossless copies first keep to half the cap between them, so they never push out every YouTube copy
-    @discardableResult
-    private func evict(sparing kept: String? = nil) -> Set<String> {
-        guard limit < .max else { return [] }
+    private func evict(sparing kept: String? = nil) {
+        guard limit < .max else { return }
         if needsRescan {
             rescan()
         }
-        return trim(to: limit / 2, sparing: kept, losslessOnly: true).union(trim(to: limit, sparing: kept, losslessOnly: false))
+        trim(to: limit / 2, sparing: kept, losslessOnly: true)
+        trim(to: limit, sparing: kept, losslessOnly: false)
     }
 
-    private func trim(to budget: Int64, sparing kept: String?, losslessOnly: Bool) -> Set<String> {
+    private func trim(to budget: Int64, sparing kept: String?, losslessOnly: Bool) {
         func used() -> Int64 { losslessOnly ? losslessBytes : totalBytes }
         var bytes = used()
-        guard bytes > budget else { return [] }
+        guard bytes > budget else { return }
         if directoryChanged() {
             rescan()
             bytes = used()
-            guard bytes > budget else { return [] }
+            guard bytes > budget else { return }
         }
         var candidates: [(name: String, used: timespec)] = []
         candidates.reserveCapacity(entries.count)
@@ -438,22 +379,31 @@ final class AudioCache {
         }
         if hitMissing {
             rescan()
-            removed.formUnion(trim(to: budget, sparing: kept, losslessOnly: losslessOnly))
+            trim(to: budget, sparing: kept, losslessOnly: losslessOnly)
         }
-        return removed
     }
 
-    private func rescan() {
+    /// Returns the parts it skipped, left alone here as their downloads may be under way
+    @discardableResult
+    private func rescan() -> [String] {
         var scanned: [String: Entry] = [:]
+        var parts: [String] = []
         (totalBytes, losslessBytes) = (0, 0)
-        visitCompleteFiles { name, info in
-            scanned[name] = Entry(size: info.st_size, mtime: info.st_mtimespec)
-            count(name, info.st_size)
+        Self.visitFiles(in: directory) { name, fd in
+            if name.hasSuffix(Self.partSuffix) {
+                parts.append(name)
+            } else {
+                var info = stat()
+                guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
+                scanned[name] = Entry(size: info.st_size, mtime: info.st_mtimespec)
+                count(name, info.st_size)
+            }
         }
         entries = scanned
         needsRescan = false
         recordDirectoryAfterMutation()
         index.populate(Set(scanned.keys))
+        return parts
     }
 
     private func dropEntry(_ name: String) {
@@ -526,21 +476,12 @@ final class AudioCache {
             // Darwin packs variable-length records, including only the bytes needed for this name
             guard length > 0, nameOffset + length < Int(entry.pointee.d_reclen) else { continue }
             let bytes = UnsafeRawBufferPointer(start: UnsafeRawPointer(entry) + nameOffset, count: length)
-            guard let name = String(validating: bytes, as: UTF8.self), name != ".", name != ".." else { continue }
+            guard let name = String(validating: bytes, as: UTF8.self) else { continue }
             if type == DT_UNKNOWN {
                 var info = stat()
                 guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
             }
             visit(name, fd)
-        }
-    }
-
-    private func visitCompleteFiles(_ visit: (String, stat) -> Void) {
-        Self.visitFiles(in: directory) { name, fd in
-            var info = stat()
-            guard !name.hasSuffix(Self.partSuffix), fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
-                  info.st_mode & S_IFMT == S_IFREG else { return }
-            visit(name, info)
         }
     }
 

@@ -86,7 +86,7 @@ struct VocalActivity {
         if needsVocals, refined, let vocals {
             let rate = Double(kind.rate) / Double(kind.hop)
             // Clips under 30 s are zero-padded in the tensor, so clamp smoothing to the real frames.
-            let last = max(1, min(vocals.count, Int(((seconds - offset) * rate).rounded(.up)))) - 1
+            let last = min(vocals.count, Int(((seconds - offset) * rate).rounded(.up))) - 1
             let radius = 17
             vocals.withUnsafeBufferPointer { scores in
                 withUnsafeTemporaryAllocation(of: Float.self, capacity: radius * 2 + 1) { scratch in
@@ -108,7 +108,6 @@ struct VocalActivity {
     }
 
     private static func smooth(_ scores: [Float], count: Int, rate: Double, radius: Int) -> [Float] {
-        guard !scores.isEmpty, count > 0 else { return [] }
         let last = scores.count - 1
         return scores.withUnsafeBufferPointer { source in
             withUnsafeTemporaryAllocation(of: Float.self, capacity: radius * 2 + 1) { scratch in

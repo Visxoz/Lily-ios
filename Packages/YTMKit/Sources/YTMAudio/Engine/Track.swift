@@ -72,8 +72,6 @@ final class Track {
     private var seekRun: SeekRun?
     /// A seek run failed to parse, so later seeks wait for the bytes from the start
     private var runsFail = false
-    /// Cached packet cursor so playback byte lookups stay O(1) while playing forward
-    private var byteCursor: (firstFrame: Int64, index: Int, startFrame: Int64) = (0, 0, 0)
     /// Last playback byte reported to the loader, avoiding redundant lock wakes on the same packet
     private var lastPlaybackByte: Int64?
     private static let pullLength = 256 << 10
@@ -451,17 +449,8 @@ final class Track {
 
     /// Binary search over ordered cue points past the first, avoiding linear scans on long mixes
     private static func seekPoint(atOrBefore frame: Int64, in points: [SeekPoint]) -> SeekPoint? {
-        guard points.count > 1, points[1].frame <= frame else { return nil }
-        var (low, high) = (1, points.count)
-        while low + 1 < high {
-            let mid = (low + high) >> 1
-            if points[mid].frame <= frame {
-                low = mid
-            } else {
-                high = mid
-            }
-        }
-        return points[low]
+        let next = points.partitioningIndex { $0.frame > frame }
+        return next > 1 ? points[next - 1] : nil
     }
 
     /// Hands the decoder back to the packets listed from the start
@@ -497,25 +486,7 @@ final class Track {
     }
 
     private func byteOffset(for codecFrame: Int64, in packets: PacketIndex) -> Int64? {
-        guard codecFrame >= packets.firstFrame, codecFrame < packets.firstFrame + packets.frames, packets.count > 0 else { return nil }
-        if byteCursor.firstFrame == packets.firstFrame, byteCursor.index < packets.count, codecFrame >= byteCursor.startFrame {
-            var index = byteCursor.index
-            var frame = byteCursor.startFrame
-            // Normal playback stays on the current or next few packets, jumping falls through to O(1) index lookup
-            let limit = min(index + 8, packets.count)
-            while index < limit {
-                let entry = packets[index]
-                let end = frame + Int64(entry.frames)
-                if codecFrame < end {
-                    byteCursor = (packets.firstFrame, index, frame)
-                    return Int64(entry.offset) + Int64(entry.size)
-                }
-                frame = end
-                index += 1
-            }
-        }
         guard let found = packets.packet(holding: codecFrame) else { return nil }
-        byteCursor = (packets.firstFrame, found.index, found.start)
         let entry = packets[found.index]
         return Int64(entry.offset) + Int64(entry.size)
     }

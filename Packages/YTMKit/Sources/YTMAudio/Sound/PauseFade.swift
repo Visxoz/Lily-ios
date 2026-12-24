@@ -18,23 +18,14 @@ struct PauseFade {
             return
         }
         let step = Float(1 / (Self.seconds * max(rate, 1)))
+        let rising = value < target
         var frame = 0
-        if value < target {
-            while frame < frames, value < target {
-                value = min(value + step, target)
-                let gain = value * value
-                l[frame] *= gain
-                r[frame] *= gain
-                frame += 1
-            }
-        } else {
-            while frame < frames, value > target {
-                value = max(value - step, target)
-                let gain = value * value
-                l[frame] *= gain
-                r[frame] *= gain
-                frame += 1
-            }
+        while frame < frames, value != target {
+            value = rising ? min(value + step, target) : max(value - step, target)
+            let gain = value * value
+            l[frame] *= gain
+            r[frame] *= gain
+            frame += 1
         }
         if frame < frames {
             applySteady(l + frame, r + frame, frames: frames - frame)

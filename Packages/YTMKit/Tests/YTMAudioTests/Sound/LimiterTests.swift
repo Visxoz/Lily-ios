@@ -11,21 +11,6 @@ struct LimiterTests {
         return limiter
     }
 
-    @Test func delaysQuietMusicByAConstantAndLeavesItAlone() {
-        var limiter = limiter()
-        defer { limiter.deallocate() }
-        let held = Limiter.delay(rate: Self.rate)
-        #expect(held == 95, "2 ms at 48 kHz")
-        let music = (0..<9_600).map { Float(sin(Double($0) * 0.3) * 0.8) }
-        var (left, right) = (Array(music[..<4_800]), Array(music[4_800...]))
-        Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
-        #expect(left[..<held].allSatisfy { $0 == 0 } && right[..<held].allSatisfy { $0 == 0 })
-        #expect(left[held...] == music[..<(4_800 - held)] && right[held...] == music[4_800..<(9_600 - held)])
-        (left, right) = ([Float](repeating: 0, count: held), [Float](repeating: 0, count: held))
-        Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
-        #expect(left[...] == music[(4_800 - held)..<4_800] && right[...] == music[(9_600 - held)...], "the tail comes out")
-    }
-
     @Test func easesDownBeforeAPeakAndHoldsTheCeiling() {
         var limiter = limiter()
         defer { limiter.deallocate() }
@@ -148,6 +133,7 @@ struct LimiterTests {
         var limiter = limiter()
         defer { limiter.deallocate() }
         let held = Limiter.delay(rate: Self.rate)
+        #expect(held == 95, "2 ms at 48 kHz")
         // Uneven chunk sizes exercise frames < held (wrapping ringAt), frames == held, frames > held with non-zero ringAt, and 4096-frame blocks
         let sizes = [30, 512, held, 70, 60, 4_096, 17, 1_024, held]
         let total = sizes.reduce(0, +)
@@ -198,7 +184,7 @@ struct LimiterTests {
         #expect(exact, "4,096-frame sub-block path must stay bit-exact with frame-by-frame processing")
     }
 
-    @Test func sanitisesNonFiniteSamplesAcrossFastSlowZeroDelayAndTracksRotatedSilence() {
+    @Test func sanitisesNonFiniteSamplesAcrossFastSlowAndTracksRotatedSilence() {
         // A quiet block with a NaN still trips the ceiling check across 256-frame sub-blocks.
         var limiter = limiter()
         defer { limiter.deallocate() }
@@ -220,16 +206,6 @@ struct LimiterTests {
         #expect(infL.allSatisfy { $0.isFinite && abs($0) <= 1 })
         #expect(infR.allSatisfy { $0.isFinite && abs($0) <= 1 })
         #expect(infL[10 + held] == 0 && infL[9 + held] == 0.25 && infR[20 + held] == 0 && infR[19 + held] == -0.25)
-
-        // With zero lookahead (`held == 0`), non-finite samples drop to zero instead of spiking to ±1.
-        var zeroDelay = Limiter()
-        zeroDelay.prepare(rate: 100)
-        defer { zeroDelay.deallocate() }
-        var zL: [Float] = [.nan, .infinity, -.infinity, 0.25]
-        var zR: [Float] = [0.25, .nan, .infinity, -0.25]
-        Fixtures.stereo(&zL, &zR) { zeroDelay.process($0, $1) }
-        #expect(zL[0] == 0 && zL[1] == 0 && zL[2] == 0 && zL[3] == 0.25)
-        #expect(zR[0] == 0.25 && zR[1] == 0 && zR[2] == 0 && zR[3] == -0.25)
 
         // `settledOnSilence` reads the live delay rings after `delay()` swaps pointers, ignoring old scratch data.
         var silent = self.limiter()

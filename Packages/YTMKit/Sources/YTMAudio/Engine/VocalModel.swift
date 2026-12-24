@@ -42,9 +42,6 @@ final class VocalModel {
 
     func scores(_ audio: VocalAudio) throws -> [Float] {
         try Task.checkCancellation()
-        guard MusicReading.rates.contains(audio.rate), !audio.mono.isEmpty,
-              audio.side == nil || audio.side?.count == audio.mono.count,
-              Double(audio.mono.count) <= MusicCues.maxSeconds * audio.rate else { throw VocalError.invalidAudio }
         let model = try load()
         if spectrum == nil { spectrum = VocalSpectrum(kind) }
         guard let spectrum else { throw VocalError.unavailable }
@@ -130,24 +127,15 @@ final class VocalModel {
         if audio.rate == target, let side, let channel {
             let start = tailLimit.map { max(0, audio.mono.count - $0) } ?? 0
             let count = audio.mono.count - start
-            func fill(_ out: UnsafeMutablePointer<Float>) throws {
+            if buffer.count != count { buffer = [Float](repeating: 0, count: count) }
+            try buffer.withUnsafeMutableBufferPointer { dst in
                 try audio.mono.withUnsafeBufferPointer { mix in
                     try side.withUnsafeBufferPointer { difference in
-                        guard let base = mix.baseAddress, let delta = difference.baseAddress else { throw VocalError.invalidAudio }
+                        guard let out = dst.baseAddress, let base = mix.baseAddress, let delta = difference.baseAddress else {
+                            throw VocalError.invalidAudio
+                        }
                         Self.combine(mono: base + start, side: delta + start, count: count, channel: channel, into: out)
                     }
-                }
-            }
-            if buffer.count == count {
-                try buffer.withUnsafeMutableBufferPointer { dst in
-                    guard let out = dst.baseAddress else { throw VocalError.invalidAudio }
-                    try fill(out)
-                }
-            } else {
-                buffer = try [Float](unsafeUninitializedCapacity: count) { dst, initialized in
-                    guard let out = dst.baseAddress else { throw VocalError.invalidAudio }
-                    try fill(out)
-                    initialized = count
                 }
             }
             return buffer

@@ -64,52 +64,33 @@ struct Limiter {
 
     var settledOnSilence: Bool {
         guard lowCount == 0, sincePeak >= gains.count else { return false }
-        guard held > 0, let rL = ringLeft, let rR = ringRight else { return true }
-        let rawL = UnsafeRawPointer(rL)
-        let rawR = UnsafeRawPointer(rR)
-        var i = 0
-        while i + 4 <= held {
-            let vL = rawL.loadUnaligned(fromByteOffset: i &* 4, as: SIMD4<Float>.self)
-            let vR = rawR.loadUnaligned(fromByteOffset: i &* 4, as: SIMD4<Float>.self)
-            if any((vL .!= 0) .| (vR .!= 0)) { return false }
-            i += 4
-        }
-        while i < held {
-            if rL[i] != 0 || rR[i] != 0 { return false }
-            i += 1
-        }
+        guard let rL = ringLeft, let rR = ringRight else { return true }
+        for i in 0..<held where rL[i] != 0 || rR[i] != 0 { return false }
         return true
     }
 
-    /// Frames each sample is held back at `rate`, one short of the lookahead window.
+    /// Frames each sample is held back at `rate`, one short of the lookahead window and never none.
     static func delay(rate: Double) -> Int {
-        max(Int((lookaheadSeconds * rate).rounded()), 1) - 1
+        max(Int((lookaheadSeconds * rate).rounded()), 2) - 1
     }
 
     /// Sized for the output's rate while it isn't rendering, so the render thread never allocates, and cleared
     mutating func prepare(rate: Double) {
         if rate != self.rate {
             deallocate()
-            let window = Self.delay(rate: rate) + 1
-            let delay = window - 1
+            let delay = Self.delay(rate: rate)
+            let window = delay + 1
             self.rate = rate
             held = delay
-            if delay > 0 {
-                storage = .allocate(capacity: 3 * delay)
-                ringLeft = storage.baseAddress
-                ringRight = storage.baseAddress.map { $0 + delay }
-                scratch = storage.baseAddress.map { $0 + 2 * delay }
-            } else {
-                storage = UnsafeMutableBufferPointer(start: nil, count: 0)
-                (ringLeft, ringRight, scratch) = (nil, nil, nil)
-            }
+            storage = .allocate(capacity: 3 * delay)
+            ringLeft = storage.baseAddress
+            ringRight = storage.baseAddress.map { $0 + delay }
+            scratch = storage.baseAddress.map { $0 + 2 * delay }
             gains = .allocate(capacity: window)
             lows = .allocate(capacity: window)
             coef = 1 - exp(-1 / Float(Self.releaseSeconds * max(rate, 1)))
         }
-        if held > 0 {
-            storage.update(repeating: 0)
-        }
+        storage.update(repeating: 0)
         (ringAt, lowHead) = (0, 0)
         resetGain()
     }
@@ -122,7 +103,7 @@ struct Limiter {
 
     /// For a seek or load, fading out what's held back over the delay at its current gain, then starting un-limited
     mutating func cut() {
-        guard held > 0, let rL = ringLeft, let rR = ringRight else { return resetGain() }
+        guard let rL = ringLeft, let rR = ringRight else { return resetGain() }
         let gain = Float(sum / Double(gains.count))
         let invDenom = 1 / Float(held + 1)
         for played in 0..<held {
@@ -181,10 +162,6 @@ struct Limiter {
             processQuiet(l, r, frames: frames, window: window, gainsPtr: gainsPtr)
             return
         }
-        if frames <= Self.subBlockSize {
-            processActive(l, r, frames: frames, window: window, gainsPtr: gainsPtr, lowsPtr: lowsPtr)
-            return
-        }
         var start = 0
         while start < frames {
             let count = min(Self.subBlockSize, frames - start)
@@ -222,6 +199,7 @@ struct Limiter {
         _ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>,
         frames: Int, window: Int, gainsPtr: UnsafeMutablePointer<Float>, lowsPtr: UnsafeMutablePointer<Low>
     ) {
+        guard let rL = ringLeft, let rR = ringRight else { return }
         let inverse = 1.0 / Double(window)
         let windowU32 = UInt32(window)
         let coef = self.coef
@@ -260,25 +238,16 @@ struct Limiter {
             return (input, envelope.next(lowest, coef: coef, history: gainsPtr, window: window, inverse: inverse))
         }
 
-        if held > 0, let rL = ringLeft, let rR = ringRight {
-            for index in 0..<frames {
-                let (input, gain) = step(index)
-                let out = SIMD2<Float>(rL[ringAt], rR[ringAt])
-                rL[ringAt] = input.x
-                rR[ringAt] = input.y
-                ringAt = Self.wrap(ringAt + 1, held)
-                // Clamped too, should rounding leave a hair over full scale
-                let clamped = pointwiseMin(pointwiseMax(out * gain, lo), hi)
-                l[index] = clamped.x
-                r[index] = clamped.y
-            }
-        } else {
-            for index in 0..<frames {
-                let (input, gain) = step(index)
-                let clamped = pointwiseMin(pointwiseMax(input * gain, lo), hi)
-                l[index] = clamped.x
-                r[index] = clamped.y
-            }
+        for index in 0..<frames {
+            let (input, gain) = step(index)
+            let out = SIMD2<Float>(rL[ringAt], rR[ringAt])
+            rL[ringAt] = input.x
+            rR[ringAt] = input.y
+            ringAt = Self.wrap(ringAt + 1, held)
+            // Clamped too, should rounding leave a hair over full scale
+            let clamped = pointwiseMin(pointwiseMax(out * gain, lo), hi)
+            l[index] = clamped.x
+            r[index] = clamped.y
         }
         (self.lowHead, self.lowCount, self.ringAt) = (lowHead, lowCount, ringAt)
         (self.frame, self.envelope) = (frame, envelope)
@@ -291,7 +260,7 @@ struct Limiter {
 
     /// Shifts each channel by `held` frames, in one linear move when the buffer is wider than the delay
     private mutating func delay(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int) {
-        guard held > 0, var rL = ringLeft, var rR = ringRight, var tmp = scratch else { return }
+        guard var rL = ringLeft, var rR = ringRight, var tmp = scratch else { return }
         if frames >= held {
             let held = self.held
             let head = ringAt

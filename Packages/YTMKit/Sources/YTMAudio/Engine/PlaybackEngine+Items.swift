@@ -128,9 +128,6 @@ extension PlaybackEngine {
     /// Next keeps its download, often skipped to, and a played out item keeps its tail
     func clear(keeping incoming: AudioItem? = nil) {
         let dropping = heard != nil
-        for track in [heard, fade?.from].compactMap(\.self) {
-            track.cancel()
-        }
         if let producing, producing !== heard { keepWarm(producing, keeping: incoming) }
         if let next { keepWarm(next, keeping: incoming) }
         heard = nil

@@ -13,8 +13,6 @@ final class FLACDemuxer: PacketSource {
     private var table: [SeekPoint] = []
     private var marked = false
     private var lastBlockSeen = false
-    /// Out of order metadata, noted as the walker reads it
-    private var refusal: AudioFailure?
     /// Where the frames start, once the metadata has been read
     private var audioStart: Int64?
     /// The file offset of the next byte to arrive
@@ -61,7 +59,6 @@ final class FLACDemuxer: PacketSource {
             try walker.walk(bytes, maxHeaderLength: FLAC.maxBlockHeaderLength, header: FLAC.header, action: action) { header, body, _ in
                 try readBlock(header.id, body)
             }
-            if let refusal { throw refusal }
             guard let audioStart else { return }
             audio = UnsafeRawBufferPointer(rebasing: bytes[Int(audioStart - start)...])
         }
@@ -70,7 +67,7 @@ final class FLACDemuxer: PacketSource {
     }
 
     /// Holds the metadata to its order, any ID3v2 tag first, the marker, STREAMINFO, the other blocks, then frames
-    private func action(_ header: ElementWalker.Header, _ offset: Int64) -> ElementWalker.Action {
+    private func action(_ header: ElementWalker.Header, _ offset: Int64) throws -> ElementWalker.Action {
         switch header.id {
         case FLAC.tag where offset == 10:
             return .skip
@@ -87,16 +84,14 @@ final class FLACDemuxer: PacketSource {
                 return .read
             // Type 127 is forbidden
             case let type where format == nil || type == 0x7F:
-                refusal = .damaged
-                return .skip
+                throw AudioFailure.damaged
             case FLAC.seekTable where header.size ?? .max <= FLAC.longestSeekTable:
                 return .read
             default:
                 return .skip
             }
         default:
-            refusal = marked ? .damaged : .unsupported
-            return .skip
+            throw marked ? AudioFailure.damaged : AudioFailure.unsupported
         }
     }
 

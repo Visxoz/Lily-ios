@@ -18,13 +18,6 @@ final class VocalSpectrum {
 
     private struct InvalidInput: Error {}
 
-    /// Immutable mel filterbank kept in contiguous raw buffers so hot frames avoid array bounds checks
-    private struct FilterBank: @unchecked Sendable {
-        let bins: UnsafePointer<Int>
-        let counts: UnsafePointer<Int>
-        let offsets: UnsafePointer<Int>
-        let weights: UnsafePointer<Float>
-    }
     private static let bands = 128
     private static let bins = 1_487
     private let kind: Kind
@@ -90,16 +83,7 @@ final class VocalSpectrum {
                         vDSP_zvmags(&split, 1, power, 1, vDSP_Length(window.count / 2))
                         let f = Self.filters
                         for band in 0..<Self.bands {
-                            let c = f.counts[band]
-                            let p = power + f.bins[band]
-                            let w = f.weights + f.offsets[band]
-                            var sum: Float = 0
-                            if c <= 8 {
-                                for k in 0..<c { sum += p[k] * w[k] }
-                            } else {
-                                vDSP_dotpr(p, 1, w, 1, &sum, vDSP_Length(c))
-                            }
-                            destination[band * frames] = sum
+                            destination[band * frames] = f.sum(band, over: power)
                         }
                     } else {
                         vDSP_zvabs(&split, 1, destination, 1, vDSP_Length(Self.bins))
@@ -166,28 +150,6 @@ final class VocalSpectrum {
             if covered.indices.contains(left - 1) { covered[left - 1].append((bin, 1 - fraction)) }
             if covered.indices.contains(left) { covered[left].append((bin, fraction)) }
         }
-        var (bins, counts, offsets, weights) = ([Int](), [Int](), [Int](), [Float]())
-        bins.reserveCapacity(bands)
-        counts.reserveCapacity(bands)
-        offsets.reserveCapacity(bands)
-        for band in covered {
-            bins.append(band.first?.0 ?? 0)
-            counts.append(band.count)
-            offsets.append(weights.count)
-            weights += band.map(\.1)
-        }
-        let meta = UnsafeMutablePointer<Int>.allocate(capacity: 3 * bands)
-        let binsPtr = meta
-        let countsPtr = meta + bands
-        let offsetsPtr = meta + 2 * bands
-        binsPtr.initialize(from: bins, count: bands)
-        countsPtr.initialize(from: counts, count: bands)
-        offsetsPtr.initialize(from: offsets, count: bands)
-        let weightsPtr = UnsafeMutablePointer<Float>.allocate(capacity: max(weights.count, 1))
-        if !weights.isEmpty { weightsPtr.initialize(from: weights, count: weights.count) }
-        return FilterBank(
-            bins: UnsafePointer(binsPtr), counts: UnsafePointer(countsPtr),
-            offsets: UnsafePointer(offsetsPtr), weights: UnsafePointer(weightsPtr)
-        )
+        return FilterBank(covered)
     }()
 }

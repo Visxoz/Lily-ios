@@ -146,7 +146,6 @@ final class MusicSamples {
     }
 
     func add(_ samples: UnsafePointer<Float>, count: Int, audible: UnsafePointer<Float>? = nil) {
-        guard count > 0 else { return }
         // Preserve the mid channel when we also retain the side channel for refinement.
         mono.add(side == nil ? audible ?? samples : samples, count: count)
     }
@@ -270,7 +269,6 @@ struct MusicCues: Codable, Sendable, Equatable {
     }
 
     private static func startsSung(_ marks: [UInt8]) -> Bool {
-        guard marks.count >= 4 else { return false }
         let start = marks[0] & sung != 0 ? 0 : 1
         return marks.count >= start + 4 && marks[start..<(start + 4)].allSatisfy { $0 & sung != 0 }
     }

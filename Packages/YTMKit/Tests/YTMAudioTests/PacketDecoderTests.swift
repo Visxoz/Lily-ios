@@ -31,11 +31,18 @@ struct DecodableFile {
         let state = packets.map {
             PacketDecoder.SourceState(packets: $0, available: self.state.available, complete: false, trailingFrames: 0)
         } ?? self.state
+        return try decoder.drain(state, limit: limit)
+    }
+}
+
+extension PacketDecoder {
+    /// The left channel from here on, up to `limit` frames
+    func drain(_ state: SourceState, limit: Int = .max) throws -> [Float] {
         var out: [Float] = []
-        while out.count < limit, case .frames(let count) = try decoder.supply(state) {
+        while out.count < limit, case .frames(let count) = try supply(state) {
             let taken = min(count, limit - out.count)
-            out += UnsafeBufferPointer(start: decoder.samples(0), count: taken)
-            decoder.consume(taken)
+            out += UnsafeBufferPointer(start: samples(0), count: taken)
+            consume(taken)
         }
         return out
     }
@@ -161,22 +168,9 @@ struct PacketDecoderTests {
         #expect(bestLag(samples[2_000..<3_000], in: plain, at: 2_000) == 0)
     }
 
-    @Test func seeksToTheExactFrame() throws {
-        for data in [try Fixtures.opusWebM(Fixtures.signal(frames: 96_000)), try Fixtures.aacMP4(Fixtures.signal(frames: 96_000))] {
-            let file = try DecodableFile(data)
-            let whole = try file.decode()
-            for target in [0, 1, 12_345, 60_000] {
-                let part = try file.decode(from: Int64(target), limit: 3_000)
-                #expect(part.count == 3_000)
-                #expect(bestLag(part[..<1_000], in: whole, at: target) == 0, "seek to \(target)")
-                // AAC is exact after its pre-roll; Opus settles within its 80 ms.
-                #expect(largestError(part, whole[target...]) < (file.source.format?.isOpus == true ? 0.05 : 1e-5))
-            }
-        }
-    }
-
     @Test func reusesOneDecoderAcrossRepeatedSeeksForEveryCodec() throws {
         let samples = Fixtures.signal(frames: 96_000)
+        // AAC is exact after its pre-roll; Opus settles within its 80 ms.
         let files: [(name: String, data: Data, tolerance: Float)] = [
             ("opus", try Fixtures.opusWebM(samples), 0.05),
             ("aac", try Fixtures.aacMP4(samples), 1e-5),
@@ -187,14 +181,9 @@ struct PacketDecoderTests {
             let file = try DecodableFile(data)
             let whole = try file.decode()
             let decoder = try PacketDecoder(source: try #require(file.source.format), file: file.file)
-            for target in [48_000, 12_345, 0, 60_000] {
+            for target in [48_000, 12_345, 0, 1, 60_000] {
                 decoder.seek(to: Int64(target))
-                var out: [Float] = []
-                while out.count < 3_000, case .frames(let count) = try decoder.supply(file.state) {
-                    let taken = min(count, 3_000 - out.count)
-                    out += UnsafeBufferPointer(start: decoder.samples(0), count: taken)
-                    decoder.consume(taken)
-                }
+                let out = try decoder.drain(file.state, limit: 3_000)
                 #expect(out.count == 3_000, "\(name) at \(target)")
                 #expect(bestLag(out[..<1_000], in: whole, at: target) == 0, "\(name) lag at \(target)")
                 #expect(largestError(out, whole[target...]) < tolerance, "\(name) error at \(target)")
@@ -226,7 +215,7 @@ struct PacketDecoderTests {
             (Int64(later.offset), Int(later.size)),
             (Int64(earlier.offset), Int(later.offset - earlier.offset) - 1),
         ])
-        #expect(frames > 0 && then == .ended)
+        #expect(frames > 648 && then == .ended, "more than the first gives alone, less the pre-skip")
     }
 
     @Test func endsAtAPacketPastTheEndOfACompleteFile() throws {
@@ -281,22 +270,10 @@ struct PacketDecoderTests {
         let reached = decoder.position
         #expect(reached > point.frame + 4_800)
         decoder.follow(PacketIndex(), from: run.packets)
-        var out: [Float] = []
-        while case .frames(let count) = try decoder.supply(file.state) {
-            out += UnsafeBufferPointer(start: decoder.samples(0), count: count)
-            decoder.consume(count)
-        }
+        let out = try decoder.drain(file.state)
         let whole = try file.decode(from: reached)
         #expect(out.count == whole.count && reached + Int64(out.count) == 144_000, "to the exact end")
         #expect(largestError(out, whole) < 1e-6)
-    }
-
-    @Test func warmsOpusDecoderCleanly() throws {
-        PacketDecoder.warmOpus()
-        PacketDecoder.warmOpus()
-        let samples = Fixtures.signal(frames: 4_800)
-        let decoded = try DecodableFile(Fixtures.opusWebM(samples)).decode()
-        #expect(decoded.count == samples.count)
     }
 
     @Test func resumedSourceLengthAndTrailingFramesIncludeFirstFrame() throws {
@@ -318,11 +295,7 @@ struct PacketDecoderTests {
         #expect(mp4Decoder.length(of: mp4State) == Int64(aacSamples.count))
         let mp4Start = exactFrame + 4_096
         mp4Decoder.seek(to: mp4Start)
-        var mp4Out: [Float] = []
-        while case .frames(let count) = try mp4Decoder.supply(mp4State) {
-            mp4Out += UnsafeBufferPointer(start: mp4Decoder.samples(0), count: count)
-            mp4Decoder.consume(count)
-        }
+        let mp4Out = try mp4Decoder.drain(mp4State)
         let mp4Whole = try mp4File.decode(from: mp4Start)
         #expect(mp4Out.count == mp4Whole.count && mp4Start + Int64(mp4Out.count) == Int64(aacSamples.count))
         #expect(largestError(mp4Out, mp4Whole) < 1e-5)
@@ -344,11 +317,7 @@ struct PacketDecoderTests {
         #expect(expectedWebMLength == Int64(opusSamples.count) + 48)
         let webmStart = webmPoint.frame + 4_800
         webmDecoder.seek(to: webmStart)
-        var webmOut: [Float] = []
-        while case .frames(let count) = try webmDecoder.supply(webmState) {
-            webmOut += UnsafeBufferPointer(start: webmDecoder.samples(0), count: count)
-            webmDecoder.consume(count)
-        }
+        let webmOut = try webmDecoder.drain(webmState)
         #expect(webmStart + Int64(webmOut.count) == expectedWebMLength && !webmOut.isEmpty)
     }
 }

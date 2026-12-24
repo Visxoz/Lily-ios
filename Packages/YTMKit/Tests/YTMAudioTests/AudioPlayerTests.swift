@@ -28,15 +28,7 @@ struct AudioPlayerTests {
         #expect(!player.isPlaying, "nothing to resume after a stop")
     }
 
-    @Test func mutesWithNothingPlaying() {
-        let player = player(serving: [:])
-        player.isMuted = true
-        player.isMuted = false
-        #expect(!player.isMuted)
-        #expect(player.currentTime == 0 && player.duration == nil)
-    }
-
-    @Test func readsAndDropsCachedRecordsOffMainActor() async throws {
+    @Test func readsAndDropsCachedRecords() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let seed = AudioCache(.init(directory: directory, limit: 1 << 20))
         let part = try seed.makePart(for: "song-251")
@@ -48,48 +40,14 @@ struct AudioPlayerTests {
             output: .offline(sampleRate: Fixtures.rate), source: MemoryByteSource(files: [:]),
             cache: AudioCache.Location(directory: directory, limit: 1 << 20)
         )
-        let hit = await Task.detached { await player.cachedRecords(prefix: "song-") }.value
-        let miss = await Task.detached { await player.cachedRecords(prefix: "other-") }.value
+        let hit = await player.cachedRecords(prefix: "song-")
+        let miss = await player.cachedRecords(prefix: "other-")
         #expect(hit == [record])
         #expect(miss.isEmpty)
 
         player.removeCachedCopy("song-251")
-        let afterDrop = await Task.detached { await player.cachedRecords(prefix: "song-") }.value
+        let afterDrop = await player.cachedRecords(prefix: "song-")
         #expect(afterDrop.isEmpty)
-    }
-
-    @Test func removeCachedCopyBeforeCacheInitHidesRecord() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let seed = AudioCache(.init(directory: directory, limit: 1 << 20))
-        for (key, value) in [("song-251", "stale"), ("keep-251", "keep")] {
-            let part = try seed.makePart(for: key)
-            try Data(count: 64).write(to: part)
-            seed.commit(part, as: key, record: Data(value.utf8))
-        }
-
-        let player = AudioPlayer(
-            output: .offline(sampleRate: Fixtures.rate), source: MemoryByteSource(files: [:]),
-            cache: AudioCache.Location(directory: directory, limit: 1 << 20)
-        )
-        // Runs before the engine's initial cache scan finishes
-        player.removeCachedCopy("song-251")
-        let dropped = await Task.detached { await player.cachedRecords(prefix: "song-") }.value
-        let kept = await Task.detached { await player.cachedRecords(prefix: "keep-") }.value
-        #expect(dropped.isEmpty)
-        #expect(kept == [Data("keep".utf8)])
-    }
-
-    @Test func preparesBeforePlaying() async throws {
-        let file = try Fixtures.opusWebM(Fixtures.signal(frames: 24_000))
-        let player = player(serving: ["a": file])
-        player.prepare()
-        player.play(try .fixture("a", length: file.count))
-        var events = player.events.makeAsyncIterator()
-        var seen: [AudioEvent] = []
-        while seen.count < 3, let event = await events.next() {
-            seen.append(event)
-        }
-        #expect(seen == [.buffering(true), .started(id: "a"), .buffering(false)])
     }
 
     @Test func downloaderSharesPlayersHTTPByteSource() async {

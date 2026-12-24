@@ -96,12 +96,7 @@ final class AudioGraph {
     func start() -> Bool {
         guard !engine.isRunning else { return true }
         engine.prepare()
-        do {
-            try engine.start()
-            return true
-        } catch {
-            return false
-        }
+        return (try? engine.start()) != nil
     }
 
     /// 0 muted, 1 full, in between while the sleep timer fades.
@@ -150,7 +145,6 @@ final class AudioGraph {
 
     /// True if the reverb joined or left the path, which stops the engine
     func setReverb(_ preset: AVAudioUnitReverbPreset?) -> Bool {
-        guard preset != nil || reverbPreset != nil else { return false }
         let rewired = (preset == nil) != (reverbPreset == nil)
         reverbPreset = preset
         if let preset {

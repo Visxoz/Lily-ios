@@ -1,7 +1,6 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
-import Synchronization
 
 /// Cuts the codec's padding at both ends, so gapless joins are exact. One decoder serves every codec AudioToolbox
 /// has, Opus, AAC, FLAC and ALAC alike, through its converter, as AVAudioConverter won't decode ALAC
@@ -42,7 +41,6 @@ final class PacketDecoder {
     /// What the input proc answers once a packet taken alone is out, done in ASCII
     private static let packetOut: OSStatus = 0x646F_6E65
 
-    /// A fresh one for every seek: AudioToolbox's Opus decoder drops its first 2.5 ms only when new, not after a reset.
     private var converter: AudioConverterRef
     private var converterUsed = false
     private let formats: Formats
@@ -117,24 +115,20 @@ final class PacketDecoder {
         free(output.unsafeMutablePointer)
     }
 
-    private static let opusWarmed = Mutex(false)
+    private static let opusWarmed: Void = {
+        let input = SourceFormat.opusDescription(channels: 2)
+        let output = PacketDecoder.pcmDescription(sampleRate: input.mSampleRate, channels: input.mChannelsPerFrame)
+        if let converter = PacketDecoder.converter((input, output), cookie: nil) {
+            AudioConverterDispose(converter)
+        }
+    }()
 
     /// Loads AudioToolbox's Opus plug-in once per process so the first song doesn't stall on AudioConverterNew
     static func warmOpus() {
-        let first = opusWarmed.withLock { warmed in
-            guard !warmed else { return false }
-            warmed = true
-            return true
-        }
-        guard first else { return }
-        let input = SourceFormat.opusDescription(channels: 2)
-        let output = pcmDescription(sampleRate: input.mSampleRate, channels: input.mChannelsPerFrame)
-        if let converter = converter((input, output), cookie: nil) {
-            AudioConverterDispose(converter)
-        }
+        _ = opusWarmed
     }
 
-    private static func pcmDescription(sampleRate: Double, channels: UInt32) -> AudioStreamBasicDescription {
+    static func pcmDescription(sampleRate: Double, channels: UInt32) -> AudioStreamBasicDescription {
         AudioStreamBasicDescription(
             mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, mBytesPerPacket: 4,
@@ -181,7 +175,6 @@ final class PacketDecoder {
 
     /// Exact to the item frame: decodes from before it with a pre-roll and drops the frames ahead of it.
     func seek(to frame: Int64) {
-        readAhead = nil
         position = max(frame, 0)
         let target = min(position, Int64.max - itemOffset) + itemOffset
         seeking = (target, max(target - preRoll, 0))
@@ -196,7 +189,6 @@ final class PacketDecoder {
     /// Carries on in `packets`, listed from the file's start, from the packet `old` would have given next
     /// Seek times are rounded so frames are recounted, which may move the position by milliseconds but keeps the end's trim exact
     func follow(_ packets: PacketIndex, from old: PacketIndex) {
-        readAhead = nil
         guard seeking == nil else { return }
         guard nextPacket < old.count, let index = packets.index(ofOffset: old[nextPacket].offset) else {
             seek(to: position)

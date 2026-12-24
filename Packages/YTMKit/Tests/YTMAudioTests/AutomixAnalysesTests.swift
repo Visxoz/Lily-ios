@@ -4,7 +4,7 @@ import Testing
 
 struct AutomixAnalysesTests {
     /// Cached once so Codable, version and merge tests avoid re-synthesising and re-metering 32 s of audio each time
-    private static let cachedBothWindows: AutomixAnalyses = {
+    private static let bothWindows: AutomixAnalyses = {
         let tone = Automix.Tone(chroma: Automix.Tone.major, cents: 12)
         let tail = analysed(clicks(120, from: 0, for: 20), voice: .sung(first: 0, last: 48_000), tone: tone)
         var kept = AutomixAnalyses()
@@ -13,18 +13,14 @@ struct AutomixAnalysesTests {
         return kept
     }()
 
-    private func bothWindows() -> AutomixAnalyses {
-        Self.cachedBothWindows
-    }
-
     @Test func readsBackTheAnalysesKept() throws {
-        let kept = bothWindows()
+        let kept = Self.bothWindows
         let read = try JSONDecoder().decode(AutomixAnalyses.self, from: JSONEncoder().encode(kept))
         #expect(read.compatible == kept)
     }
 
     @Test func keepsCuesInSongTimeAcrossReplaysAndSampleRates() throws {
-        var kept = bothWindows()
+        var kept = Self.bothWindows
         let cues = try #require(MusicCues(seconds: 12, vocals: [-1..<1, 3..<4, 11..<14], bass: [], drums: [], phrases: [6]))
         kept.intro?.cues = cues
         let saved = try JSONEncoder().encode(kept)
@@ -54,70 +50,8 @@ struct AutomixAnalysesTests {
         #expect(future.compatible == nil)
     }
 
-    private func versionSix() throws -> AutomixAnalyses {
-        let data = Data(#"{"version":6,"modelled":["intro","tail"]}"#.utf8)
-        var old = try JSONDecoder().decode(AutomixAnalyses.self, from: data)
-        old.intro = bothWindows().intro
-        old.intro?.beats?.source = .beatThis
-        old.tail = bothWindows().tail
-        return old
-    }
-
-    @Test func dropsOnlyLegacySingingWhenMigratingAndMerging() throws {
-        var old = try versionSix()
-        old.intro?.cues = MusicCues(seconds: 12, vocals: [], bass: [], drums: [], phrases: [], detail: .singing)
-        let kept = try #require(old.compatible)
-        #expect(kept.version == AutomixAnalyses.current)
-        #expect(kept.predicted(.intro) && kept.predicted(.tail))
-        #expect(kept.intro?.beats?.source == .beatThis && kept.tail?.analysis.beats == old.tail?.analysis.beats)
-        #expect(kept.tail?.end == old.tail?.end && kept.tail?.analysis.tone == old.tail?.analysis.tone)
-        #expect(kept.intro?.cues == nil && kept.intro?.voice == nil && kept.tail?.analysis.voice == nil)
-        #expect(AutomixAnalyses().merged(with: old) == kept)
-
-        var fresh = AutomixAnalyses()
-        fresh.intro = bothWindows().intro
-        let cues = try #require(MusicCues(seconds: 12, vocals: [1..<2], bass: [], drums: [], phrases: [], detail: .singing))
-        fresh.intro?.cues = cues
-        fresh.intro?.voice = cues.voice(rate: Fixtures.rate, frames: Int(12 * Fixtures.rate))
-        for merged in [fresh.merged(with: old), old.merged(with: fresh)] {
-            #expect(merged.intro?.cues == cues && merged.intro?.voice == fresh.intro?.voice)
-            #expect(merged.intro?.beats == kept.intro?.beats && merged.tail == kept.tail)
-            #expect(merged.predicted(.intro) && merged.predicted(.tail))
-        }
-    }
-
-    @Test func keepsMusicUnderstandingVocalsFromVersionSix() throws {
-        var old = try versionSix()
-        old.intro?.cues = MusicCues(seconds: 12, vocals: [], bass: [], drums: [1..<3], phrases: [], detail: .instruments)
-        let tail = try #require(old.tail)
-        var analysis = tail.analysis
-        analysis.cues = MusicCues(seconds: 20, vocals: [0..<1], bass: [], drums: [], phrases: [6])
-        old.tail = .init(end: tail.end, analysis: analysis)
-        let kept = try #require(old.compatible)
-        #expect(kept.intro == old.intro && kept.tail == old.tail)
-    }
-
-    @Test func retriesOnlyUnconfirmedVersionEightRhythmOnce() throws {
-        var old = try JSONDecoder().decode(AutomixAnalyses.self, from: Data(#"{"version":8}"#.utf8))
-        var intro = try #require(bothWindows().intro)
-        intro.cues = MusicCues(seconds: 12, vocals: [1..<2], bass: [], drums: [], phrases: [5])
-        old.intro = intro
-        let retry = try #require(old.compatible)
-        #expect(retry.intro?.beats == intro.beats && retry.intro?.voice == intro.voice)
-        #expect(retry.intro?.cues?.detail == .instruments)
-        var scanned = AutomixAnalyses()
-        scanned.intro = intro
-        #expect(scanned.merged(with: old).compatible == scanned)
-        old.intro?.beats?.source = .music
-        #expect(old.compatible?.intro == old.intro)
-        old.intro?.beats = .init(period: 24_000, first: 0, downbeat: 0, source: .beatThis)
-        #expect(old.compatible?.intro == old.intro)
-        old.intro?.beats = nil
-        #expect(old.compatible?.intro?.cues?.detail == .instruments)
-    }
-
     @Test func mergingTheSameGridKeepsItsBorrowedBar() {
-        var partial = bothWindows()
+        var partial = Self.bothWindows
         partial.intro?.beats = .init(period: 24_000, first: 0, downbeat: nil, source: .beatThis)
         var complete = partial
         complete.intro?.beats = .init(period: 24_000, first: 0, downbeat: 48_000, source: .beatThis)
@@ -127,7 +61,7 @@ struct AutomixAnalysesTests {
     }
 
     @Test func tracksSuccessfulPredictionsForEachWindow() {
-        var analyses = bothWindows()
+        var analyses = Self.bothWindows
         #expect(!analyses.predicted(.intro) && !analyses.predicted(.tail))
         analyses.mark(.tail, modelled: true)
         #expect(!analyses.predicted(.intro) && analyses.predicted(.tail))
@@ -136,7 +70,7 @@ struct AutomixAnalysesTests {
     }
 
     @Test func mergeKeepsBeatModelledWindowsOverUnmodelledSaves() {
-        var older = bothWindows()
+        var older = Self.bothWindows
         older.mark(.intro, modelled: true)
         older.mark(.tail, modelled: true)
         var unmodelled = AutomixAnalyses()
@@ -148,7 +82,7 @@ struct AutomixAnalysesTests {
 
     @Test func anImpossibleCachedEndDoesNotDiscardTheIntroOrSuppressAnotherScan() throws {
         for end: Int64 in [0, 1] {
-            var old = bothWindows()
+            var old = Self.bothWindows
             old.mark(.intro, modelled: true)
             old.mark(.tail, modelled: true)
             old.tail = .init(end: end, analysis: try #require(old.tail?.analysis))
@@ -161,12 +95,12 @@ struct AutomixAnalysesTests {
     }
 
     @Test func keepsTheBetterBeatGridAndPhrasesInEitherOrder() throws {
-        var light = bothWindows()
+        var light = Self.bothWindows
         light.intro?.cues = MusicCues(seconds: 12, vocals: [], bass: [], drums: [], phrases: [], detail: .instruments)
         light.intro?.beats?.source = .beatThis
         light.mark(.intro, modelled: true)
         let beat = try #require(light.intro?.beats)
-        var full = bothWindows()
+        var full = Self.bothWindows
         full.intro?.beats?.source = .music
         full.intro?.cues = MusicCues(seconds: 12, vocals: [], bass: [], drums: [], phrases: [5])
         for merged in [light.merged(with: full), full.merged(with: light)] {
@@ -180,19 +114,8 @@ struct AutomixAnalysesTests {
         #expect(fallback.predicted(.intro) && fallback.intro?.beats?.source == .music)
     }
 
-    @Test func keepsVersionSevenVocalsAvailableUntilRefinement() throws {
-        var old = try JSONDecoder().decode(AutomixAnalyses.self, from: Data(#"{"version":7}"#.utf8))
-        old.intro = bothWindows().intro
-        let cues = try #require(MusicCues(singing: [true, true]))
-        old.intro?.cues = cues
-        old.intro?.voice = cues.voice(rate: 48_000, frames: 96_000)
-        let migrated = try #require(old.compatible?.intro)
-        #expect(migrated.cues?.detail == .provisional)
-        #expect(migrated.voice == old.intro?.voice && migrated.beats == old.intro?.beats)
-    }
-
     @Test func provisionalCuesSurviveDiskButNeverReplaceRefinedOnes() throws {
-        var first = bothWindows()
+        var first = Self.bothWindows
         first.intro?.cues = MusicCues(singing: [true, false], provisional: true)
         let disk = try JSONDecoder().decode(AutomixAnalyses.self, from: JSONEncoder().encode(first))
         #expect(disk.intro?.cues?.detail == .provisional)
@@ -204,11 +127,11 @@ struct AutomixAnalysesTests {
     }
 
     @Test func missingCuesNeverReplaceKnownSinging() throws {
-        var known = bothWindows()
+        var known = Self.bothWindows
         let cues = try #require(MusicCues(seconds: 12, vocals: [1..<2], bass: [], drums: [], phrases: [], detail: .singing))
         known.intro?.cues = cues
         known.intro?.voice = cues.voice(rate: Fixtures.rate, frames: Int(12 * Fixtures.rate))
-        var unknown = bothWindows()
+        var unknown = Self.bothWindows
         unknown.intro?.voice = nil
         for saved in [unknown.merged(with: known), known.merged(with: unknown)] {
             #expect(saved.intro?.voice == known.intro?.voice)

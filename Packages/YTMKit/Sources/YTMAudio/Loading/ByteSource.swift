@@ -133,31 +133,13 @@ final class HTTPByteSource: ByteSource {
 
     /// Preserves the percent encoding of every other query item so signed googlevideo URLs stay valid
     static func queryRangedURL(_ url: URL, range: Range<Int64>) -> URL? {
-        rangedRedirect(url, range: range, keepBase: false)?.ranged
-    }
-
-    /// Rewrites `range` and optionally returns the stripped base URL in one `URLComponents` pass
-    static func rangedRedirect(_ url: URL, range: Range<Int64>, keepBase: Bool) -> (ranged: URL, base: URL?)? {
         guard range.lowerBound >= 0, range.upperBound != .max, !range.isEmpty,
               isGooglevideoHTTPS(url),
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
-        let query = parts.percentEncodedQuery ?? ""
-        let kept = stripRangeFields(from: query)
-        let base: URL?
-        if keepBase {
-            if kept == query {
-                base = url
-            } else {
-                parts.percentEncodedQuery = kept.isEmpty ? nil : kept
-                base = parts.url ?? url
-            }
-        } else {
-            base = nil
-        }
+        let kept = stripRangeFields(from: parts.percentEncodedQuery ?? "")
         parts.percentEncodedQuery = (kept.isEmpty ? "" : kept + "&") + "range=\(range.lowerBound)-\(range.upperBound - 1)"
-        guard let ranged = parts.url else { return nil }
-        return (ranged, base)
+        return parts.url
     }
 
     /// Drops `range` query items while preserving signed percent encoding, for caching a redirected base URL
@@ -170,35 +152,11 @@ final class HTTPByteSource: ByteSource {
         return parts.url
     }
 
-    /// Most signed addresses have dozens of fields and no range, scan in place so that path allocates nothing
+    /// A key may itself be percent encoded, and one that can't be decoded stays
     private static func stripRangeFields(from query: String) -> String {
-        guard !query.isEmpty else { return query }
-        let utf8 = query.utf8
-        var result: String?
-        var hasKept = false
-        var start = utf8.startIndex
-        while true {
-            let amp = utf8[start...].firstIndex(of: UInt8(ascii: "&"))
-            let end = amp ?? utf8.endIndex
-            let eq = utf8[start..<end].firstIndex(of: UInt8(ascii: "=")) ?? end
-            let key = utf8[start..<eq]
-            let drop = key.elementsEqual("range".utf8)
-                || (key.contains(UInt8(ascii: "%")) && String(decoding: key, as: UTF8.self).removingPercentEncoding == "range")
-            if drop {
-                if result == nil {
-                    result = start > utf8.startIndex ? String(query[..<utf8.index(before: start)]) : ""
-                }
-            } else {
-                if result != nil {
-                    if hasKept { result?.append("&") }
-                    result?.append(contentsOf: query[start..<end])
-                }
-                hasKept = true
-            }
-            guard let amp else { break }
-            start = utf8.index(after: amp)
-        }
-        return result ?? query
+        query.split(separator: "&", omittingEmptySubsequences: false)
+            .filter { $0.prefix { $0 != "=" }.removingPercentEncoding != "range" }
+            .joined(separator: "&")
     }
 
     /// Only HTTPS googlevideo hosts get query ranges and HTTP/3 hints
@@ -454,22 +412,16 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
         var next = request
         // A redirect's request doesn't keep these by itself
         HTTPByteSource.keep(&next, cheapOnly: cheapOnly)
-        let base: URL?
+        let googlevideo = HTTPByteSource.isGooglevideoHTTPS(url)
         if queryRanged {
-            guard let (ranged, stripped) = HTTPByteSource.rangedRedirect(url, range: range, keepBase: onRedirect != nil) else { return nil }
+            guard let ranged = HTTPByteSource.queryRangedURL(url, range: range) else { return nil }
             next.url = ranged
             next.setValue(nil, forHTTPHeaderField: "Range")
-            next.assumesHTTP3Capable = true
-            base = stripped
         } else {
             next.setValue(HTTPByteSource.rangeHeader(range), forHTTPHeaderField: "Range")
-            let googlevideo = HTTPByteSource.isGooglevideoHTTPS(url)
-            next.assumesHTTP3Capable = googlevideo
-            base = onRedirect == nil ? nil : (googlevideo ? (HTTPByteSource.strippingRangeQuery(url) ?? url) : url)
         }
-        if let onRedirect, let base {
-            onRedirect(base)
-        }
+        next.assumesHTTP3Capable = googlevideo
+        onRedirect?(googlevideo ? HTTPByteSource.strippingRangeQuery(url) ?? url : url)
         return next
     }
 

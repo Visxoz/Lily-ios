@@ -99,12 +99,7 @@ extension FLACTests {
         for frame in corrupt {
             file[start + frame * size + 30] ^= 0x55
         }
-        let kept = (0..<10).filter { !corrupt.contains($0) }
-        for piece in [1, 7, file.count] {
-            let source = try Fixtures.parse(file, piece: piece)
-            #expect(Fixtures.entries(source) == kept.map { [start + $0 * size, size, 64] }, "pieces of \(piece) bytes")
-        }
-        #expect(try DecodableFile(file).decode() == decoded(kept.map { blocks[$0] }))
+        try expectKept((0..<10).filter { !corrupt.contains($0) }, of: blocks, in: file, start: start, size: size)
     }
 
     /// A damaged header costs its own frame alone, the one before ending where a sync code follows its CRC zero with
@@ -120,12 +115,7 @@ extension FLACTests {
         for byte in bytes {
             file[start + 5 * size + byte] ^= 0x01
         }
-        let kept = (0..<10).filter { $0 != 5 }
-        for piece in [1, 7, file.count] {
-            let source = try Fixtures.parse(file, piece: piece)
-            #expect(Fixtures.entries(source) == kept.map { [start + $0 * size, size, 64] }, "pieces of \(piece) bytes")
-        }
-        #expect(try DecodableFile(file).decode() == decoded(kept.map { blocks[$0] }))
+        try expectKept((0..<10).filter { $0 != 5 }, of: blocks, in: file, start: start, size: size)
     }
 
     /// A frame listed at a CRC zero within it and then found damaged is dropped before a decoder can take it
@@ -143,11 +133,7 @@ extension FLACTests {
         let decodable = try DecodableFile(file)
         let decoder = try PacketDecoder(source: try #require(partial.format), file: decodable.file)
         let state = PacketDecoder.SourceState(packets: partial.packets, available: Int64(start + 4 * size), complete: false, trailingFrames: 0)
-        var out: [Float] = []
-        while case .frames(let count) = try decoder.supply(state) {
-            out += UnsafeBufferPointer(start: decoder.samples(0), count: count)
-            decoder.consume(count)
-        }
+        let out = try decoder.drain(state)
         #expect(try decoder.supply(state) == .waiting)
         #expect(out == decoded(Array(blocks[..<2])))
         let kept = (0..<10).filter { $0 != 2 }

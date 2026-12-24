@@ -159,6 +159,15 @@ struct FLACTests {
         blocks.joined().map { Float($0) / 32_768 }
     }
 
+    /// Of `blocks`, framed in `size` bytes each from `start`, only those at `kept` are listed and decoded
+    func expectKept(_ kept: [Int], of blocks: [[Int16]], in file: Data, start: Int, size: Int) throws {
+        for piece in [1, 7, file.count] {
+            let source = try Fixtures.parse(file, piece: piece)
+            #expect(Fixtures.entries(source) == kept.map { [start + $0 * size, size, 64] }, "pieces of \(piece) bytes")
+        }
+        #expect(try DecodableFile(file).decode() == decoded(kept.map { blocks[$0] }))
+    }
+
     /// An edit leaves a gap in the numbering, read on from, while a restart, a frame out of sequence, a change of
     /// channels or a file joined on stops the sound plainly rather than quietly
     @Test func readsAGapButRefusesARestartOrAChangeOfFormat() throws {
@@ -168,11 +177,7 @@ struct FLACTests {
         let file = FLACWriter.stream(frames, blockSizes: 64...64, total: 512)
         let size = frames[0].count
         let start = file.count - frames.joined().count
-        for piece in [1, 7, file.count] {
-            let source = try Fixtures.parse(file, piece: piece)
-            #expect(Fixtures.entries(source) == (0..<6).map { [start + $0 * size, size, 64] }, "pieces of \(piece) bytes")
-        }
-        #expect(try DecodableFile(file).decode() == decoded(blocks))
+        try expectKept(Array(0..<6), of: blocks, in: file, start: start, size: size)
         var refused = [[0, 1, 2, 0, 1, 2], [0, 1, 2, 2, 3, 4], [0, 1, 2, 5, 3, 4]].map { numbers in
             FLACWriter.stream(zip(blocks, numbers).map { FLACWriter.frame($0, number: $1) }, blockSizes: 64...64, total: 384)
         }

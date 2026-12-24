@@ -41,21 +41,20 @@ struct Stereo {
 
     mutating func process(_ left: UnsafeMutableBufferPointer<Float>, _ right: UnsafeMutableBufferPointer<Float>, rate: Double) {
         let frames = min(left.count, right.count)
-        guard frames > 0 else { return }
         let target = self.target
         let ramping = now != target
-        if rate == 0 || (!ramping && target == (0, 0, 0, 0)) {
+        if !ramping && target == (0, 0, 0, 0) {
             lows = .zero
             return
         }
         guard let l = left.baseAddress, let r = right.baseAddress else { return }
-        if !ramping {
-            processSettled(l, r, frames: frames, rate: rate)
-            return
-        }
         if rate != self.rate {
             pole = 1 - exp(-2 * .pi * Self.cutHz / Float(rate))
             self.rate = rate
+        }
+        if !ramping {
+            processSettled(l, r, frames: frames)
+            return
         }
         let pole = self.pole
         let step = 1 / (Self.rampSeconds * Float(rate))
@@ -88,11 +87,11 @@ struct Stereo {
         }
         (self.now, self.gains, self.lows) = (now, gains, lows)
         if frame < frames {
-            processSettled(l + frame, r + frame, frames: frames - frame, rate: rate)
+            processSettled(l + frame, r + frame, frames: frames - frame)
         }
     }
 
-    private mutating func processSettled(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, frames: Int, rate: Double) {
+    private mutating func processSettled(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, frames: Int) {
         if now == (0, 0, 0, 0) {
             lows = .zero
             return
@@ -110,10 +109,6 @@ struct Stereo {
                 Self.scale(l, by: gains.left, frames: frames)
             }
             return
-        }
-        if rate != self.rate {
-            pole = 1 - exp(-2 * .pi * Self.cutHz / Float(rate))
-            self.rate = rate
         }
         let pole = self.pole
         let feed = now.feed
@@ -152,12 +147,7 @@ struct Stereo {
 
     private static func scale(_ buffer: UnsafeMutablePointer<Float>, by gain: Float, frames: Int) {
         guard gain != 1 else { return }
-        if gain == 0 {
-            vDSP_vclr(buffer, 1, vDSP_Length(frames))
-            return
-        }
-        var g = gain
-        vDSP_vsmul(buffer, 1, &g, buffer, 1, vDSP_Length(frames))
+        scale(buffer, into: buffer, by: gain, frames: frames)
     }
 
     private static func scale(_ source: UnsafePointer<Float>, into dest: UnsafeMutablePointer<Float>, by gain: Float, frames: Int) {

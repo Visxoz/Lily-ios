@@ -47,7 +47,7 @@ struct ElementWalker {
     /// read whole, with its body and the body's offset.
     mutating func walk(
         _ bytes: UnsafeRawBufferPointer, maxHeaderLength: Int, header readHeader: HeaderReader,
-        action: (Header, Int64) -> Action,
+        action: (Header, Int64) throws -> Action,
         element: (Header, UnsafeRawBufferPointer, Int64) throws -> Void
     ) throws {
         guard position <= Int64.max - Int64(bytes.count) else { throw AudioFailure.damaged }
@@ -94,7 +94,7 @@ struct ElementWalker {
                 index = parsed.length - before
             }
             let offset = position + Int64(index)
-            switch action(header, offset) {
+            switch try action(header, offset) {
             case .enter:
                 break
             case .skip:

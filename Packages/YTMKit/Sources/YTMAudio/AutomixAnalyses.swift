@@ -63,35 +63,11 @@ public struct AutomixAnalyses: Codable, Sendable, Equatable {
     }
 
     var compatible: AutomixAnalyses? {
-        guard (6...Self.current).contains(version) else { return nil }
+        guard version == Self.current else { return nil }
         var result = self
-        if result.modelled?.isEmpty == true { result.modelled = nil }
         if let tail, tail.end <= 0 || tail.end < Int64(tail.analysis.frames) {
             result.discard(.tail)
         }
-        if version == Self.current { return result }
-        func migrate(_ analysis: Automix.Analysis) -> Automix.Analysis {
-            var result = analysis
-            if version == 8 {
-                // Queued scans could save phrases without asking for rhythm. Retry ambiguous grids once.
-                if analysis.cues?.detail == .phrases, analysis.beats?.source != .music, Automix.needsRhythm(analysis.beats) {
-                    result.cues?.detail = .instruments
-                }
-                return result
-            }
-            // Earlier CPU scans didn't record whether uncertain vocals were checked.
-            if let cues = analysis.cues, cues.detail > .singing { return analysis }
-            if version == 7 {
-                if case .sung = result.voice { result.cues?.detail = .provisional }
-            } else {
-                result.cues = nil
-                result.voice = nil
-            }
-            return result
-        }
-        result.version = Self.current
-        result.intro = intro.map(migrate)
-        result.tail = result.tail.map { Tail(end: $0.end, analysis: migrate($0.analysis)) }
         return result
     }
 

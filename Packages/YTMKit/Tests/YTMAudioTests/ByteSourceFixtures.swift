@@ -2,6 +2,20 @@ import Foundation
 import Synchronization
 @testable import YTMAudio
 
+private extension AsyncThrowingStream.Continuation where Element == Data, Failure == any Error {
+    /// Yields `range` of `file` in pieces, then finishes
+    func serve(_ file: Data, _ range: Range<Int64>, piece: Int = 4_096) {
+        var offset = Int(range.lowerBound)
+        let end = Int(min(range.upperBound, Int64(file.count)))
+        while offset < end {
+            let next = min(offset + piece, end)
+            yield(file.subdata(in: offset..<next))
+            offset = next
+        }
+        finish()
+    }
+}
+
 /// Serves a file held in memory, in pieces, as the network would; refuses
 /// ranges from `refuseFrom` on at any URL not marked fresh.
 struct MemoryByteSource: ByteSource {
@@ -17,14 +31,7 @@ struct MemoryByteSource: ByteSource {
                 continuation.finish(throwing: ByteSourceError.refused)
                 return
             }
-            var offset = Int(range.lowerBound)
-            let end = Int(min(range.upperBound, Int64(file.count)))
-            while offset < end {
-                let next = min(offset + piece, end)
-                continuation.yield(file.subdata(in: offset..<next))
-                offset = next
-            }
-            continuation.finish()
+            continuation.serve(file, range, piece: piece)
         }
     }
 }
@@ -112,7 +119,7 @@ final class GatedByteSource: ByteSource {
             return held
         }
         if !held {
-            serve(range, to: continuation)
+            continuation.serve(file, range)
         }
         return stream
     }
@@ -123,18 +130,7 @@ final class GatedByteSource: ByteSource {
             defer { state.held = [] }
             return state.held
         }) {
-            serve(range, to: continuation)
+            continuation.serve(file, range)
         }
-    }
-
-    private func serve(_ range: Range<Int64>, to continuation: AsyncThrowingStream<Data, any Error>.Continuation) {
-        var offset = Int(range.lowerBound)
-        let end = Int(min(range.upperBound, Int64(file.count)))
-        while offset < end {
-            let next = min(offset + 4_096, end)
-            continuation.yield(file.subdata(in: offset..<next))
-            offset = next
-        }
-        continuation.finish()
     }
 }

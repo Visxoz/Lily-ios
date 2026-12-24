@@ -10,16 +10,10 @@ enum AudioBench {
     static let rate = 48_000.0
     static let blockBudgetUs = Double(blockFrames) / rate * 1_000_000
 
-    @inline(never)
-    static func sink(_ value: Float) -> Float {
-        value
-    }
-
-    @discardableResult
     static func run(
         _ name: String, warmup: Int = 5, samples: Int = 25, batch: Int = 64,
         realtimeBlock: Bool = true, _ body: () throws -> Float
-    ) rethrows -> Double {
+    ) rethrows {
         let warmups = full ? warmup : 0
         let rounds = full ? samples : 1
         let inner = full ? batch : 1
@@ -34,22 +28,19 @@ enum AudioBench {
             let started = clock.now
             for _ in 0..<inner { acc += try body() }
             let elapsed = started.duration(to: clock.now)
-            let parts = elapsed.components
-            let us = Double(parts.seconds) * 1_000_000 + Double(parts.attoseconds) / 1_000_000_000_000
-            timings.append(us / Double(inner))
+            timings.append(elapsed / .microseconds(1) / Double(inner))
         }
         let sorted = timings.sorted()
         let median = sorted[sorted.count / 2]
         let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * 0.95))]
         let lowest = sorted[0]
-        let chk = sink(acc)
         if full {
             if realtimeBlock {
                 let xrt = median > 0 ? blockBudgetUs / median : 0
                 print(
                     String(
                         format: "[BENCH] YTMAudio/%@ | n=%dx%d | median=%.2f us/blk | p95=%.2f us | min=%.2f us | headroom=%.0fxRT | chk=%.3f",
-                        name, rounds, inner, median, p95, lowest, xrt, chk
+                        name, rounds, inner, median, p95, lowest, xrt, acc
                     )
                 )
             } else {
@@ -57,12 +48,11 @@ enum AudioBench {
                 print(
                     String(
                         format: "[BENCH] YTMAudio/%@ | n=%dx%d | median=%.2f us | p95=%.2f us | min=%.2f us | rate=%.1f op/s | chk=%.3f",
-                        name, rounds, inner, median, p95, lowest, rate, chk
+                        name, rounds, inner, median, p95, lowest, rate, acc
                     )
                 )
             }
         }
-        return median
     }
 
     static func signal(frames: Int, amplitude: Float) -> (left: [Float], right: [Float]) {
@@ -89,9 +79,8 @@ enum AudioBench {
         let bypassUnit = try makeSoundUnit(frames: frames) { _ in }
         let loud = AudioBench.signal(frames: frames, amplitude: 1.4)
         let quiet = AudioBench.signal(frames: frames, amplitude: 0.4)
-        let activeUs = renderBench("dsp_soundunit_active_512", unit: activeUnit, input: loud)
-        let bypassUs = renderBench("dsp_soundunit_bypass_512", unit: bypassUnit, input: quiet)
-        #expect(activeUs >= 0 && bypassUs >= 0)
+        renderBench("dsp_soundunit_active_512", unit: activeUnit, input: loud)
+        renderBench("dsp_soundunit_bypass_512", unit: bypassUnit, input: quiet)
     }
 
     @Test func dspLimiterPeaksAndQuiet512() {
@@ -102,7 +91,7 @@ enum AudioBench {
         let loud = AudioBench.signal(frames: frames, amplitude: 2.0)
         var workL = loud.left
         var workR = loud.right
-        let peakUs = AudioBench.run("dsp_limiter_peaks_512", batch: 128) {
+        AudioBench.run("dsp_limiter_peaks_512", batch: 128) {
             workL = loud.left
             workR = loud.right
             Fixtures.stereo(&workL, &workR) { peakLimiter.process($0, $1) }
@@ -119,13 +108,12 @@ enum AudioBench {
             workR = quiet.right
             Fixtures.stereo(&workL, &workR) { quietLimiter.process($0, $1) }
         }
-        let quietUs = AudioBench.run("dsp_limiter_quiet_512", batch: 256) {
+        AudioBench.run("dsp_limiter_quiet_512", batch: 256) {
             workL = quiet.left
             workR = quiet.right
             Fixtures.stereo(&workL, &workR) { quietLimiter.process($0, $1) }
             return workL[frames - 1]
         }
-        #expect(peakUs >= 0 && quietUs >= 0)
     }
 
     @Test func dspStereoActiveBalanceAndRamping512() {
@@ -142,7 +130,7 @@ enum AudioBench {
         for _ in 0..<8 {
             Fixtures.stereo(&workL, &workR) { fullStereo.process($0, $1, rate: AudioBench.rate) }
         }
-        let activeUs = AudioBench.run("dsp_stereo_active_512", batch: 256) {
+        AudioBench.run("dsp_stereo_active_512", batch: 256) {
             workL = source.left
             workR = source.right
             Fixtures.stereo(&workL, &workR) { fullStereo.process($0, $1, rate: AudioBench.rate) }
@@ -154,7 +142,7 @@ enum AudioBench {
         for _ in 0..<8 {
             Fixtures.stereo(&workL, &workR) { balanceStereo.process($0, $1, rate: AudioBench.rate) }
         }
-        let balanceUs = AudioBench.run("dsp_stereo_balance_only_512", batch: 256) {
+        AudioBench.run("dsp_stereo_balance_only_512", batch: 256) {
             workL = source.left
             workR = source.right
             Fixtures.stereo(&workL, &workR) { balanceStereo.process($0, $1, rate: AudioBench.rate) }
@@ -163,7 +151,7 @@ enum AudioBench {
 
         var rampStereo = Stereo()
         var toggle = false
-        let rampUs = AudioBench.run("dsp_stereo_ramping_512", batch: 128) {
+        AudioBench.run("dsp_stereo_ramping_512", batch: 128) {
             toggle.toggle()
             rampStereo.crossfeed = toggle ? 0.3 : 0.1
             rampStereo.balance = toggle ? 0.2 : -0.2
@@ -172,27 +160,25 @@ enum AudioBench {
             Fixtures.stereo(&workL, &workR) { rampStereo.process($0, $1, rate: AudioBench.rate) }
             return workL[frames - 1]
         }
-        #expect(activeUs >= 0 && balanceUs >= 0 && rampUs >= 0)
     }
 
-    @Test func dspBeatMel30s() throws {
+    @Test func dspBeatMel30s() {
         // 30 s in full mode, 1 s in smoke mode so routine `swift test` stays instant
         let seconds = AudioBench.full ? 30.0 : 1.0
         let total = Int(seconds * AudioBench.rate)
         let mono = (0..<total).map { Float(0.4 * sin(Double($0) * 0.03) + 0.2 * sin(Double($0) * 0.17)) }
-        let us = AudioBench.run("dsp_beatmel_30s", warmup: 1, samples: 5, batch: 1, realtimeBlock: false) {
+        AudioBench.run("dsp_beatmel_30s", warmup: 1, samples: 5, batch: 1, realtimeBlock: false) {
             guard let mel = BeatMel(rate: AudioBench.rate, seconds: seconds) else { return 0 }
             Fixtures.feed(mono, piece: 4_096) { mel.add(mono: $0, count: $1) }
             mel.finish()
             return Float(mel.frames) + (mel.mel.last ?? 0)
         }
-        #expect(us >= 0)
     }
 
     @Test func loaderHeldBlocksCoalesce() {
         let total: Int64 = 64 << 20
         let chunk: Int64 = 64 << 10
-        let us = AudioBench.run("loader_heldblocks_coalesce", warmup: 3, samples: 25, batch: 20, realtimeBlock: false) {
+        AudioBench.run("loader_heldblocks_coalesce", warmup: 3, samples: 25, batch: 20, realtimeBlock: false) {
             var held = HeldBlocks(total: total)
             var sum: Int64 = 0
             // Fill leading contiguous blocks plus interleaved blocks to exercise both write coalescing and O(1) runEnd(from: 0)
@@ -213,7 +199,6 @@ enum AudioBench {
             }
             return Float((sum >> 16) & 0xFFFF)
         }
-        #expect(us >= 0)
     }
 
     @Test func loaderLongStreamSeek() {
@@ -258,7 +243,7 @@ enum AudioBench {
         return unit
     }
 
-    private func renderBench(_ name: String, unit: SoundUnit, input: (left: [Float], right: [Float])) -> Double {
+    private func renderBench(_ name: String, unit: SoundUnit, input: (left: [Float], right: [Float])) {
         let frames = input.left.count
         let renderBlock = unit.internalRenderBlock
         let inLeft = UnsafeMutablePointer<Float>.allocate(capacity: frames)
@@ -287,15 +272,7 @@ enum AudioBench {
             }
             return noErr
         }
-        // Settle unit state before timing
-        for _ in 0..<8 {
-            abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * 4), mData: outLeft)
-            abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * 4), mData: outRight)
-            var flags = AudioUnitRenderActionFlags()
-            _ = renderBlock(&flags, &timestamp, AUAudioFrameCount(frames), 0, abl.unsafeMutablePointer, nil, pull)
-            timestamp.mSampleTime += Double(frames)
-        }
-        return AudioBench.run(name, batch: 128) {
+        func render() -> Float {
             abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * 4), mData: outLeft)
             abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * 4), mData: outRight)
             var flags = AudioUnitRenderActionFlags()
@@ -303,5 +280,8 @@ enum AudioBench {
             timestamp.mSampleTime += Double(frames)
             return outLeft[frames - 1] + outRight[frames - 1]
         }
+        // Settle unit state before timing
+        for _ in 0..<8 { _ = render() }
+        AudioBench.run(name, batch: 128, render)
     }
 }

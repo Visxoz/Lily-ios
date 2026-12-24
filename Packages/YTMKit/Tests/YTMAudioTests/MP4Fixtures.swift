@@ -6,18 +6,17 @@ import Testing
 extension Fixtures {
     private struct M4AKey: Hashable, Sendable {
         let hash: ContentHash
-        let rate: UInt64
         let format: AudioFormatID
     }
 
     private static let m4aCache = CoalescedCache<M4AKey, Data>()
 
     /// `samples` in both channels as AudioToolbox's own encoder writes AAC or HE-AAC in an `.m4a`, with Apple's gapless note
-    static func m4a(_ samples: [Float], rate: Double = 44_100, format: AudioFormatID = kAudioFormatMPEG4AAC) throws -> Data {
-        let key = M4AKey(hash: sampleHash(samples), rate: rate.bitPattern, format: format)
+    static func m4a(_ samples: [Float], format: AudioFormatID = kAudioFormatMPEG4AAC) throws -> Data {
+        let key = M4AKey(hash: sampleHash(samples), format: format)
         return try m4aCache.value(for: key) {
             let stored = AudioStreamBasicDescription(
-                mSampleRate: rate, mFormatID: format, mFormatFlags: 0, mBytesPerPacket: 0,
+                mSampleRate: 44_100, mFormatID: format, mFormatFlags: 0, mBytesPerPacket: 0,
                 mFramesPerPacket: format == kAudioFormatMPEG4AAC ? 1_024 : 2_048, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
             )
             var levels: [Int32] = []
@@ -74,11 +73,10 @@ extension MP4Writer {
         /// The media's ticks a second, each packet's 1,024 frames rounded down to whole ticks
         var scale = 44_100
         var edits: [UInt8] = []
-        var items: [[UInt8]] = []
+        /// As `Data` so a multi-megabyte one is never copied as `[UInt8]`
+        var items: [Data] = []
         /// QuickTime's meta has no version and flags
         var versionedMeta = true
-        /// Items ahead of `items`, as `Data` so a multi-megabyte one is never copied as `[UInt8]`
-        var itemData: [Data] = []
     }
 
     /// A sample entry around its cookie, AAC's in esds or with `type` alac ALAC's in alac
@@ -144,9 +142,9 @@ extension MP4Writer {
             ?? u32(1) + u32(UInt32(packets.count)) + u32(delta)
         let sizes = layout.uniform ? u32(UInt32(packets[0].count)) + u32(UInt32(packets.count))
             : u32(0) + u32(UInt32(packets.count)) + packets.flatMap { u32(UInt32($0.count)) }
-        let hasItems = !layout.items.isEmpty || !layout.itemData.isEmpty
+        let hasItems = !layout.items.isEmpty
         let hdlr = hasItems ? box("hdlr", [UInt8](repeating: 0, count: 8) + Array("mdirappl".utf8) + [UInt8](repeating: 0, count: 9)) : []
-        let ilstBodyCount = layout.items.reduce(0) { $0 + $1.count } + layout.itemData.reduce(0) { $0 + $1.count }
+        let ilstBodyCount = layout.items.reduce(0) { $0 + $1.count }
         let ilstCount = 8 + ilstBodyCount
         let metaBodyCount = (layout.versionedMeta ? 4 : 0) + hdlr.count + ilstCount
         let metaCount = 8 + metaBodyCount
@@ -192,11 +190,8 @@ extension MP4Writer {
             result.append(contentsOf: hdlr)
             result.append(contentsOf: u32(UInt32(ilstCount)))
             result.append(contentsOf: "ilst".utf8)
-            for item in layout.itemData {
-                result.append(item)
-            }
             for item in layout.items {
-                result.append(contentsOf: item)
+                result.append(item)
             }
         }
         if !layout.moovLast {
@@ -205,13 +200,8 @@ extension MP4Writer {
         return result
     }
 
-    /// An item of `value`, its type 1 UTF-8 text, 13 JPEG and 14 PNG
-    static func item(_ code: UInt32, _ value: [UInt8], type: UInt32 = 1) -> [UInt8] {
-        Array(itemData(code, value, type: type))
-    }
-
-    /// An item of `value` then `zeroPadding` zero bytes, as `Data` so a multi-megabyte one is never copied as `[UInt8]`
-    static func itemData(_ code: UInt32, _ value: [UInt8], zeroPadding: Int = 0, type: UInt32 = 1) -> Data {
+    /// An item of `value` then `zeroPadding` zero bytes, its type 1 UTF-8 text, 13 JPEG and 14 PNG
+    static func item(_ code: UInt32, _ value: [UInt8], zeroPadding: Int = 0, type: UInt32 = 1) -> Data {
         let size = UInt32(value.count + zeroPadding + 16)
         var result = Data(capacity: Int(size) + 8)
         result.append(contentsOf: u32(size + 8) + u32(code) + u32(size) + Array("data".utf8) + u32(type) + u32(0) + value)
@@ -221,13 +211,13 @@ extension MP4Writer {
     }
 
     /// A freeform item, as taggers write ReplayGain
-    static func freeform(_ name: String, _ value: String) -> [UInt8] {
-        box("----", box("mean", [0, 0, 0, 0] + Array("com.apple.iTunes".utf8)) + box("name", [0, 0, 0, 0] + Array(name.utf8))
-            + box("data", u32(1) + u32(0) + Array(value.utf8)))
+    static func freeform(_ name: String, _ value: String) -> Data {
+        Data(box("----", box("mean", [0, 0, 0, 0] + Array("com.apple.iTunes".utf8)) + box("name", [0, 0, 0, 0] + Array(name.utf8))
+            + box("data", u32(1) + u32(0) + Array(value.utf8))))
     }
 
     /// Apple's gapless note
-    static func gapless(priming: Int, frames: Int, padding: Int) -> [UInt8] {
+    static func gapless(priming: Int, frames: Int, padding: Int) -> Data {
         freeform("iTunSMPB", " 00000000 " + String(format: "%08X %08X %016llX", priming, padding, frames) + " 00000000 00000000")
     }
 }

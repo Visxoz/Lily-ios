@@ -258,9 +258,8 @@ import AVFoundation
         engine.send { $0.resume() }
     }
 
-    /// A running output keeps iOS awake while the next song opens
-    public func stop(keepingOutput: Bool = false) {
-        stop(output: keepingOutput ? .changingSong : .drain)
+    public func stop() {
+        stop(output: .drain)
     }
 
     package enum OutputHold: Sendable {
@@ -318,7 +317,7 @@ import AVFoundation
 
     /// Records of whole cached files whose keys start with `prefix`
     @concurrent
-    public nonisolated func cachedRecords(prefix: String) async -> [Data] {
+    public func cachedRecords(prefix: String) async -> [Data] {
         await engine.cachedRecords(prefix: prefix)
     }
 

@@ -3,20 +3,14 @@ import CoreAudio
 
 /// What the input proc answers once the input handed in is out, wait in ASCII
 private let resamplerNoDataNow: OSStatus = 0x7761_6974
-/// Upper bound on frames converted per input callback so byte counts never overflow UInt32
-private let resamplerMaxPackets = Int(UInt32.max) / MemoryLayout<Float>.size
 
-/// Builds a high-quality PCM sample rate converter, planar when stereo so channels match decoder buffers
+/// Builds a high-quality PCM sample rate converter, planar so channels match decoder buffers
 private func makeRateConverter(from source: Double, to target: Double, channels: UInt32) -> AudioConverterRef? {
     guard source > 0, target > 0, source.isFinite, target.isFinite else { return nil }
-    let flags = channels > 1 ? kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved : kAudioFormatFlagsNativeFloatPacked
-    func pcm(_ rate: Double) -> AudioStreamBasicDescription {
-        AudioStreamBasicDescription(
-            mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: flags,
-            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0
-        )
-    }
-    var (from, to) = (pcm(source), pcm(target))
+    var (from, to) = (
+        PacketDecoder.pcmDescription(sampleRate: source, channels: channels),
+        PacketDecoder.pcmDescription(sampleRate: target, channels: channels)
+    )
     var made: AudioConverterRef?
     guard AudioConverterNew(&from, &to, &made) == noErr, let converter = made else { return nil }
     // Normal priming, the default, already cancels the filter's delay, measured within half a frame
@@ -104,7 +98,7 @@ final class Resampler {
             return ended ? noErr : resamplerNoDataNow
         }
         // Hand at most what AudioToolbox asks for so large decoder chunks on low-rate streams never drop tail frames
-        let taken = min(input.count, max(Int(count.pointee), 1), resamplerMaxPackets)
+        let taken = min(input.count, max(Int(count.pointee), 1))
         data.pointee.mNumberBuffers = 1
         data.pointee.mBuffers = AudioBuffer(
             mNumberChannels: 1, mDataByteSize: UInt32(taken * MemoryLayout<Float>.size), mData: UnsafeMutableRawPointer(mutating: samples)
@@ -171,7 +165,7 @@ final class StereoResampler {
 
     /// Pulls into the fixed output buffer from `channels`, returning how many input frames the converter consumed
     func fill(from channels: Crossfade.Channels, count inputCount: Int) -> Int {
-        guard inputCount > 0, !inputEnded, !ended else { return 0 }
+        guard inputCount > 0, !inputEnded else { return 0 }
         input = (channels, inputCount)
         let produced = step()
         let consumed = inputCount - (input?.count ?? 0)
@@ -182,7 +176,6 @@ final class StereoResampler {
 
     /// Flushes remaining polyphase tail frames after decoder EOF, marking `ended` once drained
     func flush() {
-        guard !ended else { return }
         inputEnded = true
         if step() == 0 { ended = true }
     }
@@ -232,7 +225,7 @@ final class StereoResampler {
             buffers[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil)
             return inputEnded ? noErr : resamplerNoDataNow
         }
-        let taken = min(current.count, max(Int(count.pointee), 1), resamplerMaxPackets)
+        let taken = min(current.count, max(Int(count.pointee), 1))
         let bytes = UInt32(taken * MemoryLayout<Float>.size)
         buffers[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: bytes, mData: UnsafeMutableRawPointer(mutating: current.channels.left))
         buffers[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: bytes, mData: UnsafeMutableRawPointer(mutating: current.channels.right))
