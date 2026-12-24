@@ -45,7 +45,7 @@ final class StreamLoader {
     }
     private var held: HeldBlocks
     private(set) var isComplete: Bool
-    private var item: AudioItem
+    private(set) var item: AudioItem
     private let cache: AudioCache
     /// Kept so a cached 302 edge URL that drops or refuses can fall back once before refreshing
     private var originalURL: URL
@@ -140,13 +140,13 @@ final class StreamLoader {
         pace.demand(upTo: byte)
     }
 
-    /// Updates stream address and headers when a warmed partial download is reopened with a fresh resolve
-    func update(with fresh: AudioItem) {
+    /// Updates stream address and headers when a partial download is reopened with a fresh resolve
+    func update(with fresh: AudioItem, keepingFetch: Bool = true) {
         item = fresh
         setOrigin(fresh.url)
         headers = fresh.headers
         // Keep a warmed fetch so its buffered segment remainder, continuation and cookie carry on
-        if fetch == nil || fresh.fetch == nil {
+        if !keepingFetch || fetch == nil || fresh.fetch == nil {
             fetch = fresh.fetch
         }
     }
@@ -175,7 +175,8 @@ final class StreamLoader {
         var delivered = available
         var lastPublished = delivered
         if delivered > 0 { shared?.publish(reader, through: delivered) }
-        if delivered > 0, let failure = await replay(from: 0, upTo: delivered, onBytes) {
+        // A download's bytes are on disk, with no one to hand them to
+        if delivered > 0, !saving, let failure = await replay(from: 0, upTo: delivered, onBytes) {
             return failure
         }
         if total <= 0 || available < total, let failure = await unreachable() { return failure }

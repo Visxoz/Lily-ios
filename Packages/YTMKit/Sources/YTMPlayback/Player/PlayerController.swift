@@ -862,6 +862,7 @@ public struct MotionClip: Sendable {
             cheapOnly: stream.isLossless,
             pinned: pinned
         )
+        item.lastModified = stream.sabr?.lastModified
         if !local, !upload, stream.sabr == nil, !stream.isLossless {
             item.transfers = chooser.transfers(signedIn: signedIn, quality: quality)
         }

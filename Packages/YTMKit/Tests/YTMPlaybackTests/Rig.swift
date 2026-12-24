@@ -170,8 +170,11 @@ func lockedStore<Value: Codable & Equatable & Sendable>(_ value: Value, in file:
 }
 
 /// Polls for what a timer or another task brings about, rather than guess how long a busy machine takes
-@MainActor func until(_ ready: () -> Bool) async {
-    for _ in 0..<2_000 where !ready() { try? await Task.sleep(for: .milliseconds(1)) }
+nonisolated(nonsending) func until(_ ready: () async -> Bool) async {
+    for _ in 0..<2_000 {
+        if await ready() { return }
+        try? await Task.sleep(for: .milliseconds(1))
+    }
 }
 
 @MainActor func started(_ rig: Rig = Rig()) async -> Rig {

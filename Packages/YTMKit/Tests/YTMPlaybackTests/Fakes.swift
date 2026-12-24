@@ -130,7 +130,11 @@ final class FakeMusic: MusicService {
         if state.withLock({ $0.failing.contains(videoId) }) { throw YTMError(.unplayable, "No audio.") }
         if state.withLock({ $0.refused.contains(videoId) }) { throw YTMError(.unavailable, "Video unavailable") }
         var stream = Self.stream(videoId)
-        if let length = state.withLock({ $0.lengths[videoId] }) { stream.contentLength = length }
+        if let length = state.withLock({ $0.lengths[videoId] }) {
+            stream.contentLength = length
+            // The same file at a fresh address each time, as YouTube's are
+            stream.url.append(queryItems: ["itag": "251", "clen": "\(length)", "lmt": "1", "n": UUID().uuidString].map { URLQueryItem(name: $0, value: $1) })
+        }
         if state.withLock({ $0.lesser.contains(videoId) }) { stream.client = ClientProfile.iOSProducer.name }
         return stream
     }

@@ -175,7 +175,7 @@ import YTMCore
     @ObservationIgnored let toasts: AsyncStream<String>.Continuation
     @ObservationIgnored private let chooser: StreamChooser
     @ObservationIgnored let store: FileStore
-    @ObservationIgnored private let audio: AudioDownloader
+    @ObservationIgnored let audio: AudioDownloader
     @ObservationIgnored private weak var playAudio: (any AudioOutput)?
     /// Optional test seam overriding `AudioDownloader.adoptPlayCache` so unit tests stay isolated from system Caches
     @ObservationIgnored var adoptCached: (@Sendable (String, Int64) async -> Bool)?
@@ -552,14 +552,27 @@ import YTMCore
             pruneDueArtwork()
         }
         if saving || !unwanted.isEmpty { saveNow(droppingSetAside: droppingSetAside) }
+        dropParts()
         guard canDownload, !held, !indexHeld, !outOfRoom, resting == nil else { return }
         while nextWantedIndex < wanted.count, active.count < Self.simultaneous {
             let track = wanted[nextWantedIndex]
             nextWantedIndex += 1
-            if indexStorage.songs[track.id] == nil, active[track.id] == nil, failedStorage[track.id] == nil, !files.holds(track.id) { start(track) }
+            if active[track.id] == nil, isDue(track.id) { start(track) }
         }
         if !collectionArtworkDue.isEmpty { keepCollectionArtwork() }
         fetchLyrics()
+    }
+
+    private func isDue(_ id: String) -> Bool {
+        indexStorage.songs[id] == nil && wantedIDs.contains(id) && failedStorage[id] == nil && !files.holds(id)
+    }
+
+    /// Those of songs no longer to be fetched
+    private func dropParts() {
+        Task { [weak self, audio] in
+            let ids = await audio.partIDs.filter { self?.isDue($0) == false }
+            if !ids.isEmpty { await audio.dropParts(of: ids) }
+        }
     }
 
     /// Wanted and downloaded songs' artwork, collections' covers, and the songs' of the user's files
@@ -663,7 +676,8 @@ import YTMCore
     }
 
     private func finished(_ track: Track, _ serial: Int, _ result: Result<(stream: ResolvedStream, adopted: Bool), any Error>) {
-        guard active[track.id]?.serial == serial else { return }
+        // Cancelled, its part now held even if the song was removed meanwhile
+        guard active[track.id]?.serial == serial else { return dropParts() }
         active[track.id] = nil
         setProgress(nil, for: track.id)
         switch result {

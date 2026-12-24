@@ -13,6 +13,8 @@ public struct AudioItem: Sendable {
     /// Names the file in the disk cache, so the same encode plays from there next time.
     public let cacheKey: String
     package var transfers: AudioTransfers?
+    /// A SABR stream's encode, as its address names none
+    package var lastModified: UInt64?
     /// The correction to the reference loudness, turning down or up, applied only while the player normalises.
     public let loudnessDB: Float
     /// A fresh URL and headers for the same file, asked for when the old URL is refused part way through. Told
@@ -89,6 +91,12 @@ public struct AudioItem: Sendable {
     }
 
     var loudnessGain: Float { pow(10, loudnessDB / 20) }
+
+    /// Whether bytes held of `earlier` are this file's too, false when nothing names the encode
+    func continues(_ earlier: AudioItem) -> Bool {
+        guard contentLength > 0, cacheKey == earlier.cacheKey, lastModified == earlier.lastModified else { return false }
+        return lastModified == nil ? matchesFile(at: earlier.url, length: earlier.contentLength) : contentLength == earlier.contentLength
+    }
 
     /// A fresh signature can point at the same bytes, even on another server
     func matchesFile(at address: URL, length: Int64) -> Bool {
