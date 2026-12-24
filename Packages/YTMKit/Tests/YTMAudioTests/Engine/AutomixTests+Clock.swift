@@ -82,15 +82,19 @@ extension AutomixTests {
             Automix.layouts(gap: gap, most: most, detuned: detuned, outroBars: outroBars).map(sizes)
         }
         #expect(layouts(1.6, 16, false, 0) == [[4, 2, 2], [3, 3, 2], [2, 4, 2], [1, 5, 2], [1, 6, 1], [1, 1, 2], [1, 2, 1], [0, 1, 1]])
-        #expect(layouts(5, 16, false, 0).last == [0, 1, 1] && layouts(5.1, 16, false, 0).last != [0, 1, 1])
-        #expect(layouts(15.5, 16, false, 0) == [[4, 10, 2], [3, 11, 2], [2, 12, 2], [1, 13, 2], [1, 14, 1], [1, 6, 1]])
-        #expect(layouts(7, 16, false, 0) == [[3, 3, 2], [2, 4, 2], [1, 5, 2], [1, 6, 1], [1, 2, 1]], "8 bars where a gentle ramp fits them")
-        #expect(layouts(7.8, 4, false, 0) == [[1, 2, 1]])
-        // Past 10 BPM no 4 bars fit, so the shortest phrase that does, and no longer than 8, unsynced past 30 BPM
-        #expect(layouts(10, 4, false, 0) == [[1, 2, 1]])
-        #expect(layouts(10.1, 4, false, 0) == [[1, 5, 2], [1, 6, 1]])
-        #expect(layouts(15.4, 4, false, 0) == [[1, 6, 1]])
-        #expect(layouts(30, 4, false, 0) == [[1, 6, 1]] && layouts(30.1, 4, false, 0).isEmpty)
+        // The steepest ramps last, straight in over 2 bars up to 10 BPM and 4 up to 30, 8 bars up to 60
+        #expect(layouts(10, 16, false, 0).last == [0, 1, 1] && layouts(10.1, 16, false, 0).last == [0, 3, 1])
+        #expect(layouts(15.5, 16, false, 0) == [[4, 10, 2], [3, 11, 2], [2, 12, 2], [1, 13, 2], [1, 14, 1], [1, 6, 1], [0, 3, 1]])
+        #expect(layouts(25, 16, false, 0) == [[4, 10, 2], [3, 11, 2], [2, 12, 2], [1, 13, 2], [1, 14, 1], [1, 6, 1], [0, 3, 1]])
+        #expect(layouts(35, 16, false, 0) == [[1, 14, 1], [1, 6, 1]])
+        #expect(layouts(7, 16, false, 0) == [[3, 3, 2], [2, 4, 2], [1, 5, 2], [1, 6, 1], [1, 2, 1], [0, 1, 1]], "8 bars where a gentle ramp fits them")
+        #expect(layouts(7.8, 4, false, 0) == [[1, 2, 1], [0, 1, 1]])
+        // Past 10 BPM no 4 bars fit under 5 BPM a bar, so the shortest phrase that does, and no longer than 8, then the steepest
+        #expect(layouts(10, 4, false, 0) == [[1, 2, 1], [0, 1, 1]])
+        #expect(layouts(10.1, 4, false, 0) == [[1, 5, 2], [1, 6, 1], [0, 3, 1]])
+        #expect(layouts(15.4, 4, false, 0) == [[1, 6, 1], [0, 3, 1]])
+        #expect(layouts(30, 4, false, 0) == [[1, 6, 1], [0, 3, 1]])
+        #expect(layouts(30.1, 4, false, 0) == [[1, 6, 1]] && layouts(60, 4, false, 0) == [[1, 6, 1]] && layouts(60.1, 4, false, 0).isEmpty)
         // Detuned never past the 16 bars of any other pair, so a ramp of 18 left out, zero-lead fallbacks appended last
         #expect(layouts(45, 16, true, 0) == [[1, 9, 1], [0, 9, 1]])
         #expect(layouts(1.6, 16, true, 0) == [[1, 1, 1], [0, 1, 1]])

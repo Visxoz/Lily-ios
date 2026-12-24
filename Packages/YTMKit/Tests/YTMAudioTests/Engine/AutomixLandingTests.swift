@@ -115,13 +115,16 @@ struct AutomixLandingTests {
             let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
             return Automix.synced(tail: tail, intro: intro, rate: rate, room: room * Int(rate), voices: voices, heard: .unknown) != nil
         }
-        #expect(try fits(117, 127, room: 10))
-        #expect(try !fits(117, 127.001, room: 10))
+        // 2 bars up to 10 BPM apart and 4 up to 30
+        #expect(try fits(117, 127, room: 5))
+        #expect(try !fits(117, 127.001, room: 5))
+        #expect(try fits(117, 147, room: 10))
+        #expect(try !fits(117, 147.001, room: 10))
         #expect(try fits(100, 130, room: 30))
         #expect(try !fits(100, 130.001, room: 30))
     }
 
-    @Test func findsAShorterPhraseWhenTheFourBarRampIsTooSteep() throws {
+    @Test func takesFourSteeperBarsWhenALongerPhraseWouldBuryTheFirstWord() throws {
         var tail = try window(phrases: [18])
         var intro = try window(bpm: 132, words: [4.2..<8], phrases: [10.9])
         tail.energy = Data(repeating: 200, count: 120)
@@ -129,34 +132,52 @@ struct AutomixLandingTests {
         tail.loudDB = -10
         intro.loudDB = tail.loudDB
         let mix = try choose(tail, intro)
-        #expect(mix.start == Int(18 * rate))
-        let clock = try #require(mix.stretched?.clock)
-        #expect(clock.end == 24 && clock.rampTo - clock.rampFrom == 20)
-        intro.loudDB = -17
-        #expect(try choose(tail, intro).start == Int(14 * rate))
+        #expect(mix.start == Int(22 * rate))
+        let (clock, decks) = try #require(mix.stretched)
+        #expect(clock.end == 16 && clock.rampTo - clock.rampFrom == 12)
+        // The first word comes in the louder half of the fade-in, where the 6 bars between both phrase edges bury it
+        #expect(decks.incoming.playedFrames(4.2 * rate) >= Double(mix.frames) / 2)
     }
 
-    @Test func bringsAQuietOpeningWordForwardOnAMarkedBar() throws {
+    @Test func keepsAGentlerPhraseWhileNoWordIsUnderHalfGain() throws {
+        // 12 BPM apart, 8 bars hold a gentle ramp and 4 only one of 4 BPM a bar
+        let tail = try window()
+        let late = try choose(tail, window(bpm: 132, words: [8..<10]))
+        #expect(late.start == Int(14 * rate) && sizes(late.layout) == [1, 5, 2])
+        // A first word under half gain gives up the 8 bars
+        let early = try choose(tail, window(bpm: 132, words: [4.2..<8]))
+        #expect(early.start == Int(22 * rate) && sizes(early.layout) == [0, 3, 1])
+    }
+
+    @Test func bringsAQuietOpeningWordForwardOverTwoBars() throws {
         var tail = try window(bpm: 80, fade: 3, words: [13.3..<19.3], phrases: [21])
         var intro = try window(bpm: 74.55, bar: 3.1, words: [4.7..<8.7], phrases: [12.8])
         tail.energy = Data(repeating: 200, count: 108) + Data(repeating: 150, count: 12)
         intro.energy = Data(repeating: 200, count: 120)
+        // 5.45 BPM apart ramps straight in over 2 bars, the outgoing's last word over in the louder half of its fade-out
         let prior = try choose(tail, intro)
+        #expect(prior.landing == .bar && sizes(prior.layout) == [0, 1, 1])
+        let ended = max(0, 19.3 * rate - Double(prior.start))
+        #expect((prior.stretched?.decks.outgoing.playedFrames(ended) ?? ended) <= Double(prior.frames) / 2)
+        // Levels measured or not
         tail.loudDB = -10
         intro.loudDB = tail.loudDB
         let marked = try choose(tail, intro)
-        #expect(marked.landing == .bar && marked.start == prior.start + Int(3 * rate))
-        #expect(marked.frames + Int(3 * rate) == prior.frames)
+        #expect(marked.start == prior.start && marked.frames == prior.frames)
     }
 
-    @Test func keepsABetterBeatWhenTheMarkedBarWouldBuryTheLastWord() throws {
+    @Test func takesTwoBarsOnTheBarWhenFourWouldBuryTheLastWord() throws {
         var tail = try window(bpm: 138.6, bar: 0.61, fade: 1.75, words: [19.4..<25.4], phrases: [23.1])
         var intro = try window(bpm: 147.8, bar: 1.49, words: [5.8..<9.8], phrases: [6.4])
         tail.energy = Data(repeating: 200, count: 113) + Data(repeating: 150, count: 7)
         intro.energy = Data(repeating: 200, count: 120)
         tail.loudDB = -10
         intro.loudDB = tail.loudDB
-        #expect(try choose(tail, intro, heard: .apart).landing == .beat)
+        let mix = try choose(tail, intro, heard: .apart)
+        #expect(mix.landing == .bar && sizes(mix.layout) == [0, 1, 1])
+        // The last word ends in the louder half of the fade-out
+        let ended = 25.4 * rate - Double(mix.start)
+        #expect((mix.stretched?.decks.outgoing.playedFrames(ended) ?? ended) <= Double(mix.frames) / 2)
     }
 
     @Test func checksTheFinalAccentOnTheBarThatWasScored() throws {
@@ -305,17 +326,14 @@ struct AutomixLandingTests {
         #expect(try choose(tail, intro).start == Int(18 * rate))
     }
 
-    @Test func extendsAShortRampToAMarkedPhraseOnlyToCoverADeepDip() throws {
+    @Test func extendsAShortRampToAMarkedPhrase() throws {
         var tail = try window(phrases: [20])
         var intro = try window(bpm: 133, phrases: [9])
-        tail.beats?.source = .beatThis
-        intro.beats?.source = .music
         tail.energy = Data(repeating: 200, count: 120)
         intro.energy = tail.energy
-        #expect(try choose(tail, intro, room: 11).start == Int(22 * rate))
-        tail.energy?[87] = 172
-        tail.energy?[88] = 172
+        // 5 bars land on both phrase edges, 4 where no more fit
         #expect(try choose(tail, intro, room: 11).start == Int(20 * rate))
+        #expect(try choose(tail, intro, room: 9).start == Int(22 * rate))
     }
 
     @Test func leavesTheLastWordIntactEvenWhenThePhraseIsEarlier() throws {
@@ -326,24 +344,19 @@ struct AutomixLandingTests {
     }
 
     @Test func startsOnTheDownbeatWhenOnlyFourBarsFit() throws {
-        var tail = try window()
-        var intro = try window(bpm: 133)
-        tail.beats?.source = .beatThis
-        intro.beats?.source = .music
-        let chosen = try choose(tail, intro, room: 9)
-        let clock = try #require(chosen.stretched?.clock)
-        #expect(chosen.landing == .phrase)
-        #expect(clock.rampFrom == 0 && clock.rampTo == 12 && clock.end == 16)
-        #expect(clock.period(at: clock.frames) == clock.inPeriod)
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
-        func fits(_ next: Automix.Analysis) -> Bool {
-            Automix.synced(tail: tail, intro: next, rate: rate, room: Int(9 * rate), voices: voices, heard: .unknown) != nil
+        let tail = try window()
+        // 13 or 26 BPM apart ramps straight in over 3 bars
+        for bpm in [133.0, 146] {
+            let chosen = try choose(tail, window(bpm: bpm), room: 9)
+            let clock = try #require(chosen.stretched?.clock)
+            #expect(chosen.landing == .phrase)
+            #expect(clock.rampFrom == 0 && clock.rampTo == 12 && clock.end == 16)
+            #expect(clock.period(at: clock.frames) == clock.inPeriod)
         }
-        intro.beats?.source = .onsets
-        #expect(!fits(intro))
-        intro = try window(bpm: 136)
-        intro.beats?.source = .beatThis
-        #expect(!fits(intro))
+        // Past 30 BPM only 8 bars hold the ramp, and they don't fit
+        let intro = try window(bpm: 151)
+        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        #expect(Automix.synced(tail: tail, intro: intro, rate: rate, room: Int(9 * rate), voices: voices, heard: .unknown) == nil)
     }
 
     @Test func extendsAcrossADeepDipOnlyWithTwoClearVocalEdges() throws {

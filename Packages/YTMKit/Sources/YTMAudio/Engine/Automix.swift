@@ -38,8 +38,9 @@ enum Automix {
     private static let phrases = [16, 8, 4]
     /// Bars of the clock before the ramp and after it, at most
     private static let leadBars = 4, settleBars = 2
-    /// The ramp's steepest in BPM per bar, then the steeper one tried before giving up on the beat
-    private static let slope = 2.5, steepSlope = 5.0
+    /// The ramp's steepest in BPM per bar, the steeper one where no gentle one fits a phrase, then the steepest, tried
+    /// only where every gentler blend buries a word or leaves a deep dip
+    private static let slope = 2.5, steepSlope = 5.0, rescueSlope = 10.0
     /// The most bars a blend runs where either song's singing is unknown or the keys are apart
     private static let unsungBars = 4
     /// Beats to a bar
@@ -538,7 +539,7 @@ enum Automix {
             let skipped = end - ending
             return skipped > po && skipped > accentEdge
         }
-        enum Attempt { case normal, asIsOnly, recovery, marked }
+        enum Attempt { case normal, asIsOnly, marked }
         func fit(o0: Double, step: Double, d: Double, barred: Bool, trying list: some Sequence<Layout>) -> (plan: Synced?, score: Double) {
             var best: Synced?
             var bestScore = -Double.infinity
@@ -629,7 +630,7 @@ enum Automix {
                     }
                 }
                 let ranked = score - dip
-                guard ranked > bestScore, attempt != .recovery || ranked >= edges - 1 else { return }
+                guard ranked > bestScore else { return }
                 bestScore = ranked
                 matched = edges
                 bestDip = dip
@@ -652,19 +653,13 @@ enum Automix {
                 )
             }
             for layout in list {
-                // Try two bars if a full phrase would bury a word or leave a deep dip.
-                if bestScore >= -1, layout.lead + layout.ramp + layout.settle < phrases[2] { break }
+                // Try two bars or the steepest ramps only if a fuller, gentler phrase would bury a word or leave a deep dip.
+                let rescue = layout.lead + layout.ramp + layout.settle < phrases[2] || gap > steepSlope * Double(layout.ramp)
+                if bestScore >= -1, rescue { break }
                 consider(layout)
                 if bestScore == bestPossible || (heard == .detuned && bestScore >= -1) { break }
                 // One step earlier may find a phrase or stronger audio inside an unsung fade.
                 if heard != .detuned, trim >= step, bestScore < bestPossible - earlierCost { consider(layout, trim: trim) }
-            }
-            // If eight bars don't fit, keep the short ramp unless it leaves a deep dip.
-            let steep = heard != .detuned && gap > 2 * steepSlope
-            if best == nil, barred, steep, gap <= 3 * steepSlope,
-               out.source != .onsets, next.source != .onsets, voices.singing != nil {
-                consider((0, 3, 1), .recovery)
-                if best != nil, bestDip <= 0.25 { return rankedPlan() }
             }
             let conflicting = heard == .apart || heard == .detuned
             var beatBaseline: Double?
@@ -672,7 +667,7 @@ enum Automix {
                bestPossible > matched, voices.singing != nil, tail.hasEnergy, intro.hasEnergy,
                (!conflicting && intro.build == 0) || tail.quietEdge(below: -45) < barBeats * po {
                 // Keep a better beat fallback when a new phrase only beats the weak bar it replaces.
-                if !steep, bestScore < -1 { beatBaseline = rankedPlan().score }
+                if bestScore < -1 { beatBaseline = rankedPlan().score }
                 // A marked phrase can span an odd number of bars. Keep the tempo ramp gentle and both words at least as loud.
                 let count = found.layout.lead + found.layout.ramp + found.layout.settle
                 let fixed = conflicting || (found.stretched == nil && gap > 0)
@@ -778,8 +773,12 @@ enum Automix {
                 appendPhrase(bars)
                 if !choices.isEmpty { break }
             }
-        } else if bpm <= steepSlope {
-            choices.append((0, 1, 1))
+        }
+        // The steepest ramps come last, each shorter than any before it, 8 bars, then 4 or 2 straight in.
+        for (lead, bars) in [(1, phrases[1]), (0, phrases[2]), (0, 2)] {
+            let shortest = choices.last.map { $0.lead + $0.ramp + $0.settle } ?? .max
+            let ramp = bars - lead - 1
+            if bars < shortest, bpm <= rescueSlope * Double(ramp) { choices.append((lead, ramp, 1)) }
         }
         return choices
     }

@@ -397,6 +397,21 @@ extension AutomixTests {
         #expect(synced(out, next, voices: voices(30, 30)) == nil && plan(out, next).decks == nil)
     }
 
+    @Test func syncsBetweenCloseVoicesAtAnyTempoGap() {
+        let layout = { (next: Double, voices: Automix.Voices) in
+            let (tail, intro) = seeded(120, next)
+            return synced(tail, intro, voices: voices).map { sizes($0.layout) }
+        }
+        // The voices leave 4 bars, so straight in 18 or 26 BPM apart, and 2 bars 9 apart
+        #expect(layout(138, voices(6, 4)) == [0, 3, 1])
+        #expect(layout(146, voices(6, 4)) == [0, 3, 1])
+        #expect(layout(129, voices(2.5, 1)) == [0, 1, 1])
+        #expect(layout(131, voices(2.5, 1)) == nil, "no 2 bars past 10 BPM")
+        // Still the longest phrase that fits where the voices allow it
+        #expect(layout(138, voices(30, 30)) == [1, 6, 1])
+        #expect(layout(129, voices(30, 30)) == [2, 4, 2])
+    }
+
     @Test func meetsDoubleTimeAnOctaveDown() throws {
         // 140 BPM heard as 70 under 75, so sped up by 75 / 70 with its first downbeat on an outgoing one
         let (tail, intro) = seeded(75, 140)
@@ -461,9 +476,9 @@ extension AutomixTests {
     }
 
     @Test func shortensForTheVoicesInTheStatedOrder() {
-        // 150 into 168 BPM tries 16 bars then 8, and into 156 8 then 4, as the outgoing's last word comes later
+        // 150 into 168 BPM tries 16 bars then 8 then 4, and into 156 8 then 4 then 2, as the outgoing's last word comes later
         let tail = loudNoise(34, seed: steadyBeats(150, bars: true))
-        for (next, phrases) in [(168.0, Set([16, 8])), (156, [8, 4])] {
+        for (next, phrases) in [(168.0, Set([16, 8, 4])), (156, [8, 4, 2])] {
             let intro = loudNoise(30, seed: steadyBeats(next, bars: true))
             let order = Automix.layouts(gap: next - 150, most: 16, detuned: false, outroBars: 0).map(sizes)
             let taken = stride(from: 26.0, through: 0, by: -1).compactMap { last in
