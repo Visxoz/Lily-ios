@@ -48,7 +48,10 @@ struct FLACTagsTests {
         past.replaceSubrange(38..<42, with: [0x00, 0x00, 0x10, 0x00])
         var described = FLACWriter.picture(jpeg)
         described.replaceSubrange(18..<22, with: [0xFF, 0xFF, 0xFF, 0x7F])
-        #expect(try picture(file([(6, past), (6, described), (6, FLACWriter.picture(png, kind: 4))])) == Data(png))
+        var short = FLACWriter.picture(jpeg)
+        short[41] = 2 // The JPEG signature ends past the declared length.
+        #expect(try picture(file([(6, past), (6, described), (6, short), (6, FLACWriter.picture(png, kind: 4))])) == Data(png))
+        #expect(try picture(file([(6, FLACWriter.picture(Array(jpeg.prefix(3))))])) == nil)
     }
 
     @Test func readsEachFieldPastAPicture() throws {

@@ -166,8 +166,7 @@ public struct FileTags: Sendable, Equatable {
             try reader.skip(Int(reader.uint(4)) + 16)
             let length = try Int64(reader.uint(4))
             let start = body + Int64(reader.offset)
-            let magic = try reader.take(4)
-            guard length <= largestPicture, start + length <= body + size, isImage(magic) else { return nil }
+            guard (4...largestPicture).contains(length), start + length <= body + size, isImage(try reader.take(4)) else { return nil }
             return (kind, start..<start + length)
         }
     }
