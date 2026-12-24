@@ -21,7 +21,7 @@ init();
 """#
 
 private func trimmed(_ player: String) throws -> String {
-    try PlayerTrimmer.trim(Array(player.utf8))
+    try PlayerTrimmer(Array(player.utf8)).whole
 }
 
 @Suite struct JSTokenizerTests {
@@ -60,6 +60,14 @@ private func trimmed(_ player: String) throws -> String {
         var tokenizer = JSTokenizer(Array("a /* \n */ b c".utf8))
         let breaks = try (0..<3).map { _ in try tokenizer.next().newlineBefore }
         #expect(breaks == [false, true, false])
+    }
+
+    @Test func tellsATemplatesBracesFromABlocks() throws {
+        let found = try tokens("`a${ {b: `${c}`} }d${e}` / 2")
+        #expect(found.map(\.0) == [
+            .templateHead, .punctuator, .identifier, .punctuator, .templateHead, .identifier, .templateTail, .punctuator,
+            .templateMiddle, .identifier, .templateTail, .punctuator, .number,
+        ])
     }
 
     @Test func rejectsUnterminatedCode() {
@@ -110,6 +118,53 @@ private func trimmed(_ player: String) throws -> String {
         #expect(!script.contains("big=function"))
     }
 
+    /// YouTube's longest list has thousands of names, so following one mustn't queue the rest again each time
+    @Test(.timeLimit(.minutes(1))) func followsALongListOnce() throws {
+        let names = (0..<50_000).map { "a\($0)=\($0)" }.joined(separator: ",")
+        let script = try trimmed(#"var p={};(function(g){var window=this;var "# + names + #",make=function(a){a.mark("alr","yes");return a7};})(p);"#)
+        #expect(script.contains("var a0=0;") && script.contains("var a49999=49999;"))
+    }
+
+    /// `\u{FFFD}` is longer than the byte it stands for
+    @Test func readsANameOfBrokenText() throws {
+        let player = Array(testPlayer.replacing("var helper", with: "var ~,helper").utf8).map { $0 == UInt8(ascii: "~") ? 0xFF : $0 }
+        _ = try? PlayerTrimmer(player)
+    }
+
+    /// A list is kept in full, as its other names may do something the scrambler needs, without what those use later.
+    @Test func keepsAListInFull() throws {
+        let player = """
+            var _yt_player={};(function(g){var window=this;
+            const {odd}=big,small=function(x){return odd||x},other=1;
+            var make=function(a){a.mark("alr","yes");return small(a)},big;big.unused=1;
+            var apart=2;
+            })(_yt_player);
+            """
+        let script = try trimmed(player)
+        #expect(script.contains("""
+            const {odd}=big;
+            const small=function(x){return odd||x};
+            const other=1;
+            var make=function(a){a.mark("alr","yes");return small(a)};
+            var big;
+            big.unused=1;
+            _result.n
+            """))
+        #expect(script.contains("(make)("))
+    }
+
+    @Test func onlyAStatementOfTheBodyItselfMarksTheScrambler() throws {
+        func player(_ body: String) -> String {
+            "var _yt_player={};(function(g){var window=this;g.make=function(a){\(body)};})(_yt_player);"
+        }
+        for body in [#"a.mark("alr","yes")"#, #"if(a){b()}a.mark("alr","yes");c()"#, #"b();a.mark('alr','yes');"#] {
+            #expect(try trimmed(player(body)).contains("(g.make)("))
+        }
+        for body in [#"if(a){a.mark("alr","yes")}"#, #"b=a.mark("alr","yes")"#, #"a.mark("alr","yes").c()"#, #"this.mark("alr","yes")"#] {
+            #expect(throws: YTMError.self) { try trimmed(player(body)) }
+        }
+    }
+
     /// Statements JavaScript ends at a line break are split there, and get
     /// their semicolon back when kept.
     @Test func splitsStatementsAtLineBreaks() throws {
@@ -132,8 +187,8 @@ private func trimmed(_ player: String) throws -> String {
     @Test func findsPlayerVersionAndTimestamp() {
         #expect(PlayerScript.playerId(inIframeAPI: #"...trustedScriptURL("https:\/\/www.youtube.com\/s\/player\/67288f35\/www-widgetapi.vflset")"#) == "67288f35")
         #expect(PlayerScript.playerId(inIframeAPI: "nothing here") == nil)
-        #expect(PlayerScript.signatureTimestamp(in: Array("x={signatureTimestamp:20744,y:1}".utf8)) == 20744)
-        #expect(PlayerScript.signatureTimestamp(in: Array("a={sts:19876}".utf8)) == 19876)
+        #expect(PlayerScript.signatureTimestamp(in: Data("x={signatureTimestamp:20744,y:1}".utf8)) == 20744)
+        #expect(PlayerScript.signatureTimestamp(in: Data("a={sts:19876}".utf8)) == 19876)
     }
 
     @Test func checksThePlayerHourlyOrSoonerAfterAFailure() {
@@ -458,6 +513,70 @@ private func trimmed(_ player: String) throws -> String {
         let after200Valid = try await PlayerScript.load(store: store, known: after200Omitted, session: session)
         #expect(after200Valid.iframeEtag == "\"e3\"")
     }
+
+    private func reply(_ status: Int = 200, _ body: String = "") -> StubLog.Reply {
+        .init(status: status, headers: [:], body: Data(body.utf8))
+    }
+
+    private let iframe = #"https:\/\/www.youtube.com\/s\/player\/1234abcd\/www-widgetapi.vflset"#
+    private let player = testPlayer.replacing("var helper", with: "var sts={sts:20001};var helper")
+
+    @Test func standsTheDesktopBuildInForAPhoneBuildItCannotUse() async throws {
+        for bad in [reply(404), reply(200, "not a player"), reply(200, player.replacing("reverse()", with: "slice()"))] {
+            let dir = URL.temporaryDirectory.appending(path: "ytm-player-build-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = FileStore(directory: dir)
+            Self.stub.reset([reply(200, iframe), bad, reply(200, player)])
+            let script = try await PlayerScript.load(store: store, session: session)
+            #expect(script.id == "1234abcd" && script.signatureTimestamp == 20_001)
+            #expect(script.code.contains("_guard("), "the lean script is the one kept")
+            #expect(store.load(PlayerScript.self, from: .player)?.code == script.code)
+            #expect(try await script.solve(n: "abc", signature: nil).n == "cba")
+            let paths = Self.stub.seenRequests.withLock { $0.compactMap { $0.url?.path() } }
+            #expect(paths == [
+                "/iframe_api", "/s/player/1234abcd/player-plasma-ias-phone-en_US.vflset/base.js",
+                "/s/player/1234abcd/player_ias.vflset/en_US/base.js",
+            ])
+            #expect(!PlayerScript.isUnreadable("1234abcd", in: store))
+        }
+    }
+
+    @Test func marksAVersionNoBuildOfWhichCanBeRead() async throws {
+        // Older versions have no phone build
+        for phone in [reply(404), reply(200, "not a player")] {
+            let dir = URL.temporaryDirectory.appending(path: "ytm-player-build-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = FileStore(directory: dir)
+            Self.stub.reset([reply(200, iframe), phone, reply(200, "sts:1 not a player")])
+            await #expect(throws: YTMError.self) { try await PlayerScript.load(store: store, session: session) }
+            #expect(PlayerScript.isUnreadable("1234abcd", in: store))
+        }
+    }
+
+    @Test func neverMarksAVersionOverTheServerOrTheSolver() async throws {
+        let stuck = player.replacing("return x.split", with: "throw 1; return x.split")
+        for (phone, desktop) in [(reply(500), reply(200, "not a player")), (reply(200, stuck), reply(200, "not a player")), (reply(404), reply(404))] {
+            let dir = URL.temporaryDirectory.appending(path: "ytm-player-unsure-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = FileStore(directory: dir)
+            Self.stub.reset([reply(200, iframe), phone, desktop])
+            await #expect(throws: YTMError.self) { try await PlayerScript.load(store: store, session: session) }
+            #expect(!PlayerScript.isUnreadable("1234abcd", in: store))
+        }
+    }
+
+    /// Nothing that runs reads `first`, so the lean script would number `second` wrongly
+    @Test func keepsTheWholeScriptWhenALeanOneDisagrees() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-player-order-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ordered = player
+            .replacing("var unused", with: "var count=0;function next(){return ++count}var first=next(),second=next();var unused")
+            .replacing("join(\"\")", with: "join(\"\")+second+(x?\"\":first)")
+        Self.stub.reset([reply(200, iframe), reply(200, ordered)])
+        let script = try await PlayerScript.load(store: FileStore(directory: dir), session: session)
+        #expect(try script.code == trimmed(ordered))
+        #expect(try await script.solve(n: "abc", signature: nil).n == "cba2")
+    }
 }
 
 /// Serialised so spin-loop and memory-ceiling tests never starve or trip sibling solver timings
@@ -477,8 +596,99 @@ private func trimmed(_ player: String) throws -> String {
         """#
 
     @Test func solvesWithATrimmedPlayer() async throws {
-        let solution = try await Solver.solve(trimmed(testPlayer), n: "abc", signature: "x/y")
-        #expect(solution == Solver.Solution(n: "cba", signature: "y/x"))
+        for script in [try trimmed(testPlayer), try await lean(testPlayer)] {
+            #expect(try await Solver.solve(script, n: "abc", signature: "x/y") == Solver.Solution(n: "cba", signature: "y/x"))
+        }
+    }
+
+    private func used(_ player: String) async throws -> String {
+        let probe = try PlayerTrimmer(Array(player.utf8)).probe(n: "abc", signature: "xyz")
+        return try #require(await Solver.solve(probe, n: "", signature: nil).n)
+    }
+
+    private func lean(_ player: String) async throws -> String {
+        try await #require(PlayerTrimmer(Array(player.utf8)).lean(using: used(player)))
+    }
+
+    /// Only some inputs reach `rare`, one of them through a `catch` that would hide its absence
+    @Test func leanScriptsAnswerInFullForAnInputThatNeedsMore() async throws {
+        let player = testPlayer.replacing("var helper = function(x) { return", with: #"""
+            var rare = function(x) { return x + "!"; };
+            g.rarer = function(x) { return x + "?"; };
+            var helper = function(x) {
+                if (x === "rare") return rare(x);
+                if (x === "caught") try { return g.rarer(x); } catch (e) { return "hidden"; }
+                return
+            """#)
+        #expect(try await Set(used(player).split(separator: " ")) == [".make", "Url", "helper", "marker"])
+        let script = try await lean(player)
+        for (input, answer) in [("abc", "cba"), ("caught", "caught?"), ("abc", "cba")] {
+            #expect(try await Solver.solve(script, n: input, signature: nil).n == answer)
+        }
+        Solver.evict()
+        #expect(try await Solver.solve(script, n: "rare", signature: "caught") == Solver.Solution(n: "rare!", signature: "caught?"))
+    }
+
+    /// Each needs a list's other names, or a property found by a computed key, which a lean script can't know of
+    @Test(arguments: [
+        ("var count=0,bump=function(){return ++count},one=bump(),two=bump(),add=function(x){return x+two};", "cba2"),
+        ("var table={},pad=(table.k='+',0),add=function(x){return x+table.k};", "cba+"),
+        ("var from={m:'-'};const {m:sep}=from,add=function(x){return x+sep};", "cba-"),
+    ])
+    func wholeScriptsKeepWhatAListDoes(_ list: String, _ answer: String) async throws {
+        let player = testPlayer
+            .replacing("var helper", with: list + "var helper")
+            .replacing("return x.split(\"\").reverse().join(\"\")", with: "return add(x.split(\"\").reverse().join(\"\"))")
+        #expect(try await Solver.solve(trimmed(player), n: "abc", signature: nil).n == answer)
+    }
+
+    @Test func leanScriptsNoticeAPropertyFoundByAComputedKey() async throws {
+        let player = testPlayer.replacing("var helper = function(x) {", with: #"""
+            g.a1 = function(x) { return x + "!"; };
+            var all = function() { return g.a1; };
+            var helper = function(x) { if (x === "never") return all();
+                var found = g["a" + x.length]; if (x === "r" && found) return found(x);
+            """#)
+        #expect(try await !used(player).split(separator: " ").contains(".a1"))
+        let script = try await lean(player)
+        #expect(try await Solver.solve(script, n: "r", signature: nil).n == "r!")
+    }
+
+    /// `extra` alone fills in `table`, which only one input shows
+    @Test func leanScriptsAnswerInFullAfterAnyError() async throws {
+        let player = testPlayer.replacing("var helper = function(x) {", with: #"""
+            var table = {}, extra = (table.rare = function(x) { return x + "!"; }, 0);
+            var helper = function(x) { if (table && x === "rare") return table.rare(x);
+            """#)
+        let script = try await lean(player)
+        #expect(try await Solver.solve(script, n: "rare", signature: nil).n == "rare!")
+        #expect(try await Solver.solve(script, n: "abc", signature: nil).n == "cba")
+    }
+
+    @Test func leavesNothingOutOfAListThatDestructures() async throws {
+        let player = testPlayer.replacing("var helper", with: "var from = {m: 1}; const {m: hidden} = from, one = 1; var helper")
+            .replacing("return x.split", with: "one; return x.split")
+        #expect(try await PlayerTrimmer(Array(player.utf8)).lean(using: used(player)) == nil)
+    }
+
+    /// Every kind of definition the probe has to load by name, written so that a wrong value shows
+    @Test func leanScriptsKeepEveryKindOfDefinition() async throws {
+        let player = #"""
+            var _yt_player={};(function(g){var window=this;
+            const tag="\"\\'",odd=1;let bare,late=function(){return bare};
+            class Base{end(x){return x+tag}}
+            function flip(x){return x.split("").reverse().join("")}
+            g.state={};g.state.used=1;bare="-";
+            var Url=function(){this.p={}};Url.prototype.set=function(k,v){this.p[k]=v};
+            Url.prototype.get=function(k){return this.p[k]};
+            Url.prototype.run=function(){if(this.p.n)this.p.n=new Base().end(flip(this.p.n)+late()+g.state.used+typeof missing)};
+            g.make=function(a){a=new Url;a.mark=function(){};a.mark("alr","yes");return a};
+            })(_yt_player);
+            """#
+        #expect(try await Set(used(player).split(separator: " ")) == ["tag", "bare", "late", "Base", "flip", ".state", "Url", ".make"])
+        for script in [try trimmed(player), try await lean(player)] {
+            #expect(try await Solver.solve(script, n: "abc", signature: nil).n == #"cba-1undefined"\'"#)
+        }
     }
 
     @Test func reusesTheWarmedContextAndReplacesItForANewScript() async throws {
@@ -535,15 +745,17 @@ private func trimmed(_ player: String) throws -> String {
         )
     }
 
-    @Test func skipsJavaScriptWhenBothInputsAreNil() async throws {
+    @Test func loadsAScriptAheadOfItsFirstSolve() async throws {
         let runner = Solver.Runner(idleTimeout: .seconds(Int64.max))
-        #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
-        #expect(try await runner.solve("while (true) {}", n: nil, signature: nil) == Solver.Solution(n: nil, signature: nil))
+        let loads = #"if (globalThis.loaded) throw "loaded twice"; globalThis.loaded = true; "# + Self.countingScript
+        #expect(try await runner.solve(loads, n: nil, signature: nil) == Solver.Solution(n: nil, signature: nil))
+        #expect(try await runner.solve(loads, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
+        #expect(try await runner.solve(loads, n: nil, signature: nil) == Solver.Solution(n: nil, signature: nil))
         #expect(
-            try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil),
-            "empty solve returns early without touching the warmed context"
+            try await runner.solve(loads, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil),
+            "loading it again keeps the warmed context"
         )
-        YTMusic.evictSolver()
+        await #expect(throws: YTMError.self, "it really runs") { try await runner.solve("throw 1", n: nil, signature: nil) }
     }
 
     @Test func cancelsAQueuedSolveWithoutRunningOrEvicting() async throws {

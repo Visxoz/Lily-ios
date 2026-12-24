@@ -79,6 +79,7 @@ struct PremiumResolver: Sendable {
         videoId: String, as client: ClientProfile, authenticated: Bool = true, visitorData: String? = nil,
         wantTracking: Bool = true
     ) async throws -> JSON {
+        Solver.warm(player.code)
         // Not retried because the next client is the retry, and never paused or watched so a song never waits 40 s
         let mask = if !authenticated {
             PlayerResponse.sabrFieldMask

@@ -6,9 +6,9 @@ struct JSTokenizer {
     let source: [UInt8]
     private var offset: Int
     private let limit: Int
-    /// One entry per open `{`: true for a template's `${`, whose `}` carries on the template rather than closing a
-    /// block.
-    private var braces: [Bool] = []
+    private var openBraces = 0
+    /// How many braces were open at each unclosed `${`, whose `}` carries on the template rather than closing a block.
+    private var substitutions: [Int] = []
     /// The token before, which tells a regular expression from a division.
     private var previous: JSToken?
 
@@ -26,49 +26,56 @@ struct JSTokenizer {
         let start = offset
         let c = source[start]
         let kind: JSToken.Kind
+        var nesting: Int8 = 0
         switch c {
+        case UInt8(ascii: "("), UInt8(ascii: "["):
+            offset += 1
+            kind = .punctuator
+            nesting = 1
+        case UInt8(ascii: ")"), UInt8(ascii: "]"):
+            offset += 1
+            kind = .punctuator
+            nesting = -1
+        case UInt8(ascii: ";"), UInt8(ascii: ","), UInt8(ascii: ":"), UInt8(ascii: "~"), UInt8(ascii: "@"):
+            offset += 1
+            kind = .punctuator
+        case UInt8(ascii: "{"):
+            offset += 1
+            openBraces += 1
+            kind = .punctuator
+            nesting = 1
+        case UInt8(ascii: "}"):
+            if substitutions.last == openBraces {
+                substitutions.removeLast()
+                kind = try template(from: start + 1, continuing: true)
+                nesting = kind == .templateTail ? -1 : 0
+            } else {
+                offset += 1
+                openBraces -= 1
+                kind = .punctuator
+                nesting = -1
+            }
         case UInt8(ascii: "`"):
             kind = try template(from: start + 1, continuing: false)
-        case UInt8(ascii: "}") where braces.last == true:
-            braces.removeLast()
-            kind = try template(from: start + 1, continuing: true)
+            nesting = kind == .templateHead ? 1 : 0
         case UInt8(ascii: "\""), UInt8(ascii: "'"):
             try string(quote: c)
             kind = .string
         case UInt8(ascii: "0")...UInt8(ascii: "9"):
             number()
             kind = .number
-        case UInt8(ascii: "."), UInt8(ascii: "/"), UInt8(ascii: "?"):
-            if c == UInt8(ascii: "."), isDigit(at: start + 1) {
-                number()
-                kind = .number
-            } else if c == UInt8(ascii: "/"), regexMayFollow {
-                try regex()
-                kind = .regex
-            } else {
-                try punctuator()
-                kind = .punctuator
-            }
+        case UInt8(ascii: ".") where isDigit(at: start + 1):
+            number()
+            kind = .number
+        case UInt8(ascii: "/") where regexMayFollow:
+            try regex()
+            kind = .regex
+        case _ where Self.isIdentifierStart(c):
+            skipIdentifier(from: start + 1)
+            kind = .identifier
         default:
-            if Self.isIdentifierStart(c) {
-                offset += 1
-                while offset < limit, Self.isIdentifierPart(source[offset]) { offset += 1 }
-                kind = .identifier
-            } else {
-                try punctuator()
-                kind = .punctuator
-            }
-        }
-        let nesting: Int8 = switch kind {
-        case .templateHead: 1
-        case .templateTail: -1
-        case .punctuator where offset - start == 1:
-            switch c {
-            case UInt8(ascii: "("), UInt8(ascii: "["), UInt8(ascii: "{"): 1
-            case UInt8(ascii: ")"), UInt8(ascii: "]"), UInt8(ascii: "}"): -1
-            default: 0
-            }
-        default: 0
+            try punctuator()
+            kind = .punctuator
         }
         let token = JSToken(kind: kind, start: start, end: offset, newlineBefore: newline, nesting: nesting)
         previous = token
@@ -128,7 +135,7 @@ struct JSTokenizer {
                 return continuing ? .templateTail : .template
             case UInt8(ascii: "$") where byte(p + 1) == UInt8(ascii: "{"):
                 offset = p + 2
-                braces.append(true)
+                substitutions.append(openBraces)
                 return continuing ? .templateMiddle : .templateHead
             default:
                 p += 1
@@ -178,10 +185,7 @@ struct JSTokenizer {
             case UInt8(ascii: "["): inClass = true; p += 1
             case UInt8(ascii: "]"): inClass = false; p += 1
             case UInt8(ascii: "/") where !inClass:
-                p += 1
-                while p < limit, Self.isIdentifierPart(source[p]) { p += 1 }
-                offset = p
-                return
+                return skipIdentifier(from: p + 1)  // the flags
             case UInt8(ascii: "\n"), UInt8(ascii: "\r"): throw Self.malformed
             default: p += 1
             }
@@ -189,20 +193,18 @@ struct JSTokenizer {
         throw Self.malformed
     }
 
+    /// Moves on past a name whose first byte precedes `start`.
+    private mutating func skipIdentifier(from start: Int) {
+        offset = start
+        while offset < limit, Self.isIdentifierPart(source[offset]) { offset += 1 }
+    }
+
+    /// An operator; brackets and separators, always one byte, never get here.
     private mutating func punctuator() throws {
         let c = source[offset], c1 = byte(offset + 1), c2 = byte(offset + 2)
         let eq = UInt8(ascii: "=")
         let length: Int
         switch c {
-        case UInt8(ascii: "{"):
-            braces.append(false)
-            length = 1
-        case UInt8(ascii: "}"):
-            _ = braces.popLast()
-            length = 1
-        case UInt8(ascii: "("), UInt8(ascii: ")"), UInt8(ascii: "["), UInt8(ascii: "]"), UInt8(ascii: ";"),
-             UInt8(ascii: ","), UInt8(ascii: "~"), UInt8(ascii: ":"), UInt8(ascii: "@"):
-            length = 1
         case UInt8(ascii: "."):
             length = c1 == c && c2 == c ? 3 : 1
         case UInt8(ascii: "?"):

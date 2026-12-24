@@ -11,10 +11,10 @@ enum Solver {
     }
 
     static let timeLimit: Duration = .seconds(2)
-    /// A solve needs about 2 MB, the cap is on the whole app's footprint, which other work can grow meanwhile
+    /// A solve needs about 3 MB, the cap is on the whole app's footprint, which other work can grow meanwhile
     static let memoryLimit: UInt64 = 64 << 20
     /// Drops the warmed context once playback goes quiet so YouTube's code doesn't sit in memory
-    static let idleTimeout: Duration = .seconds(5 * 60)
+    static let idleTimeout: Duration = .seconds(30)
     /// How often, in seconds, the limits are checked while a script runs
     fileprivate static let checkInterval = 0.05
 
@@ -22,6 +22,11 @@ enum Solver {
 
     static func solve(_ code: String, n: String?, signature: String?) async throws -> Solution {
         try await shared.solve(code, n: n, signature: signature)
+    }
+
+    /// Loads `code` ahead of its first solve, as starting JavaScriptCore can take longer than YouTube's answer
+    static func warm(_ code: String) {
+        Task { try? await shared.solve(code, n: nil, signature: nil) }
     }
 
     /// Drops the shared warmed context on its serial queue without blocking the caller
@@ -64,9 +69,9 @@ enum Solver {
             memoryPressure.cancel()
         }
 
+        /// Without an input it only loads the script
         func solve(_ code: String, n: String?, signature: String?) async throws -> Solution {
             try Task.checkCancellation()
-            guard n != nil || signature != nil else { return Solution(n: nil, signature: nil) }
             let cancelled = CancelFlag()
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
@@ -99,7 +104,6 @@ enum Solver {
         }
 
         private func scheduleEviction() {
-            idleEvict?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 self?.evictNow()
             }
@@ -108,91 +112,54 @@ enum Solver {
         }
 
         private func solveNow(_ code: String, n: String?, signature: String?, cancelled: CancelFlag) throws -> Solution {
-            idleEvict?.cancel()
-            idleEvict = nil
+            // Same String storage matches in O(1) without hashing the full 200 KB script on every song
+            let reused = warmed?.code == code ? warmed : nil
+            // Only a clean solve puts its context back
+            evictNow()
 
-            // Same String storage matches in O(1) without hashing the full 200-500 KB script on every song
-            let existing = warmed?.code == code ? warmed : nil
-            if existing == nil { warmed = nil }
-
-            let limits: Limits
-            do {
-                limits = try Limits(timeLimit: timeLimit, cancelled: cancelled)
-            } catch {
-                evictNow()
-                throw error
+            let limits = try Limits(timeLimit: timeLimit, cancelled: cancelled)
+            guard let context = reused?.context ?? JSContext() else {
+                throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: JavaScriptCore didn't start."))
+            }
+            let group = JSContextGetGroup(context.jsGlobalContextRef)
+            limits.arm(group)
+            defer { withExtendedLifetime(context) { limits.disarm(group) } }
+            func check() throws {
+                switch limits.stop {
+                case .cancelled: throw CancellationError()
+                case .limit(let reason): throw YTMError(.unplayable, reason)
+                case nil: break
+                }
+                if cancelled.isCancelled { throw CancellationError() }
+                if let exception = context.exception { throw Solver.failure(exception.toString()) }
+            }
+            func call(_ name: String, _ function: JSValue?, _ input: String) throws -> String {
+                let result = function?.call(withArguments: [input])
+                try check()
+                guard let result, result.isString, let value = result.toString() else {
+                    throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: the \(name) function gave no answer."))
+                }
+                return value
             }
 
-            let context: JSContext
-            if let existing {
-                context = existing.context
+            let script: Warmed
+            if let reused {
+                script = reused
             } else {
-                guard let fresh = JSContext() else {
-                    throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: JavaScriptCore didn't start."))
-                }
-                context = fresh
+                let solvers = context.evaluateScript("(function (_result) {\n" + code + "\nreturn _result;\n})({});")
+                try check()
+                script = Warmed(
+                    code: code, context: context,
+                    nFunction: solvers?.objectForKeyedSubscript("n"), sigFunction: solvers?.objectForKeyedSubscript("sig")
+                )
             }
-
-            do {
-                let (solvers, nFunc, sigFunc, solution) = try withExtendedLifetime(limits) {
-                    let group = JSContextGetGroup(context.jsGlobalContextRef)
-                    limits.arm(group)
-                    defer { limits.disarm(group) }
-                    func check() throws {
-                        switch limits.stop {
-                        case .cancelled:
-                            throw CancellationError()
-                        case .limit(let reason):
-                            throw YTMError(.unplayable, reason)
-                        case nil:
-                            break
-                        }
-                        if cancelled.isCancelled { throw CancellationError() }
-                        if let exception = context.exception {
-                            throw Solver.failure(exception.toString())
-                        }
-                    }
-                    let solvers: JSValue?
-                    let nFunc: JSValue?
-                    let sigFunc: JSValue?
-                    if let existing {
-                        solvers = nil
-                        nFunc = existing.nFunction
-                        sigFunc = existing.sigFunction
-                    } else {
-                        context.evaluateScript("(function (_result) {\n" + code + "\n})(globalThis.__s = {});")
-                        try check()
-                        solvers = context.objectForKeyedSubscript("__s")
-                        nFunc = solvers?.objectForKeyedSubscript("n")
-                        sigFunc = solvers?.objectForKeyedSubscript("sig")
-                    }
-                    func call(_ name: String, _ function: JSValue?, _ input: String) throws -> String {
-                        let result = function?.call(withArguments: [input])
-                        try check()
-                        guard let result, result.isString, let value = result.toString() else {
-                            throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: the \(name) function gave no answer."))
-                        }
-                        return value
-                    }
-                    let solution = try Solution(
-                        n: n.map { try call("n", nFunc, $0) },
-                        signature: signature.map { try call("sig", sigFunc, $0) }
-                    )
-                    return (solvers, nFunc, sigFunc, solution)
-                }
-                if existing != nil {
-                    scheduleEviction()
-                } else if let solvers, solvers.isObject {
-                    warmed = Warmed(code: code, context: context, nFunction: nFunc, sigFunction: sigFunc)
-                    scheduleEviction()
-                } else {
-                    evictNow()
-                }
-                return solution
-            } catch {
-                evictNow()
-                throw error
-            }
+            let solution = try Solution(
+                n: n.map { try call("n", script.nFunction, $0) },
+                signature: signature.map { try call("sig", script.sigFunction, $0) }
+            )
+            warmed = script
+            scheduleEviction()
+            return solution
         }
     }
 

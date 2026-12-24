@@ -24,8 +24,10 @@ struct JSToken {
 }
 
 extension JSToken {
+    var range: Range<Int> { start..<end }
+
     func text(in source: [UInt8]) -> String {
-        String(decoding: source[start..<end], as: UTF8.self)
+        String(decoding: source[range], as: UTF8.self)
     }
 
     func isPunct(_ c: Unicode.Scalar, in source: [UInt8]) -> Bool {
@@ -33,7 +35,7 @@ extension JSToken {
     }
 
     func isWord(_ word: Word, in source: [UInt8]) -> Bool {
-        kind == .identifier && source[start..<end].elementsEqual(word.bytes)
+        kind == .identifier && source[range].elementsEqual(word.bytes)
     }
 }
 

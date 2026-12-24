@@ -3,16 +3,19 @@ import Foundation
 /// Just enough of the grammar to tell where each statement ends and what a top-level one declares or assigns.
 struct StatementReader {
     struct Statement {
-        var range: Range<Int>
-        var declares: [String] = []
-        /// Declared names and `g.X` properties it gives a value to.
-        var defines: [PlayerTrimmer.Key] = []
+        let range: Range<Int>
+        /// Leaves out the name a list declares, which isn't a use of it.
+        let uses: Range<Int>
+        /// Begins a `var`, `let` or `const` list, of which this is one name, and is left out of `range`.
+        var keyword: Word?
+        /// The key of the name or `g.X` property it gives a value to, as `PlayerTrimmer` has them.
+        var defines: String?
+        /// Whether `defines` is a name it declares.
+        var declares = false
         /// The source naming the URL scrambler, when this defines it.
         var scrambler: Range<Int>?
         /// Ends in `;`, or is a declaration ending in `}`, so another statement can follow directly.
-        var isTerminated = true
-        /// A `var`, `let` or `const` list, whose declared names are not uses.
-        var isDeclarationList = false
+        var isTerminated = false
     }
 
     private var tokenizer: JSTokenizer
@@ -36,84 +39,85 @@ struct StatementReader {
     // MARK: Top level
 
     /// What it defines, as yt-dlp's solver counts it: declarations, and expression statements that are a single
-    /// assignment. Other statements define nothing.
-    mutating func topLevelStatement(namespace: String) throws -> Statement {
+    /// assignment. Other statements define nothing. A list of declarations is appended name by name.
+    mutating func topLevelStatement(namespace: String, into statements: inout [Statement]) throws {
+        if let keyword = Word.declarations.first(where: { isWord(token, $0) }) {
+            return try declarations(keyword, into: &statements)
+        }
         let start = token.start
-        var statement = Statement(range: start..<start)
         // A declaration's closing brace ends it; an expression's may not.
         var isDeclaration = true
+        var declared: JSToken?
+        var defines: String?
+        var scrambler: Range<Int>?
         if isWord(token, .function) {
             let (name, marked) = try function()
-            if let name {
-                statement.declares.append(text(name))
-                if marked { statement.scrambler = name.start..<name.end }
-            }
+            declared = name
+            if marked { scrambler = name?.range }
         } else if isWord(token, .async) {
             try advance()
             if isWord(token, .function), !token.newlineBefore {
-                if let name = try function().name { statement.declares.append(text(name)) }
+                declared = try function().name
             } else {
                 isDeclaration = false
                 try expressionStatement(continuing: true)
             }
         } else if isWord(token, .class) {
-            if let name = try classDeclaration() { statement.declares.append(text(name)) }
-        } else if Word.declarations.contains(where: { isWord(token, $0) }) {
-            isDeclaration = false
-            try declarations(into: &statement)
+            declared = try classDeclaration()
         } else if token.kind == .identifier, !Word.statements.contains(where: { isWord(token, $0) }) {
             isDeclaration = false
-            try assignment(into: &statement, namespace: namespace)
+            (defines, scrambler) = try assignment(namespace: namespace)
         } else {
             try skipStatement()
         }
-        statement.defines += statement.declares.map(PlayerTrimmer.Key.symbol)
         // A stray closer consumes nothing, which would invert the range and stall the trimmer.
         guard let last, last.end > start else { throw JSTokenizer.malformed }
-        statement.range = start..<last.end
-        statement.isTerminated = isPunct(last, ";") || isDeclaration && isPunct(last, "}")
-        return statement
+        statements.append(Statement(
+            range: start..<last.end, uses: start..<last.end, defines: defines ?? declared.map(text), declares: declared != nil,
+            scrambler: scrambler, isTerminated: isPunct(last, ";") || isDeclaration && isPunct(last, "}")
+        ))
     }
 
     /// `var a = 1, b = function () {…};`, noting a scrambler among them.
-    private mutating func declarations(into statement: inout Statement) throws {
-        statement.isDeclarationList = true
-        try advance()
+    private mutating func declarations(_ keyword: Word, into statements: inout [Statement]) throws {
         repeat {
-            if isPunct(token, ",") { try advance() }
-            if token.kind == .identifier {
-                statement.declares.append(text(token))
-                let name = token
+            try advance()
+            let target = token
+            let isName = target.kind == .identifier
+            if isName {
                 try advance()
-                if isPunct(token, "=") {
-                    try advance()
-                    if try initialFunctionIsScrambler() { statement.scrambler = name.start..<name.end }
-                }
-            } else if isPunct(token, "{") || isPunct(token, "[") {
-                // A destructuring pattern names nothing yt-dlp's solver tracks.
-                try skipBalanced()
-                if isPunct(token, "=") {
-                    try advance()
-                    try expression(stopAtComma: true, continuing: false)
-                }
             } else {
-                throw JSTokenizer.malformed
+                // A destructuring pattern names nothing yt-dlp's solver tracks.
+                guard isPunct(token, "{") || isPunct(token, "[") else { throw JSTokenizer.malformed }
+                try skipBalanced()
             }
+            var marked = false
+            if isPunct(token, "=") {
+                try advance()
+                marked = try initialFunctionIsScrambler()
+            }
+            let end = (last ?? target).end
+            statements.append(Statement(
+                range: target.start..<end, uses: (isName ? target.end : target.start)..<end, keyword: keyword,
+                defines: isName ? text(target) : nil, declares: isName,
+                scrambler: marked && isName ? target.range : nil
+            ))
         } while isPunct(token, ",")
         try endStatement()
     }
 
-    /// `a = …`, `a.b[c] = …` or `g.X = …` defines its target's root name, or `g.X` for the namespace. A sequence or
+    /// `a = …`, `a.b[c] = …` or `g.X = …` defines its target's root name, or `.X` for the namespace. A sequence or
     /// any other expression defines nothing.
-    private mutating func assignment(into statement: inout Statement, namespace: String) throws {
+    private mutating func assignment(namespace: String) throws -> (defines: String?, scrambler: Range<Int>?) {
         let root = token
         let rootName = text(root)
-        var key = PlayerTrimmer.Key.symbol(rootName)
+        var key = rootName
         var first = true
         try advance()
         if isPunct(token, ":") {
             try advance()
-            return try skipStatement()  // a label
+            try skipStatement()  // a label
+            return (nil, nil)
         }
         while isPunct(token, ".") || isPunct(token, "[") {
             if isPunct(token, "[") {
@@ -121,20 +125,24 @@ struct StatementReader {
             } else {
                 try advance()
                 guard token.kind == .identifier else { throw JSTokenizer.malformed }
-                if first, rootName == namespace { key = .namespace(text(token)) }
+                if first, rootName == namespace { key = "." + text(token) }
                 try advance()
             }
             first = false
         }
-        let targetEnd = last?.end ?? root.end
-        guard isAssignmentOperator(token), !isWord(root, .this) else { return try expressionStatement(continuing: true) }
-        let plain = isPunct(token, "=")
-        try advance()
-        let marked = try initialFunctionIsScrambler() && plain
-        guard !isPunct(token, ",") else { return try expressionStatement(continuing: true) }
-        statement.defines.append(key)
-        if marked { statement.scrambler = root.start..<targetEnd }
-        try endStatement()
+        let target = root.start..<(last ?? root).end
+        var marked = false
+        if isAssignmentOperator(token), !isWord(root, .this) {
+            let plain = isPunct(token, "=")
+            try advance()
+            marked = try initialFunctionIsScrambler() && plain
+            if !isPunct(token, ",") {
+                try endStatement()
+                return (key, marked ? target : nil)
+            }
+        }
+        try expressionStatement(continuing: true)
+        return (nil, nil)
     }
 
     /// Reads an initialiser or assigned value, and whether it is exactly a non-async function expression whose body
@@ -222,40 +230,41 @@ struct StatementReader {
         guard isPunct(token, "(") else { throw JSTokenizer.malformed }
         try skipBalanced()
         guard isPunct(token, "{") else { throw JSTokenizer.malformed }
-        var recent = RecentTokens()
-        var depth = 0
+        try advance()
+        var depth = 1
         var marked = false
-        repeat {
+        // How much of the marker the body's current statement spells, nil once it differs.
+        var spelt: Int? = 0
+        while depth > 0 {
             guard token.kind != .end else { throw JSTokenizer.malformed }
-            let opens = isOpening(token), closes = isClosing(token)
-            if closes { depth -= 1 }
-            if !marked, closes && depth == 0 || depth == 1 && isPunct(token, ";") {
-                marked = isMarker(recent)
+            depth += Int(token.nesting)
+            let isSemicolon = depth == 1 && isPunct(token, ";")
+            if spelt == Self.markerLength, isSemicolon || depth == 0 { marked = true }
+            if isSemicolon || depth == 1 && isPunct(token, "}") {
+                spelt = 0
+            } else if let count = spelt {
+                spelt = isMarker(token, at: count) ? count + 1 : nil
             }
-            recent.append(token, level: depth)
-            if opens { depth += 1 }
             try advance()
-        } while depth > 0
+        }
         return (name, marked)
     }
 
-    /// The last tokens before a statement's end spell `X.y("alr","yes")`, directly in the function's body, not in a
-    /// nested block.
-    private func isMarker(_ recent: RecentTokens) -> Bool {
-        func at(_ i: Int, level: Int) -> JSToken? { recent[i].level == level ? recent[i].token : nil }
-        let (open, openLevel) = recent[0]
-        guard openLevel == 0 && isPunct(open, "{") || openLevel == 1 && (isPunct(open, ";") || isPunct(open, "}")),
-              let object = at(1, level: 1), object.kind == .identifier,
-              !isWord(object, .this), !isWord(object, .super),
-              let dot = at(2, level: 1), isPunct(dot, "."),
-              let method = at(3, level: 1), method.kind == .identifier,
-              let call = at(4, level: 1), isPunct(call, "("),
-              let alr = at(5, level: 2), isString(alr, "alr"),
-              let comma = at(6, level: 2), isPunct(comma, ","),
-              let yes = at(7, level: 2), isString(yes, "yes"),
-              let close = at(8, level: 1), isPunct(close, ")")
-        else { return false }
-        return true
+    private static let markerLength = 8
+
+    /// Whether `token` is the marker's `index`th, of `X.y("alr","yes")`.
+    private func isMarker(_ token: JSToken, at index: Int) -> Bool {
+        switch index {
+        case 0: token.kind == .identifier && !isWord(token, .this) && !isWord(token, .super)
+        case 1: isPunct(token, ".")
+        case 2: token.kind == .identifier
+        case 3: isPunct(token, "(")
+        case 4: isString(token, "alr")
+        case 5: isPunct(token, ",")
+        case 6: isString(token, "yes")
+        case 7: isPunct(token, ")")
+        default: false
+        }
     }
 
     /// `class [name] [extends …] {…}`.
@@ -369,21 +378,5 @@ struct StatementReader {
     private func isIncrement(_ token: JSToken) -> Bool {
         token.kind == .punctuator && token.end - token.start == 2 && source[token.start + 1] == source[token.start]
             && (source[token.start] == UInt8(ascii: "+") || source[token.start] == UInt8(ascii: "-"))
-    }
-}
-
-/// The last nine tokens with their bracket depth, enough to recognise `X.y("alr","yes")` and what precedes it.
-struct RecentTokens {
-    private var ring = Array(repeating: (token: JSToken(kind: .end, start: 0, end: 0, newlineBefore: false), level: -1), count: 9)
-    private var oldest = 0
-
-    mutating func append(_ token: JSToken, level: Int) {
-        ring[oldest] = (token, level)
-        oldest = oldest == 8 ? 0 : oldest + 1
-    }
-
-    /// The `index`th token, oldest first.
-    subscript(index: Int) -> (token: JSToken, level: Int) {
-        ring[(oldest + index) % 9]
     }
 }

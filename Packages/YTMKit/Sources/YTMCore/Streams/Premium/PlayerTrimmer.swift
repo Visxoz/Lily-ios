@@ -2,120 +2,216 @@ import Foundation
 
 /// Keeps only the top-level statements the URL scrambler needs, as yt-dlp's solver (github.com/yt-dlp/ejs) does, so
 /// JavaScriptCore loads a few hundred KB, not several MB. Inner scopes aren't tracked, so a shadowing local keeps
-/// extra code: harmless, where a missed dependency breaks.
-enum PlayerTrimmer {
-    enum Key: Hashable {
-        case symbol(String)
-        /// A property of the player's namespace parameter, `g.X`.
-        case namespace(String)
-    }
-
+/// extra code: harmless, where a missed dependency breaks. A tenth of that ever runs, which `lean` cuts it down to.
+///
+/// Its scripts, run as the body of `function (_result) {…}`, set `_result.n` and `_result.sig` to functions that
+/// unscramble them. A name is a key as it is, and a property of the player's namespace parameter, `g.X`, as `.X`.
+struct PlayerTrimmer {
     private static let layout = YTMError(.parse, String(localized: "YouTube's player script has an unexpected layout."))
 
-    /// A script that, run as the body of `function (_result) {…}`, sets `_result.n` and `_result.sig` to functions
-    /// that unscramble them.
-    static func trim(_ source: [UInt8]) throws -> String {
+    private let source: [UInt8]
+    private let namespace: String
+    /// `var _yt_player={};(function(g){` and `})(_yt_player);`
+    private let opening: Range<Int>, closing: Range<Int>
+    /// Those the scrambler may need, in the player's order.
+    private let statements: [StatementReader.Statement]
+
+    init(_ source: [UInt8]) throws {
+        self.source = source
         var reader = try StatementReader(source)
 
-        // var _yt_player={};(function(g){ … })(_yt_player);
         let programStart = reader.token.start
         try reader.skipStatement()
         for opening in ["(", "function", "("] {
-            guard reader.text(reader.token) == opening else { throw layout }
+            guard reader.text(reader.token) == opening else { throw Self.layout }
             try reader.advance()
         }
-        guard reader.token.kind == .identifier else { throw layout }
+        guard reader.token.kind == .identifier else { throw Self.layout }
         let namespace = reader.text(reader.token)
         try reader.advance()
-        guard reader.isPunct(reader.token, ")") else { throw layout }
+        guard reader.isPunct(reader.token, ")") else { throw Self.layout }
         try reader.advance()
-        guard reader.isPunct(reader.token, "{") else { throw layout }
-        let bodyStart = reader.token.end
+        guard reader.isPunct(reader.token, "{") else { throw Self.layout }
+        opening = programStart..<reader.token.end
         try reader.advance()
 
-        var statements: [StatementReader.Statement] = []
+        var all: [StatementReader.Statement] = []
+        /// The names of one list, by the index of each.
+        var lists: [Int: Range<Int>] = [:]
         while !reader.isPunct(reader.token, "}") {
-            guard reader.token.kind != .end else { throw layout }
+            guard reader.token.kind != .end else { throw Self.layout }
             // Every statement consumes a token at least, so this moves on.
-            statements.append(try reader.topLevelStatement(namespace: namespace))
+            let first = all.count
+            try reader.topLevelStatement(namespace: namespace, into: &all)
+            if all.count > first + 1 {
+                for index in first..<all.count { lists[index] = first..<all.count }
+            }
         }
         let bodyEnd = reader.token.start
         try reader.advance()
-        guard reader.isPunct(reader.token, ")") else { throw layout }
+        guard reader.isPunct(reader.token, ")") else { throw Self.layout }
         try reader.advance()
-        guard reader.isPunct(reader.token, "(") else { throw layout }
+        guard reader.isPunct(reader.token, "(") else { throw Self.layout }
         try reader.skipBalanced()
         if reader.isPunct(reader.token, ";") { try reader.advance() }
-        guard reader.token.kind == .end, let wrapperEnd = reader.last?.end else { throw layout }
+        guard reader.token.kind == .end, let wrapperEnd = reader.last?.end else { throw Self.layout }
+        closing = bodyEnd..<wrapperEnd
+        self.namespace = namespace
 
-        // The first statement is `var window=this;`, which the stubs replace, though the names it declares still count.
-        var declared: Set<String> = [namespace]
-        for statement in statements { declared.formUnion(statement.declares) }
-        var definedBy: [Key: [Int]] = [:]
-        for (index, statement) in statements.enumerated().dropFirst() {
-            for key in statement.defines where isTracked(key, declared: declared) {
-                definedBy[key, default: []].append(index)
-            }
+        // The first statement is `var window=this;`, which the stubs replace, though the name it declares still counts.
+        var definers: [String: [Int]] = [namespace: []]
+        for statement in all where statement.declares {
+            if let key = statement.defines { definers[key] = [] }
         }
-        let scramblers = statements.indices.dropFirst().filter { statements[$0].scrambler != nil }
-        guard !scramblers.isEmpty else {
+        for (index, statement) in all.enumerated().dropFirst() {
+            // A name the player doesn't declare is a browser global.
+            guard let key = statement.defines, key.hasPrefix(".") || definers[key] != nil else { continue }
+            definers[key, default: []].append(index)
+        }
+        var pending = all.indices.dropFirst().filter { all[$0].scrambler != nil }
+        guard !pending.isEmpty else {
             throw YTMError(.parse, String(localized: "The URL scrambler wasn't found in YouTube's player script."))
         }
 
-        var keep = [Bool](repeating: false, count: statements.count)
-        var pending = scramblers
+        var keep = [Bool](repeating: false, count: all.count)
         while let index = pending.popLast() {
             guard !keep[index] else { continue }
             keep[index] = true
-            let uses = try references(in: statements[index], of: source, namespace: namespace, declared: declared)
-            for key in uses {
-                pending += definedBy[key, default: []].filter { !keep[$0] }
+            // A list's other names may have side effects, or be destructured and so unknown here.
+            if let list = lists[index] { pending += [index - 1, index + 1].filter(list.contains) }
+            try Self.forEachReference(in: all[index].uses, of: source, namespace: namespace) { key in
+                // Each key's definers are only followed once.
+                pending += definers.removeValue(forKey: key) ?? []
             }
         }
+        statements = zip(all, keep).compactMap { $1 ? $0 : nil }
+    }
 
-        var out = [UInt8]()
-        out.reserveCapacity(512 << 10)
-        out += setup.utf8
-        out += source[programStart..<bodyStart]
-        out.append(UInt8(ascii: "\n"))
-        for (statement, kept) in zip(statements, keep) where kept {
+    // MARK: Scripts
+
+    /// Every statement the scrambler may need.
+    var whole: String {
+        String(decoding: script(of: statements), as: UTF8.self)
+    }
+
+    /// Its `n` ignores its input and gives the keys that unscrambling these uses, separated by spaces. Each key's
+    /// statements wait as text until it is first read or set, which isn't the player's order, so its answers aren't used.
+    func probe(n: String, signature: String) -> String {
+        var texts: [String: [UInt8]] = [:]
+        for statement in statements {
+            guard let key = statement.defines else { continue }
+            // Evaluated, `class A {}` would declare `A` for that evaluation alone.
+            if statement.declares, statement.keyword == nil { texts[key, default: []] += "\(key)=".utf8 }
+            texts[key, default: []] += source[statement.range]
+            texts[key, default: []] += ";\n".utf8
+        }
+        var out = Array((Self.setup + Self.later).utf8)
+        out += "globalThis.\(namespace) = _namespace;\n".utf8
+        let bare = texts.removeValue(forKey: namespace) ?? []
+        for (key, text) in texts {
+            out += "_later(\"\(key)\", ".utf8
+            out += Self.literal(text)
+            out += ");\n".utf8
+        }
+        out += "(0, eval)(".utf8
+        out += Self.literal(bare)
+        out += """
+            );
+            \(results)
+            const _solve = { ..._result };
+            _result.n = () => {
+                for (const turned of [(x) => x, (x) => [...x].reverse().join("")]) {
+                    _solve.n(turned("\(n)"));
+                    _solve.sig(turned("\(signature)"));
+                }
+                return _used.join(" ");
+            };
+            """.utf8
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Only the statements of the keys `probe` gave. Should an input ever reach for another, `whole`, which it holds as
+    /// text, answers from then on. Nil if a list destructures, as what that declares isn't known.
+    func lean(using probed: String) throws -> String? {
+        guard statements.allSatisfy({ $0.defines != nil }) else { return nil }
+        let used = Set(probed.split(separator: " ").map(String.init)).union([namespace])
+        let kept = statements.filter { $0.defines.map(used.contains) ?? false }
+        let known = Set(statements.compactMap(\.defines))
+        // A property can be reached by a computed key, a name only by itself.
+        var missing = known.filter { $0.hasPrefix(".") && !used.contains($0) }
+        for statement in kept {
+            try Self.forEachReference(in: statement.range, of: source, namespace: namespace) { key in
+                if known.contains(key), !used.contains(key) { missing.insert(key) }
+            }
+        }
+        // Sorted so that one player always gives one script.
+        let names = missing.sorted()
+        let globals = names.filter { !$0.hasPrefix(".") }, members = names.filter { $0.hasPrefix(".") }.map { $0.dropFirst() }
+        var out = Array(Self.trap.utf8)
+        out += "_trap(globalThis, \"\(globals.joined(separator: " "))\");\n".utf8
+        out += script(of: kept, first: "_trap(\(namespace), \"\(members.joined(separator: " "))\");\n")
+        out += "\n_guard(".utf8
+        out += Self.literal(script(of: statements))
+        out += ");\n".utf8
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// `statements` in the player's own wrapper, after `first`.
+    private func script(of statements: [StatementReader.Statement], first: String = "") -> [UInt8] {
+        var out = Array(Self.setup.utf8)
+        out.reserveCapacity(256 << 10)
+        out += source[opening]
+        out += "\n\(first)".utf8
+        for statement in statements {
+            if let keyword = statement.keyword {
+                out += keyword.bytes
+                out.append(UInt8(ascii: " "))
+            }
             out += source[statement.range]
             // A statement ended by a line break needs a semicolon now that another may follow.
             if !statement.isTerminated { out.append(UInt8(ascii: ";")) }
             out.append(UInt8(ascii: "\n"))
         }
-        let solvers = scramblers.compactMap { statements[$0].scrambler }.map { range in
-            solver(String(decoding: source[range], as: UTF8.self))
-        }
-        out += "_result.n = \(multiTry(solvers, field: "n"));\n_result.sig = \(multiTry(solvers, field: "sig"));\n".utf8
-        out += source[bodyEnd..<wrapperEnd]
-        return String(decoding: out, as: UTF8.self)
+        out += results.utf8
+        out += source[closing]
+        return out
     }
 
-    /// A `g.X` property or a top-level name the player declares, not a browser global.
-    private static func isTracked(_ key: Key, declared: Set<String>) -> Bool {
-        switch key {
-        case .namespace: true
-        case .symbol(let name): declared.contains(name)
-        }
+    /// Sets `_result.n` and `_result.sig`.
+    private var results: String {
+        let solvers = statements.compactMap(\.scrambler).map { Self.solver(String(decoding: source[$0], as: UTF8.self)) }
+        return "_result.n = \(Self.multiTry(solvers, field: "n"));\n_result.sig = \(Self.multiTry(solvers, field: "sig"));\n"
     }
 
-    /// Names after a dot, object keys and the names a `var` list declares aren't uses, and `g.X` depends only on what
-    /// defines `g.X`: the player's one long `var` list would otherwise keep everything.
-    private static func references(
-        in statement: StatementReader.Statement, of source: [UInt8], namespace: String, declared: Set<String>
-    ) throws -> Set<Key> {
-        var tokenizer = JSTokenizer(source, range: statement.range)
-        var found = Set<Key>()
+    /// A JavaScript string of `text`.
+    private static func literal(_ text: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = []
+        out.reserveCapacity(text.count + text.count / 8 + 2)
+        out.append(UInt8(ascii: "\""))
+        for byte in text {
+            switch byte {
+            case UInt8(ascii: "\n"): out += "\\n".utf8
+            case UInt8(ascii: "\r"): out += "\\r".utf8
+            case UInt8(ascii: "\""), UInt8(ascii: "\\"): out += [UInt8(ascii: "\\"), byte]
+            default: out.append(byte)
+            }
+        }
+        out.append(UInt8(ascii: "\""))
+        return out
+    }
+
+    // MARK: References
+
+    /// Names after a dot and object keys aren't uses, and `g.X` depends only on what defines `g.X`.
+    private static func forEachReference(
+        in range: Range<Int>, of source: [UInt8], namespace: String, _ body: (String) -> Void
+    ) throws {
+        var tokenizer = JSTokenizer(source, range: range)
         func isDot(_ token: JSToken?) -> Bool {
             guard let token, token.kind == .punctuator else { return false }
             let length = token.end - token.start
             return source[token.end - 1] == UInt8(ascii: ".")
                 && (length == 1 || length == 2 && source[token.start] == UInt8(ascii: "?"))
-        }
-        func isDeclaring(_ token: JSToken?) -> Bool {
-            guard let token else { return false }
-            return token.isPunct(",", in: source) || Word.declarations.contains { token.isWord($0, in: source) }
         }
         /// `{a: …}` and `, a: …` name a property rather than use `a`.
         func isPropertyKey(after previous: JSToken?, before next: JSToken) -> Bool {
@@ -125,28 +221,62 @@ enum PlayerTrimmer {
         // The two tokens before the current one, and the one after it.
         var older: JSToken?, previous: JSToken?
         var current = try tokenizer.next()
-        var depth = 0
         while current.kind != .end {
             let next = try tokenizer.next()
             if current.kind == .identifier {
-                if statement.isDeclarationList, depth == 0, isDeclaring(previous) {
-                    // A name the list declares.
-                } else if isDot(previous) {
+                if isDot(previous) {
                     if let older, older.kind == .identifier, older.text(in: source) == namespace {
-                        found.insert(.namespace(current.text(in: source)))
+                        body("." + current.text(in: source))
                     }
                 } else if !isPropertyKey(after: previous, before: next) {
                     let word = current.text(in: source)
-                    if !(word == namespace && isDot(next)), declared.contains(word) {
-                        found.insert(.symbol(word))
-                    }
+                    if !(word == namespace && isDot(next)) { body(word) }
                 }
             }
-            depth += Int(current.nesting)
             (older, previous, current) = (previous, current, next)
         }
-        return found
     }
+
+    // MARK: JavaScript
+
+    /// Makes a key a property that evaluates its statements when first read or set, then is an ordinary one. It is
+    /// `undefined` before they run, as a `var` is.
+    private static let later = #"""
+    const _namespace = {}, _used = [];
+    const _later = (key, text) => {
+        const [owner, name] = key[0] === "." ? [_namespace, key.slice(1)] : [globalThis, key];
+        const define = (how) => Object.defineProperty(owner, name, { configurable: true, enumerable: true, ...how });
+        const run = () => { _used.push(key); define({ value: undefined, writable: true }); (0, eval)(text); };
+        define({ get() { run(); return owner[name]; }, set(value) { run(); owner[name] = value; } });
+    };
+
+    """#
+
+    /// Notes any use of a name that was left out, as the player may catch the error. `_guard` then, or on any error, has
+    /// the whole script answer, which has all its names in a scope of its own.
+    private static let trap = #"""
+    let _missed = false;
+    const _trap = (owner, names) => {
+        const miss = () => { _missed = true; throw new Error("left out"); };
+        for (const name of names.split(" ").filter(Boolean)) Object.defineProperty(owner, name, { get: miss, set: miss });
+    };
+    const _guard = (whole) => {
+        const lean = { ..._result };
+        const answer = (field) => (input) => {
+            if (!_missed) {
+                try {
+                    const value = lean[field](input);
+                    if (!_missed) return value;
+                } catch { _missed = true; }
+                new Function("_result", whole)(_result);
+            }
+            return _result[field](input);
+        };
+        _result.n = answer("n");
+        _result.sig = answer("sig");
+    };
+
+    """#
 
     /// Browser globals the player expects, as yt-dlp's solver stubs them.
     private static let setup = #"""

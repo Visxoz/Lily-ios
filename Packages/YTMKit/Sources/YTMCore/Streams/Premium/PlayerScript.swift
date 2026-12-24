@@ -21,6 +21,8 @@ struct PlayerScript: Codable, Sendable {
 
     private static let iframeAPI = "https://www.youtube.com/iframe_api"
     private static let unreadableCap = 16
+    /// The phone's build scrambles as the desktop's does in two thirds of the download, which stands in should it change
+    private static let builds = ["player-plasma-ias-phone-en_US.vflset", "player_ias.vflset/en_US"]
 
     /// Inputs the player must change before a new version is trusted, as it is cached until YouTube's next one.
     /// Premium formats always need the signature.
@@ -30,8 +32,13 @@ struct PlayerScript: Codable, Sendable {
 
     /// Whether it changes both check inputs
     func unscrambles() async throws -> Bool {
-        let check = try await solve(n: Self.checkN, signature: Self.checkSignature)
-        return check.n != Self.checkN && check.signature != Self.checkSignature
+        try await Self.checked(code) != nil
+    }
+
+    /// The script's answer to the check inputs, nil unless it changes both
+    private static func checked(_ code: String) async throws -> Solver.Solution? {
+        let answer = try await Solver.solve(code, n: checkN, signature: checkSignature)
+        return answer.n != checkN && answer.signature != checkSignature ? answer : nil
     }
 
     /// `known` or the saved script if still current, else fetched and checked
@@ -67,35 +74,63 @@ struct PlayerScript: Codable, Sendable {
         }
         if isUnreadable(id, in: store) { throw YTMError(.parse, String(localized: "This version of YouTube's player can't be read.")) }
 
+        var failure = wrongAnswer
+        var isUnreadable = false, isUnsure = false
+        for build in builds {
+            do {
+                var player = try await prepare(id: id, build: build, speculative: speculative, session: session)
+                player.iframeEtag = etag
+                store.save(player, to: .player)
+                return player
+            } catch let error as YTMError where error.kind != .network {
+                Logger.premium.info("player \(id, privacy: .public): \(build, privacy: .public) failed, \(error.message, privacy: .private)")
+                failure = error
+                if error.kind == .parse || error == wrongAnswer {
+                    isUnreadable = true
+                } else if error.status != 404 {
+                    // The server, or running out of time or memory, says nothing about the version
+                    isUnsure = true
+                }
+            }
+        }
+        if isUnreadable, !isUnsure { markUnreadable(id, in: store) }
+        throw failure
+    }
+
+    /// Fetches one build of a version, cuts it down and checks what is left
+    private static func prepare(
+        id: String, build: String, speculative: Bool, session: URLSession
+    ) async throws -> PlayerScript {
         let clock = ContinuousClock()
         let started = clock.now
-        let source = try await [UInt8](fetch("https://www.youtube.com/s/player/\(id)/player_ias.vflset/en_US/base.js", speculative: speculative, session: session))
+        let source = try await fetch("https://www.youtube.com/s/player/\(id)/\(build)/base.js", speculative: speculative, session: session)
         let fetched = clock.now
-        let player: PlayerScript
-        do {
-            guard let timestamp = signatureTimestamp(in: source) else {
-                throw YTMError(.parse, String(localized: "The signature timestamp wasn't found in YouTube's player."))
-            }
-            player = PlayerScript(
-                id: id, signatureTimestamp: timestamp, code: try PlayerTrimmer.trim(source),
-                checkedAt: .now, iframeEtag: etag
-            )
-        } catch {
-            markUnreadable(id, in: store)
-            throw error
+        guard let timestamp = signatureTimestamp(in: source) else {
+            throw YTMError(.parse, String(localized: "The signature timestamp wasn't found in YouTube's player."))
         }
+        let trimmer = try PlayerTrimmer([UInt8](source))
+        let whole = trimmer.whole
         let trimmed = clock.now
-        // A throw may be time or memory, so only a wrong answer marks the version
-        guard try await player.unscrambles() else {
-            markUnreadable(id, in: store)
-            throw wrongAnswer
-        }
+        guard let answer = try await checked(whole) else { throw wrongAnswer }
+        let lean = try await lean(trimmer, answering: answer)
         Logger.premium.info("""
             player \(id, privacy: .public): fetched in \(fetched - started, privacy: .public), \
-            trimmed from \(source.count >> 10) to \(player.code.utf8.count >> 10) KB in \(trimmed - fetched, privacy: .public)
+            trimmed from \(source.count >> 10) to \(whole.utf8.count >> 10) KB in \(trimmed - fetched, privacy: .public), \
+            checked in \(clock.now - trimmed, privacy: .public), \(lean == nil ? "whole" : "lean", privacy: .public)
             """)
-        store.save(player, to: .player)
-        return player
+        return PlayerScript(id: id, signatureTimestamp: timestamp, code: lean ?? whole, checkedAt: .now)
+    }
+
+    /// The script cut down to what runs, nil unless it gives the whole one's `answer`
+    private static func lean(_ trimmer: PlayerTrimmer, answering answer: Solver.Solution) async throws -> String? {
+        do {
+            let probe = trimmer.probe(n: checkN, signature: checkSignature)
+            guard let used = try await Solver.solve(probe, n: checkN, signature: nil).n,
+                  let lean = try trimmer.lean(using: used) else { return nil }
+            return try await checked(lean) == answer ? lean : nil
+        } catch is YTMError {
+            return nil
+        }
     }
 
     static func isUnreadable(_ id: String, in store: FileStore) -> Bool {
@@ -115,11 +150,11 @@ struct PlayerScript: Codable, Sendable {
         return nil
     }
 
-    private static let timestampMarkers = [Array("signatureTimestamp:".utf8), Array("sts:".utf8)]
+    private static let timestampMarkers = [Data("signatureTimestamp:".utf8), Data("sts:".utf8)]
 
-    static func signatureTimestamp(in source: [UInt8]) -> Int? {
+    static func signatureTimestamp(in source: Data) -> Int? {
         for marker in timestampMarkers {
-            guard let start = source.firstRange(of: marker)?.upperBound else { continue }
+            guard let start = source.range(of: marker)?.upperBound else { continue }
             var value = 0
             var count = 0
             var overflow = false
