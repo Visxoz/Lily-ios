@@ -29,7 +29,7 @@ enum StreamChecks {
         for client in ClientProfile.plainStreamClients {
             await report.check("stream client \(client.name)") { findings in
                 for song in Live.songs.prefix(2) {
-                    let stream = try await resolver.resolve(videoId: song.id, as: client, maxKbps: nil)
+                    let stream = try await resolver.resolve(videoId: song.id, as: client)
                     findings.audit(stream, song.title, seconds: song.seconds, maxKbps: nil)
                     findings.expect(stream.headers["User-Agent"] == client.userAgent, "\(song.title): not downloaded as \(client.name)")
                     findings.note("\(song.title): " + (try await findings.probe(stream, song.title)))

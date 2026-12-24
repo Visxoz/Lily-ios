@@ -6,16 +6,16 @@ import Foundation
 extension Findings {
     static let probeLength = 64 << 10
 
-    mutating func audit(_ stream: ResolvedStream, _ label: String, seconds: Int?, maxKbps: Int?) {
+    mutating func audit(_ stream: ResolvedStream, _ label: String, seconds: Int, maxKbps: Int?) {
         let itags: Set<Int> = stream.codec == .opus ? [249, 250, 251, 774] : [139, 140, 141]
         expect(itags.contains(stream.itag), "\(label): itag \(stream.itag) isn't \(stream.codec)")
         expect(HTTP.isAllowed(stream.url), "\(label): a URL the app refuses")
         expect(stream.headers["User-Agent"]?.isEmpty == false, "\(label): no User-Agent to download with")
         expect(stream.contentLength > 0, "\(label): no length")
         if let maxKbps { expect(stream.bitrate <= maxKbps * 1000, "\(label): \(stream.bitrate / 1000) kbps over the \(maxKbps) cap") }
-        if let seconds, let duration = stream.duration {
+        if let duration = stream.duration {
             expect(abs(duration - Double(seconds)) < 2, "\(label): \(duration) s, wanted \(seconds)")
-        } else if seconds != nil {
+        } else {
             fail("\(label): no duration")
         }
     }
@@ -48,5 +48,24 @@ extension Findings {
         }
         return "\(stream.badge) itag \(stream.itag), \(stream.contentLength >> 10) KB, \(source.packets.count) packets in 64 KB"
             + (deep ? ", past 1 MB" : "") + (stream.loudnessDb.map { String(format: ", %+.1f dB", $0) } ?? ", no loudness")
+    }
+}
+
+extension Live {
+    /// The whole file in ranges, as googlevideo throttles large ones.
+    static func download(_ url: URL, headers: [String: String], length: Int64) async throws -> Data {
+        var request = URLRequest(url: url)
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        var file = Data()
+        while file.count < length {
+            let end = min(Int64(file.count) + StreamLoader.rangeLength, length)
+            request.setValue("bytes=\(file.count)-\(end - 1)", forHTTPHeaderField: "Range")
+            let (data, response) = try await HTTP.data(for: request)
+            guard response.statusCode == 206, !data.isEmpty else {
+                throw YTMError(.unplayable, "The file's URL answered \(response.statusCode) with \(data.count) bytes at byte \(file.count).")
+            }
+            file += data
+        }
+        return file
     }
 }

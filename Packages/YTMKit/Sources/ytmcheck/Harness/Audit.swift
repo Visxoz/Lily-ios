@@ -46,7 +46,7 @@ extension Findings {
         for card in cards {
             let name = "\(label) › \(card.title.isEmpty ? card.id : card.title)"
             expect(!card.id.isEmpty, "\(name): no ID")
-            expect(!card.title.trimmed.isEmpty, "\(name): no title")
+            expect(!card.title.allSatisfy(\.isWhitespace), "\(name): no title")
             switch card.kind {
             case .genre:
                 expect(card.color != nil, "\(name): a genre without its colour")
@@ -92,10 +92,6 @@ extension Findings {
         let repeated = ids.filter { !seen.insert($0).inserted }
         expect(repeated.isEmpty, "\(label): repeated \(Set(repeated).sorted().prefix(5))")
     }
-}
-
-private extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
 extension Page {

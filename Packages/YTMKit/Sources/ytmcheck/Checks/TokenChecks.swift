@@ -20,7 +20,7 @@ enum TokenChecks {
             let stream = try await tokens.resolve(videoId: song.id, maxKbps: nil, itag: nil, visitorData: visitor)
             findings.audit(stream, "url", seconds: song.seconds, maxKbps: nil)
             findings.note("url: " + (try await findings.probe(stream, "url")))
-            let whole = try await download(stream, &findings)
+            let whole = try await Live.download(stream.url, headers: stream.headers, length: stream.contentLength)
 
             let sabr = try await tokens.resolve(videoId: song.id, maxKbps: nil, itag: stream.itag, visitorData: visitor, sabrOnly: true)
             guard let fetch = Live.api.sabrFetch(for: sabr) else { return findings.fail("SABR: no stream") }
@@ -35,24 +35,6 @@ enum TokenChecks {
             findings.expect(part == whole.dropFirst(Int(middle.lowerBound)).prefix(middle.count), "SABR: the middle differs")
             findings.note("SABR: \(all.count >> 10) KB in \(took), the middle matches")
         }
-    }
-
-    /// The whole file a megabyte at a time, as the player asks, each range answered in part
-    private static func download(_ stream: ResolvedStream, _ findings: inout Findings) async throws -> Data {
-        var file = Data()
-        while Int64(file.count) < stream.contentLength {
-            var request = URLRequest(url: stream.url)
-            for (name, value) in stream.headers { request.setValue(value, forHTTPHeaderField: name) }
-            let end = min(Int64(file.count) + (1 << 20), stream.contentLength) - 1
-            request.setValue("bytes=\(file.count)-\(end)", forHTTPHeaderField: "Range")
-            let (data, response) = try await HTTP.data(for: request)
-            guard response.statusCode == 206, !data.isEmpty else {
-                findings.fail("url: \(response.statusCode) at byte \(file.count)")
-                return file
-            }
-            file += data
-        }
-        return file
     }
 
     private static func collect(_ bytes: AsyncThrowingStream<Data, any Error>) async throws -> Data {

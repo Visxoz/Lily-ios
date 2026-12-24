@@ -2,8 +2,6 @@ import AVFoundation
 import Foundation
 @testable import YTMCore
 
-/// Moving art, an Apple cover found and playable, none for a made-up album by a real artist, a Tidal cover found and
-/// none where Tidal has none, and a Canvas given a cookie
 enum MotionChecks {
     /// In the run's own folder, and the UK's catalogue whatever this Mac's region.
     static let artwork = MotionArtwork(directory: Live.directory.appending(path: "motion", directoryHint: .isDirectory), storefront: "gb")

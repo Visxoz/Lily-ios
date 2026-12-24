@@ -38,7 +38,7 @@ let arguments = CommandLine.arguments.dropFirst()
 let command = arguments.first ?? ""
 let rest = arguments.dropFirst().joined(separator: " ")
 
-guard await Live.requireSignedOut() else {
+guard await !Live.api.auth.isSignedIn else {
     print("ytmcheck runs signed out, but this Mac holds the app's Google session.")
     finish(2)
 }

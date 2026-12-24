@@ -8,8 +8,8 @@ enum Inspect {
         case "home": return .home
         case "explore": return .explore
         case "charts": return .charts
-        case "new-releases", "newreleases": return .newReleases
-        case "moods", "moods-and-genres", "moodsandgenres": return .moodsAndGenres
+        case "new-releases": return .newReleases
+        case "moods": return .moodsAndGenres
         default: break
         }
         let parts = text.split(separator: ":", maxSplits: 2).map(String.init)
@@ -19,7 +19,6 @@ enum Inspect {
             case "artist": return .artist(parts[1])
             case "playlist": return .playlist(parts[1])
             case "genre": return .genre(parts[1])
-            case "search": return .search(parts.dropFirst().joined(separator: ":"))
             case "browse": return .browse(id: parts[1], params: parts.count > 2 ? parts[2] : nil)
             default: return nil
             }

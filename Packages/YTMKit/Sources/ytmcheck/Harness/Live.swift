@@ -27,11 +27,6 @@ enum Live {
     static let playlist = "RDCLAK5uy_n20FRYQXNt1p1wS55Nj2r14IouO5we"
     /// Longer than a batch (100), so it loads in several.
     static let longPlaylist = "PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj"
-
-    /// A Mac that somehow holds the app's Keychain session is refused rather than used.
-    static func requireSignedOut() async -> Bool {
-        await !api.auth.isSignedIn
-    }
 }
 
 struct Song: Sendable {

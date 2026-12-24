@@ -111,7 +111,6 @@ enum CatalogueChecks {
             let genre = try await Live.api.tracks(of: Card(kind: .genre, id: "x", title: "Pop"))
             let song = try await Live.api.tracks(of: Card(kind: .song, id: Live.songs[0].id, title: "", track: Live.songs[0].track))
             findings.expect(genre.isEmpty && song.isEmpty, "genre or song cards queue tracks of their own")
-            findings.note("album \(album.count), playlist and artist as above")
         }
 
         await report.check("songVersion") { findings in

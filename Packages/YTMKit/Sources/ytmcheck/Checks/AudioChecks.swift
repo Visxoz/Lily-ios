@@ -21,29 +21,20 @@ enum AudioChecks {
 
         await report.check("audio AAC") { findings in
             let song = Live.songs[0]
-            guard let stream = try await aac(song, &findings) else { return }
-            try await play([item(song, stream: stream)], &findings)
+            try await play([item(song, stream: try await aac(song))], &findings)
         }
 
         // Files no check above plays, so each downloads afresh and the seek is fetched first.
         await report.check("audio seek ahead") { findings in
             let opus = Live.songs[0], song = Live.songs[1]
             try await play([item(opus, stream: try await Live.api.stream(videoId: opus.id, quality: .high))], from: 300, &findings)
-            guard let stream = try await aac(song, &findings) else { return }
-            try await play([item(song, stream: stream)], from: 150, &findings)
+            try await play([item(song, stream: try await aac(song))], from: 150, &findings)
         }
     }
 
-    private static func aac(_ song: Song, _ findings: inout Findings) async throws -> ResolvedStream? {
-        let resolver = StreamResolver(innerTube: Live.api.innerTube)
-        let response = try PlayerResponse(json: await resolver.player(videoId: song.id, as: .visionOS))
-        guard let format = bestAudio(response.formats.filter { $0.codec == .aac && $0.url != nil }, maxKbps: nil),
-              let url = format.url.flatMap(URL.init(string:)), HTTP.isAllowed(url)
-        else {
-            findings.fail("no plain AAC format among itags \(response.formats.map(\.itag))")
-            return nil
-        }
-        return makeStream(format, url: url, userAgent: ClientProfile.visionOS.userAgent, response: response, isPremium: false)
+    private static func aac(_ song: Song) async throws -> ResolvedStream {
+        let json = try await StreamResolver(innerTube: Live.api.innerTube).player(videoId: song.id, as: .visionOS)
+        return try StreamResolver.stream(in: json, userAgent: ClientProfile.visionOS.userAgent, maxKbps: nil, itag: 140)
     }
 
     /// Built as the player controller builds one, so the check covers the same path.

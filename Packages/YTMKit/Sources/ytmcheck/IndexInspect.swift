@@ -21,7 +21,7 @@ enum IndexInspect {
                 }
                 // One bad file is reported rather than ending the run.
                 do {
-                    let file = try await download(url, length: length)
+                    let file = try await Live.download(url, headers: ["User-Agent": ClientProfile.visionOS.userAgent], length: length)
                     let line = try check(file)
                     exact = exact && line.exact
                     print("\(id) itag \(format.itag), \(file.count >> 10) KB: \(line.text)")
@@ -38,21 +38,6 @@ enum IndexInspect {
         return exact
     }
 
-    /// In ranges, as googlevideo throttles large ones.
-    private static func download(_ url: URL, length: Int64) async throws -> Data {
-        var file = Data()
-        while file.count < length {
-            var request = URLRequest(url: url)
-            request.setValue(ClientProfile.visionOS.userAgent, forHTTPHeaderField: "User-Agent")
-            let end = min(Int64(file.count) + StreamLoader.rangeLength, length)
-            request.setValue("bytes=\(file.count)-\(end - 1)", forHTTPHeaderField: "Range")
-            let (data, _) = try await HTTP.data(for: request)
-            guard !data.isEmpty else { break }
-            file.append(data)
-        }
-        return file
-    }
-
     /// A source resumed at each seek point must list the same packets as the full parse from there on. The
     /// index's times are rounded, so how far its frames are from the listed ones is only reported.
     private static func check(_ file: Data) throws -> (text: String, exact: Bool) {
@@ -63,7 +48,7 @@ enum IndexInspect {
             var broken = 0
             var furthest: Int64 = 0
             for point in source.seekPoints {
-                // A download cut short, or a damaged index, can put a point past the bytes held.
+                // A damaged index can put a point past the file's end.
                 guard (0..<Int64(bytes.count)).contains(point.offset) else {
                     broken += 1
                     continue
