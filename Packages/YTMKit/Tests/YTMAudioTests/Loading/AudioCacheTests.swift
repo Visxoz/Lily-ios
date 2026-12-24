@@ -15,8 +15,8 @@ struct AudioCacheTests {
 
     @Test func evictsTheLeastRecentlyPlayedPastItsCap() throws {
         let cache = AudioCache(.init(directory: directory, limit: 25))
-        try store("old", bytes: 10, age: 300, in: cache)
         try store("older", bytes: 10, age: 600, in: cache)
+        try store("old", bytes: 10, age: 300, in: cache)
         // Playing it marks it as just used, so the other goes first.
         #expect(cache.completeFile(for: "older", length: 10) != nil)
         try store("new", bytes: 10, age: 0, in: cache)
