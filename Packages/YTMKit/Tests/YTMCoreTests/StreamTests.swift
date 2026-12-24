@@ -157,13 +157,13 @@ import Testing
 
     @Test func asksCutOffClientsLastRefusedLongestAgoFirst() {
         let names = { (cut: [String]) in StreamResolver.clients(cut: cut).map(\.name) }
-        #expect(names([]) == ["VISIONOS", "IOS_PRODUCER"])
-        #expect(names(["VISIONOS"]) == ["IOS_PRODUCER", "VISIONOS"])
+        #expect(names([]) == ["VISIONOS", "VISIONOS 0.1", "IOS_PRODUCER"])
+        #expect(names(["VISIONOS"]) == ["VISIONOS 0.1", "IOS_PRODUCER", "VISIONOS"])
 
         // Only the producer app works and was refused once before, so a download walking on from visionOS still reaches it
         var cut = ["IOS_PRODUCER"]
         #expect(StreamResolver.mark(&cut, "VISIONOS"))
-        #expect(names(cut) == ["IOS_PRODUCER", "VISIONOS"])
+        #expect(names(cut) == ["VISIONOS 0.1", "IOS_PRODUCER", "VISIONOS"])
         #expect(!StreamResolver.mark(&cut, "IOS_PRODUCER"), "already marked")
         #expect(cut == ["VISIONOS", "IOS_PRODUCER"], "but now refused last")
     }
@@ -221,7 +221,7 @@ import Testing
         let start = ContinuousClock.now
         // A missed cancel or hedge would wait out a delay or the hedge
         defer { #expect(start.duration(to: .now) < .seconds(5)) }
-        return try await StreamResolver.firstStream(of: ClientProfile.plainStreamClients, maxKbps: nil, itag: itag, hedgeAfter: hedgeAfter, ask: ask)
+        return try await StreamResolver.firstStream(of: [.visionOS, .iOSProducer], maxKbps: nil, itag: itag, hedgeAfter: hedgeAfter, ask: ask)
     }
 
     @Test func onlyAFailedRequestCountsAgainstAClient() async throws {
@@ -294,6 +294,19 @@ import Testing
         #expect(StreamResolver.failure([offline, gone]) as? YTMError == YTMError(.unplayable, "Video unavailable"), "an answer over a timeout")
         #expect(StreamResolver.failure([offline, offline]) as? YTMError == offline)
         #expect(StreamResolver.failure([]) as? YTMError == StreamResolver.noAudio)
+    }
+
+    @Test func aClientTurnedAwaySaysNothingOfTheSong() {
+        let turnedAway = YTMError(status: 400)
+        let gone = YTMError(.unavailable, "Video unavailable")
+        let botCheck = YTMError(.unplayable, "Sign in")
+        let offline = YTMError(.network, "No connection.")
+        let failure = { (errors: [YTMError]) in StreamResolver.failure(StreamResolver.aboutTheSong(errors)) as? YTMError }
+        #expect(failure([gone, turnedAway]) == gone && failure([turnedAway, gone]) == gone, "the rest still agree")
+        #expect(failure([turnedAway, botCheck]) == botCheck, "nor hides another's answer")
+        #expect(failure([turnedAway, gone, offline]) == YTMError(.unplayable, "Video unavailable"))
+        #expect(failure([turnedAway, offline]) == turnedAway && failure([turnedAway]) == turnedAway)
+        #expect(StreamResolver.freshVisitorMayHelp(turnedAway), "a fresh visitor ID may not be turned away")
     }
 
     @Test func aFreshVisitorIsTriedOnlyForAnAnswerThatMayChange() {

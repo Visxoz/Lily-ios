@@ -14,14 +14,14 @@ import Testing
         let names = { (cut: [String], failed: [String: ContinuousClock.Instant]) in
             StreamResolver.clients(cut: cut, failed: failed, at: now).map(\.name)
         }
-        #expect(names([], [:]) == ["VISIONOS", "IOS_PRODUCER"])
-        #expect(names([], ["VISIONOS": now]) == ["IOS_PRODUCER", "VISIONOS"])
+        #expect(names([], [:]) == ["VISIONOS", "VISIONOS 0.1", "IOS_PRODUCER"])
+        #expect(names([], ["VISIONOS": now]) == ["VISIONOS 0.1", "IOS_PRODUCER", "VISIONOS"])
         #expect(
-            names([], ["VISIONOS": now, "IOS_PRODUCER": now - .seconds(60)]) == ["IOS_PRODUCER", "VISIONOS"],
+            names([], ["VISIONOS": now, "IOS_PRODUCER": now - .seconds(60)]) == ["VISIONOS 0.1", "IOS_PRODUCER", "VISIONOS"],
             "failed longest ago first"
         )
-        #expect(names([], ["VISIONOS": now - StreamResolver.demotedFor]) == ["VISIONOS", "IOS_PRODUCER"], "for a while only")
-        #expect(names(["VISIONOS"], ["IOS_PRODUCER": now]) == ["IOS_PRODUCER", "VISIONOS"], "cut-off clients stay last")
+        #expect(names([], ["VISIONOS": now - StreamResolver.demotedFor]) == ["VISIONOS", "VISIONOS 0.1", "IOS_PRODUCER"], "for a while only")
+        #expect(names(["VISIONOS"], ["IOS_PRODUCER": now]) == ["VISIONOS 0.1", "IOS_PRODUCER", "VISIONOS"], "cut-off clients stay last")
     }
 
     @Test func aPassDemotesTheClientsBeforeTheOneThatPlayed() {

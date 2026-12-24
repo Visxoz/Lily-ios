@@ -168,7 +168,7 @@ struct StreamResolver: Sendable {
         if tokenInternalFailure, errors.isEmpty || errors.allSatisfy({ ($0 as? YTMError)?.kind == .network }) {
             errors.append(noAudio)
         }
-        throw failure(errors)
+        throw failure(aboutTheSong(errors))
     }
 
     /// Why without the error itself, as a URLError's description carries its URL
@@ -237,7 +237,7 @@ struct StreamResolver: Sendable {
                     askNext = index == asked - 1
                 }
             }
-            throw failure(misses.compactMap { $0?.error })
+            throw failure(aboutTheSong(misses.compactMap { $0?.error }))
         }
     }
 
@@ -247,6 +247,12 @@ struct StreamResolver: Sendable {
         guard let refusal = chosen as? YTMError, refusal.kind == .unavailable,
               !errors.allSatisfy({ ($0 as? YTMError)?.kind == .unavailable }) else { return chosen }
         return YTMError(.unplayable, refusal.message)
+    }
+
+    /// Without any 400, which turns the client away and says nothing of the song, unless no other client answered
+    static func aboutTheSong(_ errors: [any Error]) -> [any Error] {
+        let rest = errors.filter { ($0 as? YTMError)?.status != 400 }
+        return rest.contains { ($0 as? YTMError)?.kind != .network } ? rest : errors
     }
 
     func resolve(

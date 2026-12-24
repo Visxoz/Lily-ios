@@ -3,7 +3,7 @@ import Testing
 @testable import YTMCore
 
 @Suite struct TokenPathTests {
-    private let openClients = [ClientProfile.visionOS]
+    private let openClients = [ClientProfile.visionOS, .olderVisionOS]
     private let laterClients = [ClientProfile.iOSProducer]
 
     private func stream(_ name: String) throws -> ResolvedStream {
@@ -56,9 +56,10 @@ import Testing
             let (open, later) = StreamResolver.split(StreamResolver.clients(cut: cut), cut: cut)
             return [open.map(\.name), later.map(\.name)]
         }
-        #expect(split([]) == [["VISIONOS"], ["IOS_PRODUCER"]])
-        #expect(split(["VISIONOS"]) == [[], ["IOS_PRODUCER", "VISIONOS"]])
-        #expect(split(["IOS_PRODUCER"]) == [["VISIONOS"], ["IOS_PRODUCER"]])
+        #expect(split([]) == [["VISIONOS", "VISIONOS 0.1"], ["IOS_PRODUCER"]])
+        #expect(split(["VISIONOS"]) == [["VISIONOS 0.1"], ["IOS_PRODUCER", "VISIONOS"]], "each version is cut off on its own")
+        #expect(split(["VISIONOS", "VISIONOS 0.1"]) == [[], ["IOS_PRODUCER", "VISIONOS", "VISIONOS 0.1"]])
+        #expect(split(["IOS_PRODUCER"]) == [["VISIONOS", "VISIONOS 0.1"], ["IOS_PRODUCER"]])
     }
 
     @Test func triesTheTokenPathBeforeLaterClients() async throws {

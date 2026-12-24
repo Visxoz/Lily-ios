@@ -10,8 +10,10 @@ struct ClientProfile: Sendable, Hashable {
         let osVersion: String
     }
 
-    /// `context.client.clientName`.
+    /// `context.client.clientName`, unless `wireName` is set. Cut-offs and failures go by it, so no two share one
     let name: String
+    /// What YouTube calls it, where another version already has that as its `name`
+    var wireName: String?
     /// The same client's number, for `X-YouTube-Client-Name`.
     let id: String
     /// Requests send `version`
@@ -48,7 +50,7 @@ struct ClientProfile: Sendable, Hashable {
     }
 
     func context(hl: String, gl: String? = nil, visitorData: String?) -> [String: Any] {
-        var client: [String: Any] = ["clientName": name, "clientVersion": version, "hl": hl]
+        var client: [String: Any] = ["clientName": wireName ?? name, "clientVersion": version, "hl": hl]
         if let gl { client["gl"] = gl }
         if let visitorData { client["visitorData"] = visitorData }
         if let device {
@@ -120,6 +122,16 @@ extension ClientProfile {
         androidSdkVersion: nil, isWeb: false
     )
 
+    /// Plays whole songs for most visitor IDs `visionOS` is cut off on, in the same formats. Behind it, as YouTube turns
+    /// some IDs away from this one with a 400
+    static let olderVisionOS = ClientProfile(
+        name: "VISIONOS 0.1", wireName: "VISIONOS", id: "101", builtVersion: "0.1", host: "music.youtube.com",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+        origin: "https://music.youtube.com",
+        device: Device(make: "Apple", model: "RealityDevice14,1", osName: "VISION_OS", osVersion: "1.3"),
+        androidSdkVersion: nil, isWeb: false
+    )
+
     /// YouTube's producer app for iPhone, AAC only but whole songs without a PO token, kept on www.youtube.com so
     /// the fallback has its own host
     static let iOSProducer = ClientProfile(
@@ -132,7 +144,7 @@ extension ClientProfile {
 
     /// Clients googlevideo serves past the first megabyte without a PO token, more than one as YouTube tends to change
     /// one at a time
-    static let plainStreamClients: [ClientProfile] = [.visionOS, .iOSProducer]
+    static let plainStreamClients: [ClientProfile] = [.visionOS, .olderVisionOS, .iOSProducer]
 
     /// Asked after the token path, as their AAC is below the Opus it and visionOS give
     static let lesserStreamClients: [ClientProfile] = [.iOSProducer]

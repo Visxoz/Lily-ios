@@ -160,7 +160,8 @@ import zlib
         #expect(url?.absoluteString == "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
         #expect(ClientProfile.visionOS.url("player")?.absoluteString == "https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
         #expect(ClientProfile.iOSProducer.url("player")?.absoluteString == "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        #expect(ClientProfile.plainStreamClients.map(\.name) == ["VISIONOS", "IOS_PRODUCER"])
+        #expect(ClientProfile.plainStreamClients.map(\.name) == ["VISIONOS", "VISIONOS 0.1", "IOS_PRODUCER"])
+        #expect(ClientProfile.olderVisionOS.context(hl: "en", visitorData: nil)["clientName"] as? String == "VISIONOS", "YouTube's own name for it")
     }
 
     @Test func asksInTheAppsLanguageOnlyWhenYouTubeKnowsIt() {
