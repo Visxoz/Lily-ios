@@ -169,6 +169,11 @@ func lockedStore<Value: Codable & Equatable & Sendable>(_ value: Value, in file:
     return (store, { try permissions(0o644) })
 }
 
+/// Polls for what a timer or another task brings about, rather than guess how long a busy machine takes
+@MainActor func until(_ ready: () -> Bool) async {
+    for _ in 0..<2_000 where !ready() { try? await Task.sleep(for: .milliseconds(1)) }
+}
+
 @MainActor func started(_ rig: Rig = Rig()) async -> Rig {
     await rig.player.start()
     // The launch task (`warmUp` and `downloads.release`) finishes before tests touch downloads

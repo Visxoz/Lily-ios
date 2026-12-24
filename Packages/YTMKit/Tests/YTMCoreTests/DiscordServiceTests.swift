@@ -81,15 +81,17 @@ enum DiscordTestHarness {
 
         func close(code: Int) {
             state.withLock { $0.closedCodes.append(code) }
-            inbound.finish(throwing: DiscordSocketClose(code: code))
+            failWithClose(code)
         }
 
         func push(_ text: String) {
             inbound.push(.text(text))
         }
 
+        /// Ends `sent` too, or a test awaiting a frame the service never got to send would wait forever
         func failWithClose(_ code: Int) {
             inbound.finish(throwing: DiscordSocketClose(code: code))
+            sent.finish(throwing: DiscordSocketClose(code: code))
         }
 
         func nextSent(op: Int) async -> JSON? {
@@ -534,8 +536,8 @@ enum DiscordTestHarness {
         )
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await factory.nextSocket())
+        // READY right behind HELLO, so a slow run can't drop the socket before there's a session to resume
         s1.push(#"{"op":10,"d":{"heartbeat_interval":60}}"#)
-        _ = await s1.nextSent(op: 2)
         s1.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"z1","resume_gateway_url":"wss://r.discord.gg"}}"#)
         // First heartbeat sent, server never sends op 11 ACK -> next tick closes zombie and reconnects
         _ = await s1.nextSent(op: 1)

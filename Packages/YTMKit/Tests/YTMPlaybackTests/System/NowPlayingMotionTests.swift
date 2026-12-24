@@ -132,14 +132,6 @@ struct NowPlayingMotionTests {
         return (rig, center, loader)
     }
 
-    /// The fake loader only reports progress through its state, so poll it briefly instead of guessing a delay
-    private func waitUntil(_ ready: () -> Bool) async {
-        for _ in 0..<1000 {
-            if ready() { return }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-    }
-
     @Test func backgroundPlaybackNeverEagerlyDownloadsSquareOrTallClipsOrStills() async throws {
         let (_, center, loader) = try await makeCenter(visible: false)
         let tallURL = URL(filePath: "/tmp/ALB-tall.mp4")
@@ -176,7 +168,7 @@ struct NowPlayingMotionTests {
         center.motionSettleDelay = .seconds(30)
         center.showMotion(of: song("b", album: "B"), .on)
         let expiry = try #require(center.motionLapse)
-        await waitUntil { center.motionLocalDone }
+        await until { center.motionLocalDone }
         #expect(center.motionLocalDone && center.motion != nil)
         #expect(expiry.isCancelled && center.motionLapse == nil)
         #expect(center.motionHandlers.isEmpty && loader.calls.isEmpty)
@@ -287,7 +279,7 @@ struct NowPlayingMotionTests {
         }
         let track = song("a", album: "ALB")
         await rig.play([track])
-        await waitUntil { loader.calls.contains("video ALB-tall") }
+        await until { loader.calls.contains("video ALB-tall") }
         #expect(loader.calls.contains("video ALB-tall"))
         #expect(rig.player.motionClip?.file == nil, "eager tall download still in flight")
         #expect(center.motionHandlers[.square] == nil, "square not yet published while tall was downloading")
@@ -357,7 +349,7 @@ struct NowPlayingMotionTests {
         await center.motion?.value
         let midFlightC = try #require(center.motionHandlers[.tall]?.handlers)
         let request = Task { await midFlightC.video() }
-        await waitUntil { loader.calls.contains("source-net tall c") }
+        await until { loader.calls.contains("source-net tall c") }
         center.show(trackB, duration: 200, animatedArt: .on, fetching: true)
         loader.set { $0.kept["C-tall"] = tallC }
         loader.release("source tall c")
@@ -396,7 +388,7 @@ struct NowPlayingMotionTests {
             $0.held = ["video B-tall"]
         }
         await rig.play([song("b", album: "B")])
-        await waitUntil { loader.calls.contains("video B-tall") }
+        await until { loader.calls.contains("video B-tall") }
         let inFlight = try #require(center.motion)
         rig.player.stop()
         #expect(inFlight.isCancelled, "stop cancels in-flight motion task")
@@ -412,13 +404,13 @@ struct NowPlayingMotionTests {
             $0.held = ["still PAR-tall", "video PAR-tall"]
         }
         center.showMotion(of: song("p", album: "PAR"), .on, fetching: true)
-        await waitUntil { loader.calls.contains("video PAR-tall") && loader.calls.contains("still-net PAR-tall") }
+        await until { loader.calls.contains("video PAR-tall") && loader.calls.contains("still-net PAR-tall") }
         #expect(loader.calls.contains("video PAR-tall"), "video starts concurrently without waiting for the still")
         #expect(loader.calls.contains("still-net PAR-tall"))
 
         // Publishing the still settles Now Playing immediately while video keeps downloading
         loader.release("still PAR-tall")
-        await waitUntil { rig.player.motionClip != nil }
+        await until { rig.player.motionClip != nil }
         #expect(rig.player.motionClip?.id == "PAR-tall" && rig.player.motionClip?.file == nil)
 
         loader.release("video PAR-tall")

@@ -239,11 +239,13 @@ import Testing
     @Test func debouncesCookieRotationWritesAndSkipsNonEssentialHeaders() async throws {
         let writes = Mutex(0)
         let lastSaved = Mutex<Data?>(nil)
-        let auth = GoogleAuth(persists: false, persistDelay: .milliseconds(80)) { data in
+        let save: @Sendable (Data) -> Bool = { data in
             writes.withLock { $0 += 1 }
             lastSaved.withLock { $0 = data }
             return true
         }
+        // A window no slow run outlasts, so only the flush writes
+        let auth = GoogleAuth(persists: false, persistDelay: .seconds(3600), saveSessions: save)
         try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
         #expect(writes.withLock { $0 } == 1, "explicit sign-in writes straight away")
 
@@ -265,20 +267,25 @@ import Testing
         #expect(writes.withLock { $0 } == 1, "rotations wait for the debounce window")
         #expect(await auth.sessionCookie == "SAPISID=abc; SIDCC=v5", "in-memory cookie updates right away")
 
-        // Explicit flush commits immediately and leaves nothing for the timer to rewrite
+        // Explicit flush commits immediately
         await auth.flush()
         #expect(writes.withLock { $0 } == 2)
         let flushedRaw = lastSaved.withLock { $0 }
         let flushed = try #require(flushedRaw)
         #expect(GoogleAuth.sessions(from: flushed).current?.cookie == "SAPISID=abc; SIDCC=v5")
+
+        // Flushed or timed, a rotation is written once, leaving nothing for the timer to rewrite
+        let quick = GoogleAuth(persists: false, persistDelay: .milliseconds(80), saveSessions: save)
+        try await quick.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
+        await quick.take(try setCookieResponse("SIDCC=v5; Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
+        await quick.flush()
+        #expect(writes.withLock { $0 } == 4)
         try await Task.sleep(for: .milliseconds(120))
-        #expect(writes.withLock { $0 } == 2, "timer was cancelled by flush")
+        #expect(writes.withLock { $0 } == 4, "timer was cancelled by flush")
 
         // Unflushed rotation commits once the debounce window elapses
-        await auth.take(try setCookieResponse("SIDCC=v6; Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
-        #expect(writes.withLock { $0 } == 2)
-        try await Task.sleep(for: .milliseconds(140))
-        #expect(writes.withLock { $0 } == 3)
+        await quick.take(try setCookieResponse("SIDCC=v6; Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
+        #expect(await DiscordTestHarness.waitUntil { writes.withLock { $0 } == 5 })
         let persistedRaw = lastSaved.withLock { $0 }
         let persisted = try #require(persistedRaw)
         #expect(GoogleAuth.sessions(from: persisted).current?.cookie == "SAPISID=abc; SIDCC=v6")

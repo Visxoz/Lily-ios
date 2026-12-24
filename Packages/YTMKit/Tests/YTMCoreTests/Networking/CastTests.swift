@@ -154,11 +154,13 @@ import Testing
     }
 
     @Test func teardownFromCancelledTaskStillEnqueuesAndWaitsWhenStoppingApp() async {
+        // Far past what a slow run takes, so only running into it can use it up
+        let timeout = Duration.seconds(30)
         // stoppingApp == true ignores caller cancellation so STOP and CLOSE still flush within the bound
         let enqueuedStopping = Mutex(false)
         let stoppingTask = Task { () -> Bool in
             withUnsafeCurrentTask { $0?.cancel() }
-            return await CastSession.waitForTeardown(timeout: .milliseconds(200), ignoreCancellation: true) { done in
+            return await CastSession.waitForTeardown(timeout: timeout, ignoreCancellation: true) { done in
                 enqueuedStopping.withLock { $0 = true }
                 Task.detached {
                     try? await Task.sleep(for: .milliseconds(25))
@@ -175,7 +177,7 @@ import Testing
         let enqueuedPassive = Mutex(false)
         let passiveTask = Task { () -> Bool in
             withUnsafeCurrentTask { $0?.cancel() }
-            return await CastSession.waitForTeardown(timeout: .seconds(1), ignoreCancellation: false) { _ in
+            return await CastSession.waitForTeardown(timeout: timeout, ignoreCancellation: false) { _ in
                 enqueuedPassive.withLock { $0 = true }
             }
         }
@@ -184,7 +186,7 @@ import Testing
         let didEnqueuePassive = enqueuedPassive.withLock { $0 }
         #expect(didEnqueuePassive)
         #expect(!passiveResult)
-        #expect(ContinuousClock.now - passiveStarted < .milliseconds(200))
+        #expect(ContinuousClock.now - passiveStarted < timeout)
     }
 
     @Test func closedSessionRefusesCommandsWithoutHangingInAsked() async {

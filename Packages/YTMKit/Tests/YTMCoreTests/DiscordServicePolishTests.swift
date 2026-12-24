@@ -793,16 +793,25 @@ import Testing
         )
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let socket = try #require(await factory.nextSocket())
+        // Timed as they're sent, as the test itself may be slow to see them
+        let sentAt = Mutex<[ContinuousClock.Instant]>([])
+        socket.setSendHook { text in
+            if try JSON(data: Data(text.utf8))["op"].int == 3 { sentAt.withLock { $0.append(.now) } }
+        }
         socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
         _ = await socket.nextSent(op: 2)
         socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"refresh1"}}"#)
         _ = await socket.nextSent(op: 3)
-        let firstSentAt = ContinuousClock.now
 
-        for _ in 0..<3 { await service.retry() }
+        // All in one turn on the actor, so no refresh goes out between taps
+        let tapThrice = { @Sendable (service: isolated DiscordPresenceService) in
+            for _ in 0..<3 { service.retry() }
+        }
+        await tapThrice(service)
         let refreshed = try #require(await socket.nextSent(op: 3))
         #expect(refreshed["d", "activities"][0]["details"].string == "Borderline")
-        #expect(ContinuousClock.now - firstSentAt >= .milliseconds(50), "refresh must wait out minSendInterval")
+        let times = sentAt.withLock(\.self)
+        #expect(times.count == 2 && times[1] - times[0] >= .milliseconds(80), "refresh must wait out minSendInterval")
         try? await Task.sleep(for: .milliseconds(120))
         #expect(socket.sentOp3Count == 2, "three taps send one refresh")
         await service.clearAndDisconnect()

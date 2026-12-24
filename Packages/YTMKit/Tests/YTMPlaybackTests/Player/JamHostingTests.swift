@@ -92,6 +92,8 @@ struct JamHostingTests {
         rig.player.setPaused(true)
         rig.player.seek(to: 17)
         rig.player.seek(to: 19)
+        await until { link.received.count > 3 }
+        // Long enough for a second message, had the three changes not gone out as one
         try await Task.sleep(for: .milliseconds(100))
         #expect(link.received.count == 4)
         guard case .state(let latest) = link.received.last else {
@@ -154,22 +156,25 @@ struct JamHostingTests {
     @Test func guestsSeeNoNextSongWhileTheHostWontMoveOn() async throws {
         let rig = await started().play(songs(first, second))
         let link = await hosting(rig)
-        func window() async throws -> [String]? {
-            try await Task.sleep(for: .milliseconds(100))
-            return link.received.compactMap { message -> [String]? in
-                guard case .queue(_, let entries) = message else { return nil }
-                return entries.map(\.videoID)
-            }.last
+        func expectWindow(_ expected: [String], at location: SourceLocation = #_sourceLocation) async throws {
+            var window: [String]? {
+                link.received.compactMap { message -> [String]? in
+                    guard case .queue(_, let entries) = message else { return nil }
+                    return entries.map(\.videoID)
+                }.last
+            }
+            await until { window == expected }
+            #expect(window == expected, sourceLocation: location)
         }
         rig.player.setRepeat(.one)
-        #expect(try await window() == [first])
+        try await expectWindow([first])
         rig.player.setRepeat(.off)
-        #expect(try await window() == [first, second])
+        try await expectWindow([first, second])
         rig.player.setSleepTimer(.endOfSong)
-        #expect(try await window() == [first])
+        try await expectWindow([first])
         rig.player.stop()
         rig.player.setSleepTimer(nil)
-        #expect(try await window() == [first, second])
+        try await expectWindow([first, second])
     }
 
     @Test func aGuestCannotCancelTheHostsSleepFade() async {

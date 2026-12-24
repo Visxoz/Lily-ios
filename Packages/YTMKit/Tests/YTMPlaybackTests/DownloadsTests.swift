@@ -233,6 +233,8 @@ struct DownloadsTests {
         downloads.saveRecent()
         saved("a", "c", "d")
         downloads.download(song("b"))
+        // Waits for its save, as one still queued is skipped for the next, which then writes the whole index
+        #expect(store.exists(.downloads))
         downloads.recordDownloadedSong(downloaded(song("b")), for: "b")
         downloads.saveRecent()
         saved("a", "b", "c", "d")

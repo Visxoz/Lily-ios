@@ -142,9 +142,10 @@ extension NetworkReadTests {
     }
 
     @Test func otherKindsStillAppearWhenThereAreNoSongs() async throws {
-        let empty = reply(#"{"contents":{}}"#)
+        let empty = #"{"contents":{}}"#
         let rest = Array(repeating: searchResult(row(2)), count: 4)
-        try await withAPI([empty, empty] + rest) { api in
+        // The top result may be asked for after the other kinds
+        try await withAPI([reply(empty, mask: FieldMasks.search(nil)), reply(empty)] + rest) { api in
             let page = try await api.page(.search("song"), includePodcasts: true, deferSearchShelves: true)
             #expect(page.more == nil && page.sections.count == 4)
             #expect(page.sections.first?.title == SearchKind.videos.title)

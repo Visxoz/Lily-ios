@@ -41,6 +41,8 @@ struct AutomixMemoryTests {
         let rig = Rig(store: store)
         rig.settings.value.automix = true
         _ = await started(rig)
+        // Also waits out the read applying the settings starts, which would answer locked after the unlock
+        await rig.player.loadAutomix()
         #expect(rig.player.automix == nil, "still locked")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
         await rig.player.loadAutomix()

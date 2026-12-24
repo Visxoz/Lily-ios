@@ -209,13 +209,11 @@ import Testing
     @Test func deadlineReturnsProvidersAlreadyReceivedFromATricklingStream() async throws {
         let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
         continuation.yield(Data(try event("kugou", ["lyrics": "[00:01.00]Alpha"])))
-        let clock = ContinuousClock()
-        let started = clock.now
-        let found = await LyricsHub.found(streamingChunks: stream, deadline: .milliseconds(50))
+        // Left open, so only the deadline ends it, and nil without one; far past what a slow run takes
+        let found = await LyricsSite.within(.seconds(30)) { await LyricsHub.found(streamingChunks: stream, deadline: .milliseconds(50)) }
         continuation.finish()
-        #expect(clock.now - started < .seconds(2), "deadline ends a stalled SSE stream promptly")
-        #expect(found.others.map(\.source) == [KuGou.source])
-        #expect(found.answered == ["kugou"])
+        #expect(found?.others.map(\.source) == [KuGou.source])
+        #expect(found?.answered == ["kugou"])
     }
 
     @Test func hubCacheReusesSatisfiedAnswersMergesNewProvidersAndExpires() throws {

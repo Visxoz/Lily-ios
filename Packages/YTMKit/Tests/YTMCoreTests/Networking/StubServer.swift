@@ -34,6 +34,8 @@ final class StubServer<Suite: StubbedSuite>: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
+        // One already cancelled can still start, late enough to take the next test's reply
+        guard task?.state == .running else { return }
         Suite.stub.seenRequests.withLock { $0.append(request) }
         let mask = request.value(forHTTPHeaderField: "X-Goog-FieldMask") ?? ""
         let reply = Suite.stub.replies.withLock { replies in
