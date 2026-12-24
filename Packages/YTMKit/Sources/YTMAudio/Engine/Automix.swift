@@ -531,11 +531,12 @@ enum Automix {
         let introHasPhrases = intro.cues?.hasPhrases == true
         let bestPossible = (tailHasPhrases ? 1.0 : 0) + (introHasPhrases ? 1.0 : 0)
         let earliest = max(0, end - Double(room), end - span)
-        var trim = min(tail.outro, voices.quietTail ?? 0, 3 * rate)
-        if trim > 0 { trim = min(trim, tail.quietEdge(below: -Double(fadedDB))) }
-        // Giving up the final bar must buy at least half a phrase marker's worth of improvement.
+        // The end of an unsung fade-out may be given up, from where it has fallen 9 dB under the loud level.
+        let quietEnd = tail.quietEdge(below: -9)
+        let trim = max(min(tail.outro, voices.quietTail ?? 0, quietEnd), 0)
+        // Giving up the final bars must buy at least half a phrase marker's worth of improvement.
         let earlierCost = 0.5
-        let accentEdge = tail.outro > 0 && tail.hasEnergy ? tail.quietEdge(below: -9) + po / 2 : .infinity
+        let accentEdge = tail.outro > 0 && tail.hasEnergy ? quietEnd + po / 2 : .infinity
         func skipsAccent(ending: Double) -> Bool {
             let skipped = end - ending
             return skipped > po && skipped > accentEdge
@@ -552,24 +553,21 @@ enum Automix {
                 let used = best.stretched?.decks.outgoing.songFrames(Double(best.frames)) ?? Double(best.frames)
                 return (best, skipsAccent(ending: Double(best.start) + used) ? bestScore - 2 : bestScore)
             }
-            var triedAsIs = 0
-            func consider(_ layout: Layout, _ attempt: Attempt = .normal, trim: Double? = nil) {
-                let earlier = trim != nil
+            var triedAsIs: Set<Int> = []
+            // Lands `back` steps before the last, giving up no more than `trim` frames of the ending.
+            func consider(_ layout: Layout, _ attempt: Attempt = .normal, back: Int = 0, trim: Double = 0) {
+                let earlier = back > 0
                 let bars = layout.lead + layout.ramp + layout.settle
                 if barred, barMultiple > 1, !bars.isMultiple(of: barMultiple) { return }
                 let beats = barBeats * Double(bars)
                 let asIs = gap * (d + beats * po) <= maxDrift * 60 * rate
                 if !asIs, !canStretch || attempt == .asIsOnly { return }
-                if asIs {
-                    // Without a ramp, all layouts of a given length share the same two possible landings.
-                    let bit = 1 << (2 * bars + (earlier ? 1 : 0))
-                    guard triedAsIs & bit == 0 else { return }
-                    triedAsIs |= bit
-                }
+                // Without a ramp, all layouts of a given length share the same landings.
+                if asIs, !triedAsIs.insert(bars << 16 | back).inserted { return }
                 // Decide on the decoder's sample grid. A rescaled downbeat can extend a fraction of a frame past the end.
                 let closest = ((end - beats * po - o0) / step).rounded()
                 let pastEnd = (o0 + closest * step + beats * po).rounded() > end
-                let k = closest - (pastEnd ? 1 : 0) - (earlier ? 1 : 0)
+                let k = closest - (pastEnd ? 1 : 0) - Double(back)
                 guard k >= 0 else { return }
                 let landing = o0 + k * step
                 let last = (landing + beats * po).rounded()
@@ -605,7 +603,7 @@ enum Automix {
                 let decks = stretched?.decks
                 let frames = Int((stretched?.clock.frames ?? last - s).rounded())
                 // Rounding the output duration can shift the last source sample on a ramp.
-                if let trim, end - s - Double(decks?.outgoing.song(at: frames) ?? frames) > trim { return }
+                if earlier, end - s - Double(decks?.outgoing.song(at: frames) ?? frames) > trim { return }
                 let playedIntro = decks?.incoming.songFrames(Double(frames)) ?? Double(frames)
                 guard playedIntro.rounded() <= inSpan,
                       let cost = voices.cost(tail: end, start: s, frames: Double(frames), decks: decks, rate: rate)
@@ -659,8 +657,12 @@ enum Automix {
                 if bestScore >= -1, rescue { break }
                 consider(layout)
                 if bestScore == bestPossible || (heard == .detuned && bestScore >= -1) { break }
-                // One step earlier may find a phrase or stronger audio inside an unsung fade.
-                if heard != .detuned, trim >= step, bestScore < bestPossible - earlierCost { consider(layout, trim: trim) }
+                // Earlier steps may find a phrase or stronger audio inside an unsung fade.
+                if heard != .detuned {
+                    for back in stride(from: 1, through: Int(trim / step), by: 1) where bestScore < bestPossible - earlierCost {
+                        consider(layout, back: back, trim: trim)
+                    }
+                }
             }
             let conflicting = heard == .apart || heard == .detuned
             var beatBaseline: Double?
@@ -681,7 +683,7 @@ enum Automix {
                     let ramp = max(needed, bars - 2)
                     let layout = (bars - ramp - 1, ramp, 1)
                     if bars != count { consider(layout, .marked) }
-                    if quiet >= step, bestScore < bestPossible - earlierCost { consider(layout, .marked, trim: quiet) }
+                    if quiet >= step, bestScore < bestPossible - earlierCost { consider(layout, .marked, back: 1, trim: quiet) }
                     if matched == bestPossible { break }
                 }
             }

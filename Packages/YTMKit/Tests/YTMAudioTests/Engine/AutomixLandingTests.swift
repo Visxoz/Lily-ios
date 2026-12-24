@@ -336,6 +336,22 @@ struct AutomixLandingTests {
         #expect(try choose(tail, intro, room: 9).start == Int(22 * rate))
     }
 
+    @Test func stepsBackBarsWhileOnlyAnUnsungFadeIsGivenUp() throws {
+        // The first word leaves 4 bars, which would start 32 dB down a fade from 14 s, so 4 bars earlier at its top
+        var tail = try window(fade: 16)
+        let fading = Data(repeating: 200, count: 56) + Data((1...64).map { UInt8(200 - 2 * $0) })
+        tail.energy = fading
+        var intro = try window(words: [5..<8])
+        intro.energy = Data(repeating: 200, count: 120)
+        let mix = try choose(tail, intro)
+        #expect(mix.start == Int(14 * rate) && mix.frames == Int(8 * rate))
+        // Never past a word still to come
+        tail = try window(fade: 16, words: [26..<27])
+        tail.energy = fading
+        let sung = try choose(tail, intro)
+        #expect(sung.start + sung.frames >= Int(27 * rate))
+    }
+
     @Test func leavesTheLastWordIntactEvenWhenThePhraseIsEarlier() throws {
         var tail = try window(fade: 6, words: [28..<29], phrases: [12])
         tail.energy = Data(repeating: 200, count: 108) + Data(repeating: 140, count: 12)
@@ -498,15 +514,15 @@ struct AutomixLandingTests {
         #expect(found.landing == .beat && found.start + found.frames == tail.frames)
     }
 
-    @Test func coversADeepFadeWhenTheOnlyAlignedEntryIsTooLate() throws {
+    @Test func meetsTheBeatAheadOfADeepFadeWhenTheLastAlignedEntryIsTooLate() throws {
         var tail = try window(fade: 12)
         tail.energy = Data(repeating: 200, count: 76) + Data(repeating: 130, count: 44)
         var intro = try window(bpm: 127)
         intro.energy = Data(repeating: 200, count: 120)
         let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
         let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(12 * rate), voices: voices)
-        #expect(mix.frames == Int(12 * rate))
-        if case .fade = mix.style {} else { Issue.record("Expected the earlier dry fade") }
+        // Two bars back the blend opens on the last loud second, and only the unsung fade is given up
+        #expect(mix.decks != nil && mix.start == Int(18 * rate))
         let late = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(9 * rate), voices: voices)
         #expect(late.start >= tail.frames - Int(9 * rate))
 
