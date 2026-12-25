@@ -1,15 +1,20 @@
-# Called by CI once a commit on main passes its checks. When the app's version has no tag yet,
-# it builds that version, then tags the commit and publishes it with its app source, so bumping
-# MARKETING_VERSION is all a release takes.
+# Called twice by CI for a commit on main, so bumping MARKETING_VERSION is all a release takes. First
+# alongside the checks, to build a version with no tag yet; then once they pass, to tag and publish it.
 name: Release
 
 on:
   workflow_call:
+    inputs:
+      # Set by the second call, to publish what the first built.
+      publish:
+        type: boolean
+    # Only the build needs them, and it says so when they are missing.
     secrets:
       LASTFM_API_KEY:
-        required: true
       LASTFM_API_SECRET:
-        required: true
+    outputs:
+      new:
+        value: ${{ jobs.version.outputs.new }}
 
 permissions: {}
 
@@ -64,7 +69,7 @@ jobs:
   build:
     name: Build
     needs: version
-    if: needs.version.outputs.new == 'true'
+    if: "!inputs.publish && needs.version.outputs.new == 'true'"
     runs-on: xcode-27
     timeout-minutes: 30
     permissions:
@@ -136,7 +141,9 @@ jobs:
 
   publish:
     name: Publish
-    needs: [version, build]
+    # The version is checked again, as a run repeated days later may follow a newer release.
+    needs: version
+    if: inputs.publish && needs.version.outputs.new == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
