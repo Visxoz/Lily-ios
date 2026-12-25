@@ -462,7 +462,9 @@ enum Automix {
         guard !voices.pickup, let synced = synced(
             tail: tail, intro: intro, rate: rate, room: room, voices: voices, heard: heard, gainRatio: gainRatio
         ) else {
-            return handover(tail: tail, intro: intro, rate: rate, voices: voices, heard: heard, longest: longest, gainRatio: gainRatio)
+            return handover(
+                tail: tail, intro: intro, rate: rate, room: room, voices: voices, heard: heard, longest: longest, gainRatio: gainRatio
+            )
         }
         let (frames, start, decks) = (synced.frames, synced.start, synced.stretched?.decks)
         // A short sync can start deep into a long fade, so check a plain handover before committing both decks.

@@ -138,4 +138,51 @@ extension Automix {
         if maximum > middle, penalty > 0, cost(maximum) < min(penalty, original - 0.25) { return maximum }
         return penalty < original - 0.25 ? middle : target
     }
+
+    /// Both songs' power against the quieter one's loud level at playback gain, for weighing many drops on one pair
+    struct DropLevels {
+        // A hole is 9 dB down, two beats clash within 8 dB of each other and 12 of the loud level
+        private static let quiet = 0.126, near = 6.31, heard = 0.063
+
+        private let outgoing: [Double], incoming: [Double]
+        private let outStep: Double, inStep: Double
+        private let build: Double, rate: Double, opening: Double
+        /// Both songs keep a beat, so the two can clash
+        private let clashes: Bool
+
+        init?(tail: Analysis, intro: Analysis, rate: Double, gainRatio: Float, opening: Double, clashes: Bool) {
+            guard let out = tail.energy, let into = intro.energy, tail.energyInterval > 0, intro.energyInterval > 0 else { return nil }
+            let louder = tail.levelChange(into: intro, gainRatio: gainRatio) ?? 0
+            func powers(_ cells: Data, _ gain: Double) -> [Double] { cells.map { pow(10, (Double($0) * 0.5 - 100 + gain) / 10) } }
+            (outgoing, incoming) = (powers(out, max(-louder, 0)), powers(into, max(louder, 0)))
+            (outStep, inStep) = (tail.energyInterval, intro.energyInterval)
+            (build, self.rate, self.opening, self.clashes) = (min(intro.build, maxSeconds * rate), rate, opening, clashes)
+        }
+
+        private static func power(_ cells: [Double], at frame: Double, step: Double) -> Double {
+            let position = min(max(frame / step - 0.5, 0), Double(cells.count - 1))
+            let cell = Int(position)
+            let next = cells[min(cell + 1, cells.count - 1)]
+            return cells[cell] + (next - cells[cell]) * (position - Double(cell))
+        }
+
+        /// Seconds of hole, each 10 dB deeper counting as one more, and a quarter of any clash with a little for length.
+        /// Stops at `limit`
+        func cost(_ drop: (landing: Double, at: Double, wash: Double), below limit: Double) -> (hole: Double, rest: Double) {
+            let (start, frames, step) = (drop.landing - drop.at, drop.at + drop.wash, rate / 4)
+            let rise = min(drop.at, opening)
+            var (hole, rest) = (0.0, 0.02 * frames / rate)
+            // On past the wash until the incoming has built
+            for frame in stride(from: 0, to: max(frames, build + step), by: step) {
+                if hole + rest >= limit { break }
+                let up = frame < rise ? sin(.pi / 2 * frame / rise) : 1
+                let down = frame <= drop.at ? 1 : frame < frames ? cos(.pi / 2 * (frame - drop.at) / drop.wash) : 0
+                let into = Self.power(incoming, at: frame, step: inStep) * up * up
+                let out = Self.power(outgoing, at: start + frame, step: outStep) * down * down
+                if out + into < Self.quiet { hole += 0.25 * (-0.9 - log10(max(out + into, 1e-10))) }
+                if clashes, min(out, into) > Self.heard, max(out, into) < Self.near * min(out, into) { rest += 0.25 * 0.25 }
+            }
+            return (hole, rest)
+        }
+    }
 }

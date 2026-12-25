@@ -90,7 +90,7 @@ extension AutomixLandingTests {
         let tail = try window(words: [20..<27.9])
         let (mix, voices) = plan(tail, try window(bpm: 90, bar: 1.5, words: [0.6..<3]))
         let drop = try #require(landing(mix), "\(mix)")
-        #expect(!voices.pickup && near(drop.at, 1.5) && near(drop.frame, 29), "\(mix)")
+        #expect(!voices.pickup && near(drop.at, 1.5) && near(drop.rise, 0.6) && near(drop.frame, 29), "up by its first word, \(mix)")
         #expect(Double(mix.start) + 0.6 * rate >= Double(tail.frames) - (try #require(voices.quietTail)), "\(mix)")
     }
 
@@ -140,6 +140,41 @@ extension AutomixLandingTests {
         // Detuned keys are heard together over the last bar alone
         (loud.tone, quiet.tone) = (keyTone(0), keyTone(0, cents: 45))
         #expect(near(landing(plan(loud, quiet).mix)?.frame, 28))
+    }
+
+    @Test func startsAQuietOpeningSoonerSoNoHoleIsLeft() throws {
+        // The outgoing stops 3 s before its window ends, the incoming 30 dB down for its first 4 s
+        var (tail, intro) = (try window(), try window(bpm: 160, build: 4))
+        tail.energy = Data(repeating: 200, count: 108) + Data(repeating: 110, count: 12)
+        intro.energy = Data(repeating: 140, count: 16) + Data(repeating: 200, count: 104)
+        let (mix, _) = plan(tail, intro)
+        let drop = try #require(landing(mix), "\(mix)")
+        // Its whole bars play under the outgoing, and it is loud by the time that stops
+        #expect(offGrid(Double(drop.at), 0, 1.5 * rate) <= 1 && offGrid(Double(drop.frame), 0, rate / 2) <= 1, "\(mix)")
+        #expect(Double(mix.start) + 4 * rate <= 27.25 * rate && tail.frames - drop.frame >= Int(rate / 2), "\(mix)")
+        // Detuned keys stay where they are heard together least
+        var keyed = (tail, intro)
+        (keyed.0.tone, keyed.1.tone) = (keyTone(0), keyTone(0, cents: 45))
+        #expect(plan(keyed.0, keyed.1).mix.frames <= Int(2 * rate), "over the last bar alone")
+        // Not where it is sung over, as its first word follows the outgoing's last
+        intro = try window(bpm: 160, build: 4, words: [1..<4])
+        intro.energy = Data(repeating: 140, count: 16) + Data(repeating: 200, count: 104)
+        tail = try window(words: [20..<27])
+        tail.energy = Data(repeating: 200, count: 108) + Data(repeating: 110, count: 12)
+        let (late, voices) = plan(tail, intro)
+        let quiet = try #require(voices.quietTail)
+        #expect(landing(late) != nil && Double(late.start) + rate >= Double(tail.frames) - quiet - 1, "\(late)")
+    }
+
+    @Test func movesNoDropThatLeavesNoHole() throws {
+        // Loud from end to end, so two beats clash but nothing is missing, and a cut is no cure
+        for (bar, words) in [(0.31, []), (0, [20..<29.3])] as [(Double, [Range<Double>])] {
+            var (tail, intro) = (try window(bar: bar, words: words), try window(bpm: 160))
+            let (usual, _) = plan(tail, intro)
+            (tail.energy, intro.energy) = (Data(repeating: 200, count: 120), Data(repeating: 200, count: 120))
+            let (levelled, _) = plan(tail, intro)
+            #expect(landing(usual) != nil && levelled.start == usual.start && levelled.frames == usual.frames, "\(levelled) from \(usual)")
+        }
     }
 
     @Test func keepsADropWithinTheRoomAndHalfAShortSong() throws {

@@ -10,11 +10,18 @@ extension Automix {
     static let blendSeconds = 8.0
     /// A handover any shorter is heard as a cut, in seconds
     private static let cutSeconds = 1.0
+    /// The bars a drop's incoming may play before it lands, further only for a longer build
+    private static let dropBars = 4.0
+    /// The hole that has a drop look past its usual place, what it must save there and what landing off the bar costs, in
+    /// `DropLevels` seconds
+    private static let audibleHole = 0.1, worthMoving = 0.2, offBarCost = 0.2
+    /// How much better a later place must be, so ties fall one way at any sample rate
+    private static let tieCost = 0.013
 
     /// The outgoing's hard end echoed out, else the incoming dropped on its beat, else a blend over its fade-out or
     /// the incoming's build within `longest` frames, short or swept where the two voices come close
     static func handover(
-        tail: Analysis, intro: Analysis, rate: Double, voices: Voices, heard: Harmony, longest: Double, gainRatio: Float
+        tail: Analysis, intro: Analysis, rate: Double, room: Int, voices: Voices, heard: Harmony, longest: Double, gainRatio: Float
     ) -> Mix {
         let shortest = min(minSeconds * rate, longest)
         let sung = voices.longest(rate: rate) ?? .infinity
@@ -23,7 +30,9 @@ extension Automix {
         let (length, style): (Double, Style)
         if !voices.pickup, let (found, beat) = tail.echo(longest: min(longest, sung, after), rate: rate) {
             (length, style) = (found, .echo(beat: Int(beat.rounded())))
-        } else if let dropped = drop(tail: tail, intro: intro, rate: rate, voices: voices, heard: heard, longest: longest) {
+        } else if let dropped = drop(
+            tail: tail, intro: intro, rate: rate, room: room, voices: voices, heard: heard, longest: longest, gainRatio: gainRatio
+        ) {
             return dropped
         } else if voices.pickup || (after.isFinite && sung < shortest && min(after, before) < shortest * Double(1 - skew)) {
             // An equal-power fade reaches half gain one third of the way in. Keep the first sung tick audible.
@@ -81,9 +90,11 @@ extension Automix {
         return Mix(frames: frames, start: tail.frames - frames, decks: nil, style: style)
     }
 
-    /// A drop on the one: the incoming's first downbeat on an outgoing downbeat or beat past its last word, the
-    /// outgoing washed away from there to its end. Nil where no beat lands within `longest` frames
-    private static func drop(tail: Analysis, intro: Analysis, rate: Double, voices: Voices, heard: Harmony, longest: Double) -> Mix? {
+    /// A drop on the one: an incoming downbeat on an outgoing downbeat or beat past its last word, the outgoing washed
+    /// away from there, placed to keep the music up. Nil where no beat lands within `longest` frames
+    private static func drop(
+        tail: Analysis, intro: Analysis, rate: Double, room: Int, voices: Voices, heard: Harmony, longest: Double, gainRatio: Float
+    ) -> Mix? {
         guard rate > 0, rate.isFinite, let out = tail.beats else { return nil }
         let sane = sanePeriod(rate: rate)
         let quiet = voices.quietTail ?? voices.last
@@ -123,10 +134,40 @@ extension Automix {
         let slack = min(longest - wash, first + (quiet ?? .infinity) - wash)
         let sooner = next.map { lead + barBeats * $0.period } ?? min(bar, slack)
         let cut = cutSeconds * rate
-        let at = Int(lead + wash < cut && sooner + wash >= cut && sooner <= slack ? sooner : lead)
+        var place = (landing: end - wash, at: lead + wash < cut && sooner + wash >= cut && sooner <= slack ? sooner : lead, wash: wash)
+        // A word sung in the lead-in is up in time to be heard
+        let opening = max(first, pickupTicks * rate / MusicCues.ticks)
+        // Detuned keys keep their brief place, as a hole is filled by more of both
+        let levels = voices.known && heard != .detuned ? DropLevels(
+            tail: tail, intro: intro, rate: rate, gainRatio: gainRatio, opening: opening, clashes: next != nil
+        ) : nil
+        if let levels, let quiet, case let usual = levels.cost(place, below: .infinity), usual.hole > audibleHole {
+            // Weigh every beat with the incoming let in up to 4 bars or its build sooner, the end of an unsung fade-out
+            // given up as a synced blend may, and none cut shorter than a bar, or washed under a beat, to do it
+            let inBar = next.map { barBeats * $0.period } ?? bar
+            let most = max(intro.build + inBar / 2, dropBars * inBar)
+            let spare = min(fading, quiet)
+            let downbeat = out.downbeat.map { (($0 - out.first) / out.period).rounded() }
+            let (fewest, shortest) = (min(place.at + place.wash, bar) - tie * bar, min(place.wash, out.period) - tie * bar)
+            var best = usual.hole + usual.rest + (onBar == nil && downbeat != nil ? offBarCost : 0) - worthMoving
+            var beat = max(((end - longest - spare - out.first) / out.period).rounded(.up), 0)
+            while case let landing = out.first + beat * out.period, end - landing >= shortest {
+                let left = end - landing
+                let offBar = downbeat.map { (beat - $0).truncatingRemainder(dividingBy: barBeats) != 0 } ?? false
+                beat += 1
+                guard left <= quiet else { continue }
+                for at in stride(from: lead, through: min(most, landing, longest - shortest, first + quiet - left), by: inBar) {
+                    let tried = (landing: landing, at: at, wash: min(left, longest - at))
+                    guard left - tried.wash <= spare, left + at <= Double(room), at + tried.wash >= fewest else { continue }
+                    let (hole, rest) = levels.cost(tried, below: best)
+                    let cost = hole + rest + (offBar ? offBarCost : 0)
+                    if cost < best - tieCost { (best, place) = (cost, tried) }
+                }
+            }
+        }
         // Rounded up, so the landing never comes before the last word
-        let landing = Int((end - wash).rounded(.up))
-        let rise = voices.pickup ? min(at, Int(pickupTicks * rate / MusicCues.ticks)) : at
-        return Mix(frames: tail.frames - landing + at, start: landing - at, decks: nil, style: .drop(at: at, rise: rise))
+        let landing = Int(place.landing.rounded(.up)), at = Int(place.at)
+        let frames = at + min(Int(place.wash), tail.frames - landing)
+        return Mix(frames: frames, start: landing - at, decks: nil, style: .drop(at: at, rise: Int(min(place.at, opening))))
     }
 }
