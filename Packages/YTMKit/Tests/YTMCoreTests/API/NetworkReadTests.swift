@@ -433,6 +433,61 @@ import Testing
         }
     }
 
+    /// Songs 1 to 3 and an entry that doesn't parse, then going round by a token already read, or by a batch of only
+    /// repeats with a new token or none
+    private func goingRound(_ way: String, count: String) -> [StubLog.Reply] {
+        func rows(_ songs: [Int]) -> String {
+            songs.map { row($0).replacing(#""videoId":"v\#($0)""#, with: #""videoId":"v\#($0)","playlistSetVideoId":"S\#($0)""#) }
+                .joined(separator: ",")
+        }
+        func batch(_ rows: String, _ next: String?) -> StubLog.Reply {
+            let more = next.map { #","continuations":[{"nextContinuationData":{"continuation":"\#($0)"}}]"# } ?? ""
+            return reply(#"{"continuationContents":{"musicPlaylistShelfContinuation":{"contents":[\#(rows)]\#(more)}}}"#)
+        }
+        let first = reply(#"""
+        {"contents":{"twoColumnBrowseResultsRenderer":{
+          "tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+            {"musicResponsiveHeaderRenderer":{"title":{"simpleText":"L"},"secondSubtitle":{"runs":[{"text":"\#(count)"}]}}}]}}}}],
+          "secondaryContents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":[\#(rows([1]))],
+            "continuations":[{"nextContinuationData":{"continuation":"two"}}]}}]}}}}}
+        """#)
+        let rest = rows([2, 3]) + #",{"musicResponsiveListItemRenderer":{"playlistItemData":{"playlistSetVideoId":"S4"}}}"#
+        guard way != "token" else { return [first, batch(rest, "three"), batch(rows([5]), "two")] }
+        return [first, batch(rest, "three"), batch(rows([1, 2]), way == "repeats" ? "four" : nil)]
+    }
+
+    @Test(arguments: ["token", "repeats", "repeats with no token"], ["PL1", "RDCLAK5uy_a"])
+    func aPlaylistGoingRoundIsWholeOnlyWithEveryEntryCounted(way: String, id: String) async throws {
+        let ids = way == "token" ? ["v1", "v2", "v3", "v5"] : ["v1", "v2", "v3"]
+        for (count, whole) in [("\(ids.count + 1) songs", true), ("9 songs", false), ("Playlist", false)] {
+            let replies = goingRound(way, count: count)
+            // The count is asked for once it goes round
+            try await withAPI(replies + [replies[0]]) { api in
+                if whole {
+                    let songs = try await api.wholePlaylistTracks(id)
+                    #expect(songs.map(\.id) == ids)
+                } else {
+                    let cut = await #expect(throws: PlaylistCutShort.self) { try await api.wholePlaylistTracks(id) }
+                    #expect(cut?.tracks.map(\.id) == ids)
+                }
+                #expect(requests.count == 4)
+            }
+        }
+        try await withAPI(goingRound(way, count: "9 songs")) { api in
+            let songs = try await api.playlistTracks(id)
+            #expect(songs.map(\.id) == ids, "playing takes what there is")
+            #expect(requests.count == 3)
+        }
+    }
+
+    @Test func aMixGoingRoundHasEnded() async throws {
+        try await withAPI(goingRound("token", count: "9 songs")) { api in
+            let songs = try await api.wholePlaylistTracks("RDAMVMv1")
+            #expect(songs.count == 4)
+            #expect(requests.count == 3)
+        }
+    }
+
     @Test func aWholePlaylistOutlivesConnectionsLostAtItsFirstMiddleAndLastBatch() async throws {
         func more(_ token: String) -> String { #""continuations":[{"nextContinuationData":{"continuation":"\#(token)"}}]"# }
         let first = reply(#"""

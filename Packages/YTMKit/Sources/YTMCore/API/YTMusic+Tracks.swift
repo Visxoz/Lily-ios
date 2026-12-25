@@ -20,6 +20,7 @@ extension YTMusic {
     }
 
     /// Throws rather than end short, so a downloaded or exported playlist never loses songs to a bad connection.
+    /// `PlaylistCutShort` holds what a list that led back to its start gave
     @concurrent
     public func wholePlaylistTracks(_ playlistId: String) async throws -> [Track] {
         try await playlistTracks(playlistId, limit: Self.cap(for: playlistId), asOwner: true, whole: true)

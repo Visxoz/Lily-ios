@@ -689,6 +689,38 @@ struct DownloadsTests {
         #expect(!PlaylistStamp(ids: ["a", "b"], count: nil).matches(songs("a", "b")))
     }
 
+    @Test func aPlaylistCutShortAddsToItsDownloadAndRemovesNothing() async {
+        let (rig, downloads) = await holding(songs("a", "b", "c", "d"))
+        for id in ["a", "b", "c", "d"] { downloads.index.songs[id] = downloaded(song(id)) }
+        (downloads.index.collections[0].kept, downloads.index.collections[0].unlisted) = (["d"], 1)
+        rig.music.set {
+            $0.radios["PL"] = songs("new", "a")
+            $0.cutShort = ["PL"]
+        }
+        downloads.collectionSynced[.playlist("PL")] = .distantPast
+        downloads.refreshIfDue()
+        await downloads.refreshing?.value
+        #expect(downloads.index.collections[0].tracks.map(\.id) == ["new", "a", "b", "c", "d"])
+        #expect(downloads.index.collections[0].kept == ["d"] && downloads.index.collections[0].unlisted == 1)
+        #expect(["a", "b", "c", "d"].allSatisfy { downloads.index.songs[$0] != nil }, "every song is still on the phone")
+
+        rig.music.set { $0.cutShort = [] }
+        downloads.collectionSynced[.playlist("PL")] = .distantPast
+        downloads.refreshIfDue()
+        await downloads.refreshing?.value
+        #expect(downloads.index.collections[0].tracks.map(\.id) == ["new", "a"], "a whole list still removes")
+    }
+
+    @Test func aNewDownloadCutShortKeepsWhatCame() async {
+        let rig = await started()
+        rig.music.set {
+            $0.radios["PL"] = songs("a", "b")
+            $0.cutShort = ["PL"]
+        }
+        await rig.player.downloads.download(Card(kind: .playlist, id: "PL", title: "List"))
+        #expect(rig.player.downloads.index.collections.first?.tracks.map(\.id) == ["a", "b"])
+    }
+
     @Test func anEditMadeDuringASyncIsNotUndoneByIt() async throws {
         let (rig, downloads) = await holding(songs("a"))
         rig.music.set {

@@ -16,13 +16,24 @@ public struct PlaylistStamp: Codable, Equatable, Sendable {
     }
 }
 
+/// The list led back to songs already read before giving every one YouTube counts, so `tracks` may lack some
+public struct PlaylistCutShort: LocalizedError {
+    package let tracks: [Track]
+    public var errorDescription: String? { String(localized: "The whole playlist couldn't be loaded.") }
+
+    package init(tracks: [Track]) { self.tracks = tracks }
+}
+
 extension YTMusic {
     static let playlistLimit = 500
 
     /// An endless RD mix stops at `playlistLimit`, real playlists (Liked music passes 5000) get a backstop past any real one
     static func cap(for id: String) -> Int {
-        id.hasPrefix("RD") ? playlistLimit : 50_000
+        isMix(id) ? playlistLimit : 50_000
     }
+
+    /// Made afresh with no set length, unlike YouTube Music's own `RDCLAK` playlists
+    static func isMix(_ id: String) -> Bool { id.hasPrefix("RD") && !id.hasPrefix("RDCLAK") }
 
     func playlistPage(_ id: String, locale: ContentLocale? = nil) async throws -> Page {
         let locale = locale ?? innerTube.currentLocale()
@@ -63,9 +74,13 @@ extension YTMusic {
             }
             guard !Renderers.wentRound(fetched: batch.fetched, kept: batch.tracks.count, newEntries: seen.count > before) else { break }
             tracks += batch.tracks
-            // A page all greyed out still leads on, and still counts so the cap bounds the walk
-            fetched += max(batch.fetched, 1)
+            // A page all greyed out still leads on, counted as a full one so the cap soon ends the walk
+            fetched += batch.fetched > 0 ? batch.fetched : 100
             token = batch.next
+        }
+        // Went round or reached the cap, so only YouTube's count tells whether that was every entry
+        if whole, token != nil, !Self.isMix(id), max(seen.count, tracks.count) < (try? await playlistStamp(id))?.count ?? .max {
+            throw PlaylistCutShort(tracks: tracks)
         }
         return tracks
     }
@@ -278,7 +293,7 @@ extension Renderers {
         section.tracks += batch.tracks
         page.sections[0] = .tracks(section)
         // A batch all greyed out still leads on, counted so the cap bounds it
-        let total = fetched + max(batch.fetched, 1)
+        let total = fetched + (batch.fetched > 0 ? batch.fetched : 100)
         if let next = batch.next, !followed.contains(next),
            total < YTMusic.cap(for: page.header?.playlistId ?? ""),
            !wentRound(fetched: batch.fetched, kept: batch.tracks.count, newEntries: seen.count > seenBefore.count) {

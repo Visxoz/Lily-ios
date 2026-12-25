@@ -262,7 +262,7 @@ extension Downloads {
             var syncedCovers: [String] = []
             // Set once below, as each set works out every wanted song again
             var next = index
-            for (held, stamp, tracks, loaded) in fetched {
+            for (held, stamp, tracks, loaded, whole) in fetched {
                 let route = held.route
                 guard let at = next.collections.firstIndex(where: { $0.route == route }) else { continue }
                 // Edited here meanwhile, so the answer may lack that
@@ -278,7 +278,7 @@ extension Downloads {
                 }
                 var synced = next.collections[at]
                 if loaded {
-                    synced.sync(tracks, stamp: stamp, songs: next.songs)
+                    synced.sync(tracks, whole: whole, stamp: stamp, songs: next.songs)
                 } else {
                     // The same songs as counted, so none were unlisted
                     (synced.stamp, synced.unlisted) = (stamp, synced.unlisted ?? 0)
@@ -470,8 +470,8 @@ extension Downloads {
         let due: Bool
     }
 
-    /// `loaded` false when a stamp alone showed the songs held are YouTube's
-    private typealias SyncedCollection = (held: DownloadedCollection, stamp: PlaylistStamp?, tracks: [Track]?, loaded: Bool)
+    /// `loaded` false when a stamp alone showed the songs held are YouTube's, `whole` when the list wasn't cut short
+    private typealias SyncedCollection = (held: DownloadedCollection, stamp: PlaylistStamp?, tracks: [Track]?, loaded: Bool, whole: Bool)
 
     private struct CollectionSyncEntry: Codable, Sendable {
         let route: Route
@@ -505,6 +505,9 @@ extension Downloads {
             let tracks = try await Self.fetchTracks(of: route, using: music)
             // Nil if Stop downloading took it off meanwhile.
             return fetching.remove(route) == nil ? nil : tracks
+        } catch let cut as PlaylistCutShort {
+            // The next daily sync adds any it lacks
+            return fetching.remove(route) == nil ? nil : cut.tracks
         } catch {
             if fetching.remove(route) != nil {
                 toasts.yield(String(localized: "Couldn't download: \(sentence(for: error))"))
@@ -523,9 +526,15 @@ extension Downloads {
             if case .playlist(let id) = sync.held.route, Self.isChecked(sync.held.route) { stamp = try? await music.playlistStamp(id) }
             if !sync.due {
                 guard let stamp, stamp != sync.held.stamp else { return nil }
-                if stamp.matches(sync.held.tracks) { return (sync.held, stamp, sync.held.tracks, false) }
+                if stamp.matches(sync.held.tracks) { return (sync.held, stamp, sync.held.tracks, false, true) }
             }
-            return (sync.held, stamp, try? await Self.fetchTracks(of: sync.held.route, using: music), true)
+            do {
+                return (sync.held, stamp, try await Self.fetchTracks(of: sync.held.route, using: music), true, true)
+            } catch let cut as PlaylistCutShort {
+                return (sync.held, stamp, cut.tracks, true, false)
+            } catch {
+                return (sync.held, stamp, nil, true, true)
+            }
         } take: { result in
             if let result { results.append(result) }
             return !Task.isCancelled

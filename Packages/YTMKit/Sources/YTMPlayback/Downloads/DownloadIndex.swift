@@ -190,9 +190,14 @@ struct DownloadedCollection: Codable, Equatable, Sendable {
     }
 
     /// Takes YouTube's list, keeping songs on the phone that it still counts but no longer lists. One really removed
-    /// leaves the count as well, so it goes
-    mutating func sync(_ answer: [Track], stamp: PlaylistStamp?, songs: [String: DownloadedSong]) {
+    /// leaves the count as well, so it goes. A list that isn't `whole` can't say what was removed, so it only adds
+    mutating func sync(_ answer: [Track], whole: Bool = true, stamp: PlaylistStamp?, songs: [String: DownloadedSong]) {
         let (listed, before) = (Set(answer.map(\.id)), Set(kept ?? []))
+        guard whole else {
+            tracks = answer + tracks.filter { !listed.contains($0.id) }
+            self.stamp = stamp
+            return
+        }
         let missing = tracks.filter { !listed.contains($0.id) && songs[$0.id] != nil }
         let old = missing.filter { before.contains($0.id) }
         let new = missing.filter { !before.contains($0.id) }

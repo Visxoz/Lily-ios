@@ -75,6 +75,8 @@ final class FakeMusic: MusicService {
         var playlistBatches: [String: [[Track]]] = [:]
         /// Batch tokens, as `PL#1`, that fail as YouTube's do: the page ends there, not whole.
         var failingBatches: Set<String> = []
+        /// Playlists whose whole read goes round before every song came
+        var cutShort: Set<String> = []
         var ratings: [String: Rating] = [:]
         var createdPlaylistIDs: [[String]] = []
         /// Songs saved before a new playlist fails
@@ -226,7 +228,9 @@ final class FakeMusic: MusicService {
     }
 
     func wholePlaylistTracks(_ playlistId: String) async throws -> [Track] {
-        try await playlistTracks(playlistId)
+        let tracks = try await playlistTracks(playlistId)
+        guard !state.withLock({ $0.cutShort.contains(playlistId) }) else { throw PlaylistCutShort(tracks: tracks) }
+        return tracks
     }
 
     func page(_ route: Route, sorts: [LibraryList: LibrarySort]) async throws -> Page {

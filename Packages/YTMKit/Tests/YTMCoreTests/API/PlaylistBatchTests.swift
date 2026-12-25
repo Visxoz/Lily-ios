@@ -63,8 +63,8 @@ import Testing
         )
         let greyed = try step(fresh, [], next: "t3")
         #expect(
-            greyed.more == .tracks(token: "t3", seen: ["S1", "S2", "S3", "S4"], fetched: 6, followed: ["t1", "t2"]),
-            "an empty batch with a new token still leads on"
+            greyed.more == .tracks(token: "t3", seen: ["S1", "S2", "S3", "S4"], fetched: 105, followed: ["t1", "t2"]),
+            "an empty batch with a new token still leads on, counted as a full one"
         )
         let whole = try step(fresh, [], next: nil)
         #expect(whole.more == nil, "an empty batch with no token ends the playlist")
