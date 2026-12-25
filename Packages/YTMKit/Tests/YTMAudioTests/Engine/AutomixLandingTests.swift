@@ -166,6 +166,26 @@ struct AutomixLandingTests {
         #expect(short.landing == .beat && sizes(short.layout) == [1, 2, 1])
     }
 
+    @Test func runsKeysApartPastFourBarsOnlyOverABassTradeThatHolds() throws {
+        var tail = try window(bass: true)
+        var intro = try window(bpm: 124, bass: true)
+        tail.tone = keyTone(0)
+        intro.tone = keyTone(1)
+        func blend() -> (bars: Int, traded: Bool) {
+            let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+            let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: tail.frames, voices: voices)
+            guard mix.decks != nil, case .blend(let trade) = mix.style else { return (0, false) }
+            // Bars of about 2 s
+            return (Int((Double(mix.frames) / (2 * rate)).rounded()), trade != nil)
+        }
+        let bass = { (tail: Range<Double>) in MusicCues(seconds: 30, vocals: [], bass: [tail], drums: [], phrases: []) }
+        (tail.cues, intro.cues) = (bass(0..<30), bass(0..<30))
+        #expect(blend() == (8, true))
+        // The outgoing's bass gone before the trade leaves both keys the whole low end, so 4 bars as with none to trade
+        tail.cues = bass(0..<16)
+        #expect(blend() == (4, false))
+    }
+
     @Test func bringsAQuietOpeningWordForwardOnAMarkedBar() throws {
         var tail = try window(bpm: 80, fade: 3, words: [13.3..<19.3], phrases: [21])
         var intro = try window(bpm: 74.55, bar: 3.1, words: [4.7..<8.7], phrases: [12.8])

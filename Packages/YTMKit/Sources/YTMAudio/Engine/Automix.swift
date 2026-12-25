@@ -41,7 +41,7 @@ enum Automix {
     /// The ramp's steepest in BPM per bar, the steeper one where no gentle one fits a phrase, then the steepest, tried
     /// only where no gentler blend fits on the bar or the beat
     private static let slope = 2.5, steepSlope = 5.0, rescueSlope = 10.0
-    /// The most bars a blend runs where either song's singing is unknown or the keys are apart with no bass to trade
+    /// The most bars a blend runs where either song's singing is unknown or the keys are apart with no bass trade to hold
     private static let unsungBars = 4
     /// Beats to a bar
     static let barBeats = 4.0
@@ -713,8 +713,16 @@ enum Automix {
             let steepest = candidates[gentle.endIndex...]
             return aligned(trying: gentle) ?? (steepest.isEmpty ? nil : aligned(trying: steepest))
         }
-        // Keys apart still run 8 bars where both carry bass, as the trade keeps the low end to one song.
-        return blend(within: !voices.known ? unsungBars : heard != .apart ? phrases[0] : tail.bass && intro.bass ? phrases[1] : unsungBars)
+        guard voices.known, heard == .apart else { return blend(within: voices.known ? phrases[0] : unsungBars) }
+        // Keys apart run 8 bars where both carry bass, as the trade keeps the low end to one song, so it has to hold.
+        if tail.bass, intro.bass {
+            guard let found = blend(within: phrases[1]) else { return nil }
+            let traded = bassTrade(
+                found.trade, tail: tail, intro: intro, start: found.start, frames: found.frames, rate: rate, decks: found.stretched?.decks
+            )
+            if traded != nil || found.layout.lead + found.layout.ramp + found.layout.settle <= unsungBars { return found }
+        }
+        return blend(within: unsungBars)
     }
 
     /// The bar where the bass trades, near the ramp's centre and snapped onto an interior incoming bar when half-time folds
