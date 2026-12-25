@@ -1,5 +1,6 @@
 import AVFoundation
 import Synchronization
+import Testing
 @testable import YTMAudio
 
 private final class EventLog: Sendable {
@@ -55,6 +56,8 @@ final class OfflinePlayback: Sendable {
     private let sink: AsyncStream<PlaybackEngine.Stamped>.Continuation
     private let received = EventLog()
     private let relay: Task<Void, Never>
+    /// Set as a wait for sound runs out and fails the test, so no later piece waits as long again
+    private let gaveUp = Atomic(false)
 
     /// Rendering at `rate`, as a device would.
     convenience init(files: [String: Data], rate: Double = Fixtures.rate) {
@@ -175,11 +178,18 @@ final class OfflinePlayback: Sendable {
     }
 
     private func nextPiece(stereo: Bool) async -> (left: [Float], right: [Float]) {
-        for _ in 0..<5_000 {
-            if let piece = await state({ Self.pieceIfReady($0, stereo: stereo) }) {
-                return piece
+        if !gaveUp.load(ordering: .relaxed) {
+            for poll in 1...5_000 {
+                // The player can hold a finished buffer's callback until it renders again, so a long wait nudges it on
+                let nudging = poll.isMultiple(of: 250)
+                if let piece = await state({ Self.pieceIfReady($0, stereo: stereo, nudging: nudging) }) {
+                    return piece
+                }
+                try? await Task.sleep(for: .milliseconds(1))
             }
-            try? await Task.sleep(for: .milliseconds(1))
+            gaveUp.store(true, ordering: .relaxed)
+            let stuck = await state { Self.describe($0) }
+            Issue.record("no sound ready to render after 5,000 polls: \(stuck)")
         }
         return await state { Self.piece($0, stereo: stereo) }
     }
@@ -189,8 +199,8 @@ final class OfflinePlayback: Sendable {
         piece(engine, stereo: true)
     }
 
-    private static func pieceIfReady(_ engine: isolated PlaybackEngine, stereo: Bool) -> (left: [Float], right: [Float])? {
-        guard ready(engine) else { return nil }
+    private static func pieceIfReady(_ engine: isolated PlaybackEngine, stereo: Bool, nudging: Bool) -> (left: [Float], right: [Float])? {
+        guard ready(engine, nudging: nudging) else { return nil }
         return piece(engine, stereo: stereo)
     }
 
@@ -208,18 +218,12 @@ final class OfflinePlayback: Sendable {
         return (left, right)
     }
 
-    private static func ready(_ engine: isolated PlaybackEngine) -> Bool {
+    private static func ready(_ engine: isolated PlaybackEngine, nudging: Bool) -> Bool {
         guard let producing = engine.producing, !engine.paused, !engine.awaitingNext else { return true }
         guard engine.playerRunning else { return false }
-        let rendered: Int64
-        if let nodeTime = engine.graph.player.lastRenderTime, nodeTime.isSampleTimeValid || nodeTime.isHostTimeValid,
-           let time = engine.graph.player.playerTime(forNodeTime: nodeTime) {
-            rendered = time.sampleTime
-        } else {
-            rendered = 0
-        }
-        // Wait for AVAudioPlayerNode's async `.dataRendered` callback before pulling further ahead.
-        if let first = engine.scheduled.first, rendered >= first.start + Int64(first.frames) {
+        let rendered = renderedFrames(engine)
+        // Wait for AVAudioPlayerNode's async `.dataRendered` callback before pulling further ahead, or nudged, not far past it
+        if let first = engine.scheduled.first, rendered >= first.start + Int64(first.frames) + (nudging ? 8_192 : 0) {
             return false
         }
         let unrendered = engine.playerFrames - rendered
@@ -228,5 +232,19 @@ final class OfflinePlayback: Sendable {
         let playerRate = engine.graph.playerFormat?.sampleRate ?? outputRate
         let reserve = Int((4_096 * max(1, playerRate / outputRate)).rounded(.up))
         return (engine.aheadFrames >= reserve && unrendered >= reserve) || producing.finished || engine.fade != nil
+    }
+
+    /// Where the last render began on the player's timeline, 0 before its first
+    private static func renderedFrames(_ engine: isolated PlaybackEngine) -> Int64 {
+        guard let nodeTime = engine.graph.player.lastRenderTime, nodeTime.isSampleTimeValid || nodeTime.isHostTimeValid,
+              let time = engine.graph.player.playerTime(forNodeTime: nodeTime) else { return 0 }
+        return time.sampleTime
+    }
+
+    /// What `ready` goes by, for when it never comes true
+    private static func describe(_ engine: isolated PlaybackEngine) -> String {
+        let end = engine.scheduled.first.map { "\($0.start + Int64($0.frames))" } ?? "none"
+        return "player running \(engine.playerRunning), rendered to \(renderedFrames(engine)), oldest buffer ends at \(end), "
+            + "scheduled to \(engine.playerFrames), \(engine.aheadFrames) frames ahead"
     }
 }

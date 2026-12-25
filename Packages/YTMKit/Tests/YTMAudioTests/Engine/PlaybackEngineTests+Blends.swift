@@ -311,6 +311,9 @@ extension PlaybackEngineTests {
         let three = try AudioItem.fixture("three", in: files)
         let playback = try await midBlend(files).playback
         playback.engine.send { $0.play(three, from: 0, paused: false, blending: true, session: 2) }
+        await playback.state { $0.producing?.download }?.value
+        // All scheduled now, but the player can take a moment to pick it up, which a device's own pace gives it
+        try await Task.sleep(for: .milliseconds(200))
         let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("three", in: files).decode(limit: 24_000)
         expectSame(output[480..<24_000], decoded[480...], "the third alone from its start")
