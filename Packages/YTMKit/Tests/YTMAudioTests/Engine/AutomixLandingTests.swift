@@ -274,7 +274,7 @@ struct AutomixLandingTests {
         var intro = try window(bass: true)
         tail.cues = MusicCues(seconds: 30, vocals: [], bass: [0..<30], drums: [], phrases: [])
         intro.cues = MusicCues(seconds: 30, vocals: [], bass: [0..<30], drums: [6..<30], phrases: [])
-        tail.energy = Data(repeating: 200, count: 43) + Data(repeating: 172, count: 17)
+        tail.energy = Data(repeating: 200, count: 43) + Data(repeating: 184, count: 17)
         func handoff(_ lyrics: Sung) -> Int? {
             let voices = Automix.Voices(lyrics, tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
             let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: tail.frames, voices: voices)
@@ -400,14 +400,15 @@ struct AutomixLandingTests {
     }
 
     @Test func stepsBackBarsWhileOnlyAnUnsungFadeIsGivenUp() throws {
-        // The first word leaves 4 bars, which would start 32 dB down a fade from 14 s, so 4 bars earlier at its top
+        // The first word leaves 4 bars, which would start 32 dB down a fade from 14 s, so 5 bars earlier, only 8 dB down by
+        // their middle
         var tail = try window(fade: 16)
         let fading = Data(repeating: 200, count: 56) + Data((1...64).map { UInt8(200 - 2 * $0) })
         tail.energy = fading
         var intro = try window(words: [5..<8])
         intro.energy = Data(repeating: 200, count: 120)
         let mix = try choose(tail, intro)
-        #expect(mix.start == Int(14 * rate) && mix.frames == Int(8 * rate))
+        #expect(mix.start == Int(12 * rate) && mix.frames == Int(8 * rate))
         // Never past a word still to come
         tail = try window(fade: 16, words: [26..<27])
         tail.energy = fading
@@ -426,12 +427,12 @@ struct AutomixLandingTests {
     }
 
     @Test func givesUpNoMoreOfAFadeWhereEarlierLandingsTieAtAnySampleRate() throws {
-        // Keys apart leave 4 bars, 40 dB down a fade unless they land 2 bars back on its top, and further back only ties
+        // Keys apart leave 4 bars, 40 dB down a fade by their middle unless they land 4 bars back, and further back only ties
         var tail = try window(bpm: 121.3, bar: 0.37, fade: 13.5)
         tail.energy = Data(repeating: 200, count: 66) + Data(repeating: 120, count: 54)
         var intro = try window(bpm: 133)
         intro.energy = Data(repeating: 200, count: 20) + Data((1...16).map { UInt8(200 - 5 * $0) }) + Data(repeating: 120, count: 84)
-        let top = 0.37 + 32 * 60 / 121.3
+        let top = 0.37 + 24 * 60 / 121.3
         let mix = try choose(tail, intro, heard: .apart)
         #expect(sizes(mix.layout) == [0, 3, 1] && abs(Double(mix.start) / rate - top) < 0.001)
         // The same seconds at 44.1 kHz, where every landing rounds another way
@@ -443,7 +444,7 @@ struct AutomixLandingTests {
     @Test func sticksWithTheBarWhereAPhraseOnTheBeatOnlyTiesAtAnySampleRate() throws {
         // 10 beats back a beat lands on a phrase, worth as much as giving up the fade costs, so no cleaner than the bar
         var tail = try window(bpm: 63, bar: 0.2, fade: 16, phrases: [2, 17.24])
-        tail.energy = Data(repeating: 200, count: 56) + Data((1...64).map { UInt8(200 - 120 * $0 / 64) })
+        tail.energy = Data(repeating: 200, count: 56) + Data(repeating: 181, count: 64)
         var intro = try window(bpm: 68.04, bar: 0.1, words: [4..<12], phrases: [2, 16.11])
         intro.energy = Data(repeating: 200, count: 120)
         let onBar = 0.2 + 12 * 60 / 63 - 0.1 * 68.04 / 63
@@ -664,7 +665,29 @@ struct AutomixLandingTests {
         let late = Automix.energyCost(tail: tail, intro: intro, start: Int(22 * rate), frames: Int(8 * rate), decks: nil)
         let early = Automix.energyCost(tail: tail, intro: intro, start: Int(14 * rate), frames: Int(16 * rate), decks: nil)
         #expect(late > early + 1)
-        #expect(try choose(tail, intro).start == Int(14 * rate))
+        // The fade starts at 20 s, so 8 bars 2 back, their middle still before it
+        let mix = try choose(tail, intro)
+        #expect(mix.start == Int(10 * rate) && mix.frames == Int(16 * rate))
+        // Detuned keys clash less over the fade, so never earlier for them
+        let detuned = try choose(tail, intro, heard: .detuned)
+        #expect(detuned.start + detuned.frames == tail.frames)
+    }
+
+    @Test func dropsWhereAStretchedIncomingWouldPlayAlone() throws {
+        // 40 dB down from 14 s on and holding, so there's no fade to give up and an 8 bar ramp would be heard on its own
+        var tail = try window(bpm: 150)
+        tail.energy = Data(repeating: 200, count: 56) + Data(repeating: 120, count: 64)
+        var intro = try window(bpm: 121)
+        intro.energy = Data(repeating: 200, count: 120)
+        #expect(blend(tail, intro) == nil)
+        if case .drop = plan(tail, intro, voices: heardVoices(tail, intro)).style {} else { Issue.record("dropped on the beat instead") }
+        // Within 5% of its own speed the ramp isn't heard as one
+        var near = try window(bpm: 146)
+        near.energy = intro.energy
+        #expect(blend(tail, near) != nil)
+        // And with the outgoing still there it's a mix
+        tail.energy = intro.energy
+        #expect(blend(tail, intro) != nil)
     }
 
     @Test func rescuesTheFirstWordWhenAFullPhraseWouldBuryIt() throws {

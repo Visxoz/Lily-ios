@@ -36,6 +36,12 @@ extension Automix.Analysis {
         return Double(frames)
     }
 
+    /// What a blend with its middle at `frame` costs where the song has faded over 9 dB there, as then one song is heard
+    /// arriving, not two mixed, every 4 dB further as much as a phrase marker
+    func fadedCost(at frame: Double) -> Double {
+        max(0, (-9 - (relativeDB(at: frame) ?? 0)) / 4)
+    }
+
     func levelChange(into intro: Self, gainRatio: Float) -> Double? {
         guard let loudDB, let next = intro.loudDB, gainRatio > 0, gainRatio.isFinite else { return nil }
         return Double(next) - Double(loudDB) + 20 * log10(Double(gainRatio))
