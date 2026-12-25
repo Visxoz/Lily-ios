@@ -194,6 +194,10 @@ struct AutomixLandingTests {
         var unheard = try window(bpm: 100)
         (unheard.cues, unheard.voice) = (nil, .sung(first: 5 * rate, last: 9 * rate))
         #expect(try blend(window(bpm: 130), unheard).map { sizes($0.layout) } == [0, 3, 1])
+        // And the outgoing up to its last
+        var unread = try window(bpm: 100)
+        (unread.cues, unread.voice) = (nil, .sung(first: 10 * rate, last: 26 * rate))
+        #expect(try blend(unread, window(bpm: 130)) == nil)
     }
 
     @Test func runsKeysApartPastFourBarsOnlyOverABassTradeThatHolds() throws {
@@ -409,6 +413,11 @@ struct AutomixLandingTests {
         intro.energy = Data(repeating: 200, count: 120)
         let mix = try choose(tail, intro)
         #expect(mix.start == Int(12 * rate) && mix.frames == Int(8 * rate))
+        // Room for 2 bars alone, which step back too though they never cover the build
+        var (late, slow) = (try window(fade: 4), try window(build: 6))
+        (late.energy, slow.energy) = (Data(repeating: 200, count: 106) + Data(repeating: 120, count: 14), intro.energy)
+        let short = try choose(late, slow, room: 7)
+        #expect(short.start == Int(24 * rate) && short.frames == Int(4 * rate))
         // Never past a word still to come
         tail = try window(fade: 16, words: [26..<27])
         tail.energy = fading
@@ -681,6 +690,9 @@ struct AutomixLandingTests {
         intro.energy = Data(repeating: 200, count: 120)
         #expect(blend(tail, intro) == nil)
         if case .drop = plan(tail, intro, voices: heardVoices(tail, intro)).style {} else { Issue.record("dropped on the beat instead") }
+        // Nor where the outgoing falls away only once the incoming is up
+        tail.energy = Data(repeating: 200, count: 84) + Data(repeating: 120, count: 36)
+        #expect(blend(tail, intro) == nil)
         // Within 5% of its own speed the ramp isn't heard as one
         var near = try window(bpm: 146)
         near.energy = intro.energy

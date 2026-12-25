@@ -544,15 +544,15 @@ enum Automix {
         enum Attempt { case normal, asIsOnly, marked }
         func fit(o0: Double, step: Double, d: Double, barred: Bool, trying list: some Sequence<Layout>) -> (plan: Synced?, score: Double) {
             var best: Synced?
-            var bestScore = -Double.infinity
-            var matched = 0.0, bestDip = 0.0, bestFaded = 0.0
+            // Ranked with what a faded outgoing costs, and without, as a fade alone never costs the bar, the phrase or 4 bars.
+            var bestScore = -Double.infinity, unfadedScore = -Double.infinity
+            var matched = 0.0, bestDip = 0.0
             var minimumStartDB = -Double.infinity
-            // Compare the beat fallback against the same bar ending that earned this score. A fade alone never costs the bar.
+            // Compare the beat fallback against the same bar ending that earned this score.
             func rankedPlan() -> (plan: Synced?, score: Double) {
-                let bestScore = bestScore + bestFaded
-                guard barred, let best else { return (best, bestScore) }
+                guard barred, let best else { return (best, unfadedScore) }
                 let used = best.stretched?.decks.outgoing.songFrames(Double(best.frames)) ?? Double(best.frames)
-                return (best, skipsAccent(ending: Double(best.start) + used) ? bestScore - 2 : bestScore)
+                return (best, skipsAccent(ending: Double(best.start) + used) ? unfadedScore - 2 : unfadedScore)
             }
             var triedAsIs: Set<Int> = []
             // Lands `back` steps before the last, giving up no more than `trim` frames of the ending.
@@ -619,11 +619,14 @@ enum Automix {
                     // The outgoing strays most at its last audible word, the incoming at its first.
                     if abs(po / clock.period(at: ending) - 1) >= sungStretch || abs(pi / clock.period(at: opening) - 1) >= sungStretch { return }
                 }
-                // Nor may the incoming play alone off its own speed, the outgoing 12 dB under it a third of the way in.
+                // Nor may the incoming play alone off its own speed, the outgoing 12 dB under it as it takes over.
                 if let clock = stretched?.clock, let decks {
-                    let third = Double(frames) / 3
-                    if abs(pi / clock.period(at: third) - 1) >= 0.05, let out = tail.relativeDB(at: s + decks.outgoing.songFrames(third)),
-                       let into = intro.relativeDB(at: decks.incoming.songFrames(third)), into - 6 - (out - 1.25) >= 12 { return }
+                    for (part, lead) in [(1.0 / 3, -4.75), (0.5, 0), (2.0 / 3, 4.75)] {
+                        let at = part * Double(frames)
+                        guard abs(pi / clock.period(at: at) - 1) >= 0.05, let out = tail.relativeDB(at: s + decks.outgoing.songFrames(at)),
+                              let into = intro.relativeDB(at: decks.incoming.songFrames(at)) else { continue }
+                        if into - out + lead >= 12 { return }
+                    }
                 }
                 // A phrase boundary offsets a word moving a sixth of the fade towards silence.
                 let exit = introHasPhrases && intro.cues?.phrase(near: playedIntro / rate, tolerance: min(tolerance, pi / (2 * rate))) == true
@@ -651,9 +654,9 @@ enum Automix {
                 let faded = heard == .detuned ? 0 : tail.fadedCost(at: s + (decks?.outgoing.songFrames(middle) ?? middle))
                 let ranked = score - dip - faded
                 guard ranked > bestScore + (back > 1 ? margin : 0) else { return }
-                bestScore = ranked
+                (bestScore, unfadedScore) = (ranked, score - dip)
                 matched = edges
-                (bestDip, bestFaded) = (dip, faded)
+                bestDip = dip
                 var bar = tradedBar(for: layout, bars: bars, asIs: asIs, barred: barred, barMultiple: barMultiple)
                 if barred, tail.bass, intro.bass {
                     let instrumental = (voices.quietTail ?? 0) >= end - s && (voices.firstSung ?? 0) >= playedIntro
@@ -674,7 +677,7 @@ enum Automix {
             }
             for layout in list {
                 // Try two bars if a full phrase would bury a word or leave a deep dip.
-                if bestScore >= -1, layout.lead + layout.ramp + layout.settle < phrases[2] { break }
+                if unfadedScore >= -1, layout.lead + layout.ramp + layout.settle < phrases[2] { break }
                 consider(layout)
                 if bestScore == bestPossible || (heard == .detuned && bestScore >= -1) { break }
                 // Earlier steps may find a phrase or stronger audio inside an unsung fade.
@@ -686,11 +689,11 @@ enum Automix {
             }
             let conflicting = heard == .apart || heard == .detuned
             var beatBaseline: Double?
-            if barred, let found = best, bestScore >= -1 || (heard != .detuned && bestDip == 0),
+            if barred, let found = best, unfadedScore >= -1 || (heard != .detuned && bestDip == 0),
                bestPossible > matched, voices.singing != nil, tail.hasEnergy, intro.hasEnergy,
                (!conflicting && intro.build == 0) || tail.quietEdge(below: -45) < barBeats * po {
                 // Keep a better beat fallback when a new phrase only beats the weak bar it replaces.
-                if bestScore < -1 { beatBaseline = rankedPlan().score }
+                if unfadedScore < -1 { beatBaseline = rankedPlan().score }
                 // A marked phrase can span an odd number of bars. Keep the tempo ramp gentle and both words at least as loud.
                 let count = found.layout.lead + found.layout.ramp + found.layout.settle
                 let fixed = conflicting || (found.stretched == nil && gap > 0)

@@ -244,16 +244,16 @@ struct AutomixGridTests {
     }
 
     @Test func syncsMostPairsWithinReach() throws {
-        // Both windows whole with 16 s or more to play. The merged wave 1 planner syncs 57% of those within 30% once
-        // folded, and 35% of those a fifth or more apart
+        // Both windows whole with 16 s or more to play. The planner syncs 56% of those within 30% once folded, and
+        // 31% of those a fifth or more apart
         let near = try Self.share(of: { $0.roomy(16) && ($0.gap ?? 1) <= 0.3 }, \.synced)
         let far = try Self.share(of: { $0.roomy(16) && (0.2...0.3).contains($0.gap ?? 1) }, \.synced)
-        #expect(near >= 47, "\(near)% synced")
-        #expect(far >= 25, "\(far)% synced a fifth or more apart")
+        #expect(near >= 46, "\(near)% synced")
+        #expect(far >= 21, "\(far)% synced a fifth or more apart")
     }
 
     @Test func landsOnTheBeatWhereTheOutgoingKeepsOne() throws {
-        // 74% of them on the merged wave 1 planner, and 84% of those whose incoming keeps none
+        // 74% of them, and 84% of those whose incoming keeps none
         let landed = try Self.share(of: { $0.tail.beats != nil }, \.onBeat)
         let alone = try Self.share(of: { $0.tail.beats != nil && $0.intro.beats == nil }, \.onBeat)
         #expect(landed >= 64, "\(landed)% on the beat")
@@ -261,8 +261,7 @@ struct AutomixGridTests {
     }
 
     @Test func rarelyHandsOverInUnderASecond() throws {
-        // Both windows whole with 5 s or more to play. The merged wave 1 planner cuts 12% of them that short, and none
-        // where no opening is sung and 2 s of the ending is unsung, or its singing unknown
+        // Both windows whole with 5 s or more to play. The planner cuts 12% of them that short, and none where no opening is sung and 2 s of the ending is unsung, or its singing unknown
         let cut = try Self.share(of: { $0.roomy(5) }) { Double($0.mix.frames) < $0.rate }
         let needless = try Self.share(of: { $0.roomy(5) && !$0.voices.pickup && ($0.voices.quietTail ?? .infinity) >= 2 * $0.rate }) {
             Double($0.mix.frames) < $0.rate
