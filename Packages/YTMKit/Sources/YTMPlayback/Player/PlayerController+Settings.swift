@@ -147,7 +147,7 @@ extension PlayerController {
     }
 
     /// Lossless streams kept or queued go, YouTube's and the playing song's stay, so a hand-over near the end survives
-    private func dropLosslessAhead() {
+    func dropLosslessAhead() {
         prefetcher.dropLossless()
         guard gapless.queued?.prefetched.stream.isLossless == true else { return }
         gapless.forget()

@@ -98,7 +98,7 @@ struct GaplessTests {
         #expect(rig.audio.next == nil && rig.audio.nextTransition == .gapless, "nothing follows, so the analysis under way is dropped")
     }
 
-    @Test @MainActor func theEngineHearsWhetherAutomixFollowsHoweverTheNextSongWasDropped() async {
+    @Test @MainActor func theEngineHearsWhetherAutomixFollowsHoweverTheNextSongWasDropped() async throws {
         let rig = await started()
         rig.settings.value.automix = true
         rig.player.apply(rig.settings.value)
@@ -108,6 +108,14 @@ struct GaplessTests {
         rig.settings.value.quality = .low
         rig.player.apply(rig.settings.value)
         #expect(rig.audio.next == nil && rig.audio.nextTransition == .automix, "the old quality's stream goes, the analysis stays")
+        await rig.tick(at: 151)
+        let queued = try #require(rig.player.gapless.queued)
+        var lossless = queued.prefetched.stream
+        lossless.itag = Monochrome.itag
+        let prefetched = StreamPrefetcher.Prefetched(stream: lossless, resolvedAt: .now, epoch: queued.prefetched.epoch)
+        rig.player.gapless.setQueued(.init(trackID: queued.trackID, itemID: queued.itemID, prefetched: prefetched))
+        rig.player.dropLosslessAhead()
+        #expect(rig.audio.next == nil && rig.audio.nextTransition == .automix, "a lossless stream let go as its host rests, the same")
         rig.settings.value.automix = false
         rig.player.apply(rig.settings.value)
         #expect(rig.audio.nextTransition == .gapless, "told with nothing queued too, or the song's end is read for no mix")
