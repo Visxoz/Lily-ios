@@ -11,7 +11,7 @@ struct LocalReplayTests {
         let first = try StreamLoader(item: item, cache: cache)
         let fetched = await first.run(source: MemoryByteSource(files: ["local": file]))
         try #require(fetched == nil)
-        let reader = try StreamLoader(item: item, cache: cache, paced: true)
+        let reader = try StreamLoader(item: item, cache: cache)
         try #require(reader.playsCopy)
         let url = try #require(cache.completeFile(for: item.cacheKey, length: item.contentLength))
         return (item, reader, url)

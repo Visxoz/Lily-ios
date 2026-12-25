@@ -179,8 +179,8 @@ final class Track {
             beatAsks[.intro]?.samples = nil
             heardMusic(.intro, reading: nil)
         }
-        loader.setUpcomingCap(nil)
-        loader.setPaused(paused)
+        loader.pace.setUpcomingCap(nil)
+        loader.pace.setPaused(paused)
     }
 
     /// With no decoder yet nothing more can play, with one it plays what it has and ends
@@ -223,7 +223,7 @@ final class Track {
             }
             // Containers with moov at the end or large tags need bytes past the default cushion before decoding starts
             if decoder == nil, !loader.isComplete {
-                loader.demand(upTo: parsed + 1)
+                loader.pace.demand(upTo: parsed + 1)
             }
         } catch {
             fail(error as? AudioFailure ?? .damaged)
@@ -261,7 +261,7 @@ final class Track {
             ?? source.flatMap { byteOffset(for: codecFrame, in: $0.packets) }
             ?? 0
         lastPlaybackByte = offset
-        loader.setPlaybackByte(offset)
+        loader.pace.setPlaybackByte(offset)
     }
 
     /// Through any deck, fed until it has its look-ahead, then dropped once drained or played out
@@ -339,7 +339,7 @@ final class Track {
             }
             if supply == .waiting, !loader.isComplete {
                 let held = seekRun.map { loader.runEnd(from: $0.start) } ?? max(parsed, loader.available)
-                loader.demand(upTo: held + 1)
+                loader.pace.demand(upTo: held + 1)
             } else if case .frames = supply {
                 updatePlaybackByte()
             }
@@ -413,7 +413,7 @@ final class Track {
                     seekRun = SeekRun(source: source.resumed(at: point), start: point.offset)
                     loader.readPosition = point.offset
                     lastPlaybackByte = point.offset
-                    loader.setPlaybackByte(point.offset)
+                    loader.pace.setPlaybackByte(point.offset)
                 }
             } else {
                 leaveRun()
@@ -428,7 +428,7 @@ final class Track {
         do {
             while at < end {
                 let count = Int(min(end - at, Int64(chunk)))
-                guard loader.readBytes(at: at, count: count, into: scratch) else {
+                guard loader.reader.readBytes(at: at, count: count, into: scratch) else {
                     throw AudioFailure.damaged
                 }
                 try run.source.parse(UnsafeRawBufferPointer(rebasing: scratch[..<count]))
@@ -476,7 +476,7 @@ final class Track {
         let codecFrame = nativeFrames(position) + format.leadingFrames
         if let offset = byteOffset(for: codecFrame, in: packets), offset != lastPlaybackByte {
             lastPlaybackByte = offset
-            loader.setPlaybackByte(offset)
+            loader.pace.setPlaybackByte(offset)
         }
     }
 

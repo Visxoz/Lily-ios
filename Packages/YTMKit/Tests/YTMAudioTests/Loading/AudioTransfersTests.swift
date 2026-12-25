@@ -169,7 +169,7 @@ import Testing
         let warm = try StreamLoader(item: item, cache: cache)
         await warm.warm(source: source)
         #expect(warm.available == StreamLoader.warmLength)
-        #expect(StreamLoader.bytes(in: warm.reader, at: 0, count: Int(warm.available)) == song.prefix(Int(warm.available)))
+        #expect(warm.reader.readBytes(at: 0, count: Int(warm.available)) == song.prefix(Int(warm.available)))
         #expect(source.ranges.count { $0.lowerBound == 0 } == 1)
         source.open()
         #expect(await save.finish() == nil)

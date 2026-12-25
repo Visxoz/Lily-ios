@@ -145,8 +145,9 @@ private actor TrackDriver {
 
     init(item: AudioItem, upcomingCap: Int64?) throws {
         cache = AudioCache(.init(directory: directory.url, limit: 16 << 20))
-        let loader = try StreamLoader(item: item, cache: cache, paced: true)
-        loader.setUpcomingCap(upcomingCap)
+        let loader = try StreamLoader(item: item, cache: cache)
+        loader.pace.setPaced(true)
+        loader.pace.setUpcomingCap(upcomingCap)
         track = Track(item: item, loader: loader, startAt: 0, announcesStart: false)
     }
 

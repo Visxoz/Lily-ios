@@ -179,7 +179,7 @@ extension PlaybackEngineTests {
 }
 
 /// Serves `file` only up to `cut`, refusing any range from there on, fresh URLs too
-private struct CutByteSource: ByteSource {
+private struct CutByteSource: PlainByteSource {
     let file: Data
     let cut: Int
 

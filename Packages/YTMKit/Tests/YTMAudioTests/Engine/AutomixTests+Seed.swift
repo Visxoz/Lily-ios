@@ -237,12 +237,12 @@ extension AutomixTests {
         let off = Automix.Beats(period: period, first: first + period / 2, downbeat: nil)
         #expect(clicksMeter.analysis(seed: off).beats == off)
         // Over onsets tied to no beat, kept too
-        let draw = Fixtures.white(7)
+        var rng = Fixtures.WhiteNoise(seed: 7)
         var scattered = [Float](repeating: 0, count: samples.count)
         var at = 0.0
         while Int(at) + 240 < scattered.count / 2 {
             for frame in Int(at)..<Int(at) + 240 { (scattered[2 * frame], scattered[2 * frame + 1]) = (0.8, 0.8) }
-            at += (0.125 + 0.15 * Double(draw())) * rate
+            at += (0.125 + 0.15 * Double(rng.next())) * rate
         }
         let seed = Automix.Beats(period: period, first: first, downbeat: first)
         #expect(analysed(scattered, seed: seed).beats == seed)

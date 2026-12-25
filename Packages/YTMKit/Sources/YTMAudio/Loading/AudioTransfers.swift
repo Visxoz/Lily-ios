@@ -131,7 +131,7 @@ package final class AudioTransfers: Sendable {
             guard let reader, start < available, start < end else { return nil }
             // The descriptor follows a rename and survives a cancelled download losing its part
             let count = min(min(available, end) - start, StreamLoader.warmLength)
-            return StreamLoader.bytes(in: reader, at: start, count: Int(count))
+            return reader.readBytes(at: start, count: Int(count))
         }
     }
 }

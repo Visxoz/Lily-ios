@@ -206,7 +206,7 @@ extension Track {
             if let (last, _) = packets.packet(holding: startFrame + scanned + format.leadingFrames), last + 1 < packets.count {
                 let needed = Int64(packets[last].offset) + Int64(packets[last].size)
                 if needed > loader.available {
-                    loader.demand(upTo: needed)
+                    loader.pace.demand(upTo: needed)
                     return nil
                 }
             } else {
@@ -251,7 +251,7 @@ extension Track {
     /// Wakes an upcoming-capped or paced loader to fetch another range for analysis
     private func demandNextRange() {
         let target = loader.available + StreamLoader.rangeLength
-        loader.demand(upTo: loader.total > 0 ? min(loader.total, target) : target)
+        loader.pace.demand(upTo: loader.total > 0 ? min(loader.total, target) : target)
     }
 
     /// The frames decoded for a window of `frames`, the model's 30 s at least while `modelling`

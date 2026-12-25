@@ -31,7 +31,10 @@ private final class HalfLink: ByteSource {
     /// Since it opened, if it has
     var starts: [Int64] { state.withLock(\.starts) }
 
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
+    func bytes(
+        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
+        onRedirect: (@Sendable (URL) -> Void)?
+    ) -> AsyncThrowingStream<Data, any Error> {
         if lingering.withLock(\.on) { return AsyncThrowingStream(unfolding: { [self] in await lingeringBytes() }) }
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
         state.withLock { state in

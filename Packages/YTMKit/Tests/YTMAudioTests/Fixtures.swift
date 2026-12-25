@@ -127,8 +127,8 @@ enum Fixtures {
     /// Seeded white noise, steady and without a beat, at a quarter of full scale, as Opus overshoots on noise and
     /// louder would reach the limiter.
     static func noise(frames: Int, seed: UInt32) -> [Float] {
-        let draw = white(seed)
-        return wave(frames) { _ in draw() / 2 }
+        var rng = WhiteNoise(seed: seed)
+        return wave(frames) { _ in rng.next() / 2 }
     }
 
     /// Deterministic white-noise generator in -0.5..<0.5, value-typed so tight loops avoid closure overhead.
@@ -144,12 +144,6 @@ enum Fixtures {
             seed = seed &* 1_664_525 &+ 1_013_904_223
             return Float(seed >> 8) / Float(1 << 24) - 0.5
         }
-    }
-
-    /// White noise in -0.5..<0.5, the same from each `seed`.
-    static func white(_ seed: UInt32) -> () -> Float {
-        var rng = WhiteNoise(seed: seed)
-        return { rng.next() }
     }
 
     /// Mono `samples`, as `Track.Meters` downmixes them, handed to `add` `piece` frames at a time, unevenly as decoders hand them

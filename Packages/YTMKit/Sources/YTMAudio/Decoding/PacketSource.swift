@@ -215,14 +215,13 @@ struct PacketIndex {
     }
 
     func start(of index: Int) -> Int64 {
-        let clamped = min(max(index, 0), entries.count)
-        if clamped == entries.count { return firstFrame + frames }
-        if clamped <= uniformCount {
-            return firstFrame + Int64(clamped) * Int64(uniformFrames)
+        if index == entries.count { return firstFrame + frames }
+        if index <= uniformCount {
+            return firstFrame + Int64(index) * Int64(uniformFrames)
         }
-        let block = (clamped - uniformCount) >> Self.checkpointShift
+        let block = (index - uniformCount) >> Self.checkpointShift
         var total = checkpoints[block]
-        for i in (uniformCount + (block << Self.checkpointShift))..<clamped {
+        for i in (uniformCount + (block << Self.checkpointShift))..<index {
             total += Int64(entries[i].frames)
         }
         return total

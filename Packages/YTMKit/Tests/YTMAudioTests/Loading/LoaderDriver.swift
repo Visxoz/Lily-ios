@@ -14,7 +14,8 @@ actor LoaderDriver {
     ) throws {
         self.directory = directory
         cache = AudioCache(.init(directory: directory, limit: limit))
-        loader = try StreamLoader(item: item, cache: cache, paced: paced, baseRetryDelay: baseRetryDelay)
+        loader = try StreamLoader(item: item, cache: cache, baseRetryDelay: baseRetryDelay)
+        loader.pace.setPaced(paced)
     }
 
     deinit {
@@ -31,11 +32,11 @@ actor LoaderDriver {
         }
     }
 
-    func setPaused(_ paused: Bool) { loader.setPaused(paused) }
-    func setPlaybackByte(_ byte: Int64) { loader.setPlaybackByte(byte) }
-    func setUpcomingCap(_ cap: Int64?) { loader.setUpcomingCap(cap) }
+    func setPaused(_ paused: Bool) { loader.pace.setPaused(paused) }
+    func setPlaybackByte(_ byte: Int64) { loader.pace.setPlaybackByte(byte) }
+    func setUpcomingCap(_ cap: Int64?) { loader.pace.setUpcomingCap(cap) }
     func setReadPosition(_ position: Int64) { loader.readPosition = position }
-    func demand(upTo byte: Int64) { loader.demand(upTo: byte) }
+    func demand(upTo byte: Int64) { loader.pace.demand(upTo: byte) }
     func available() -> Int64 { loader.available }
     func isComplete() -> Bool { loader.isComplete }
     func runEnd(from offset: Int64) -> Int64 { loader.runEnd(from: offset) }

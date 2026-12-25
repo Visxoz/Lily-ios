@@ -172,10 +172,7 @@ struct StreamLoaderFetchTests {
         let driver = try LoaderDriver(item: item, directory: directory, limit: 16 << 20, paced: true)
         await driver.setPaused(true)
         await driver.start(source: source)
-        for _ in 0..<500 {
-            guard probe.counts.saved == 0 else { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await waitSettled(settle: .zero) { probe.counts.saved != 0 }
         #expect(await driver.available() == StreamLoader.initialRangeLength)
         let counts = probe.counts
         #expect(counts.saved == 1 && counts.cancelled == 0, "drains fetch stream cleanly so SABR saves its continuation")

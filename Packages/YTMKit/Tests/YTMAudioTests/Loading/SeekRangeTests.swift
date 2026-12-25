@@ -9,9 +9,11 @@ import Testing
     private let directory = TempDirectory()
 
     private func loader(_ item: AudioItem, paced: Bool = false) throws -> StreamLoader {
-        try StreamLoader(
-            item: item, cache: AudioCache(.init(directory: directory.url, limit: 16 << 20)), paced: paced, baseRetryDelay: .zero
+        let loader = try StreamLoader(
+            item: item, cache: AudioCache(.init(directory: directory.url, limit: 16 << 20)), baseRetryDelay: .zero
         )
+        loader.pace.setPaced(paced)
+        return loader
     }
 
     @Test func aSeekStartsAtItsByteAloneAndOneBackFillsOnlyWhatItSkipped() async throws {
@@ -95,16 +97,16 @@ import Testing
         let file = StreamLoaderTests.patternData(count: Int(4 * megabyte))
         let source = RecordingByteSource(MemoryByteSource(files: ["song": file], piece: 16_384)) { $2 }
         let loader = try loader(.fixture("song", length: file.count), paced: true)
-        loader.setPlaybackByte(megabyte)
+        loader.pace.setPlaybackByte(megabyte)
         let target = 2 * megabyte + 10
         var received = Data()
         let failure = await loader.run(source: source, onBytes: { piece in
             received.append(piece)
             guard Int64(received.count) == megabyte + megabyte / 2 else { return }
-            loader.setPaused(true)
+            loader.pace.setPaused(true)
             loader.readPosition = target
         }, onElsewhere: {
-            if loader.runEnd(from: target) >= 3 * megabyte { loader.setPaused(false) }
+            if loader.runEnd(from: target) >= 3 * megabyte { loader.pace.setPaused(false) }
         })
         #expect(failure == nil && received == file)
         #expect(source.noted.count { $0.contains(target) } == 1)
@@ -140,7 +142,7 @@ import Testing
                 refresh: plain.refresh, fetch: { source.bytes(of: plain.url, headers: [:], range: $0) }
             ) : plain
             let loader = try loader(item, paced: paced)
-            loader.setPlaybackByte(total)
+            loader.pace.setPlaybackByte(total)
             var received = Data()
             func seek() {
                 guard Int.random(in: 0..<4, using: &random) == 0 else { return }
@@ -183,7 +185,7 @@ import Testing
 }
 
 /// Answers in pieces of any size, most ranges ending early or losing the connection at a random byte
-private final class CuttingByteSource: ByteSource {
+private final class CuttingByteSource: PlainByteSource {
     private let file: Data
     private let random: Mutex<Seeded>
 

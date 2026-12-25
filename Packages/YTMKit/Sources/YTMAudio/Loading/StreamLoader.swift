@@ -64,7 +64,6 @@ final class StreamLoader {
     init(
         item: AudioItem,
         cache: AudioCache,
-        paced: Bool = false,
         baseRetryDelay: Duration = StreamLoader.retryDelay
     ) throws(AudioFailure) {
         self.item = item
@@ -94,7 +93,7 @@ final class StreamLoader {
         } catch {
             throw .storage
         }
-        pace = Pace(paced: paced, eager: item.pinned != nil, total: held.total)
+        pace = Pace(paced: false, eager: item.pinned != nil, total: held.total)
         if !item.url.isFileURL { cache.hold(item.cacheKey) }
     }
 
@@ -117,27 +116,6 @@ final class StreamLoader {
 
     func runEnd(from offset: Int64) -> Int64 {
         held.runEnd(from: offset)
-    }
-
-    func setPaced(_ paced: Bool) {
-        pace.setPaced(paced)
-    }
-
-    func setPlaybackByte(_ byte: Int64) {
-        pace.setPlaybackByte(byte)
-    }
-
-    func setPaused(_ paused: Bool) {
-        pace.setPaused(paused)
-    }
-
-    func setUpcomingCap(_ cap: Int64?) {
-        pace.setUpcomingCap(cap)
-    }
-
-    /// Raises the pacing floor so decoders needing headers, moov-at-end or unindexed seeks never starve
-    func demand(upTo byte: Int64) {
-        pace.demand(upTo: byte)
     }
 
     /// Updates stream address and headers when a partial download is reopened with a fresh resolve
@@ -173,7 +151,6 @@ final class StreamLoader {
         }
         // The start `warm` fetched, and any blocks a run cut short left, are on disk already.
         var delivered = available
-        var lastPublished = delivered
         if delivered > 0 { shared?.publish(reader, through: delivered) }
         // A download's bytes are on disk, with no one to hand them to
         if delivered > 0, !saving, let failure = await replay(from: 0, upTo: delivered, onBytes) {
@@ -250,10 +227,7 @@ final class StreamLoader {
                 } catch {
                     return error
                 }
-                if available > lastPublished {
-                    shared?.publish(reader, through: available)
-                    lastPublished = available
-                }
+                shared?.publish(reader, through: available)
                 cold = false
                 if start == delivered {
                     onBytes(chunk)
@@ -311,10 +285,7 @@ final class StreamLoader {
                         // Never past the range, as the block after it may be held already.
                         let piece = Int64(data.count) > end - at ? data.prefix(Int(end - at)) : data
                         try write(piece, at: at)
-                        if available > lastPublished {
-                            shared?.publish(reader, through: available)
-                            lastPublished = available
-                        }
+                        shared?.publish(reader, through: available)
                         if !piece.isEmpty {
                             cold = false
                             if !adoptedRedirect {
@@ -595,16 +566,6 @@ final class StreamLoader {
         held.put(at: offset, count: Int64(data.count))
     }
 
-    /// Bytes on disk, read without moving `reader`, which a replay may be part way through
-    static func bytes(in reader: FileHandle, at offset: Int64, count: Int) -> Data? {
-        reader.readBytes(at: offset, count: count)
-    }
-
-    /// Reads straight into a caller-owned buffer so seek runs avoid allocating and zeroing per pull
-    func readBytes(at offset: Int64, count: Int, into buffer: UnsafeMutableRawBufferPointer) -> Bool {
-        reader.readBytes(at: offset, count: count, into: buffer)
-    }
-
     /// Yields between pieces so commands can run.
     private func replay(
         isolation: isolated (any Actor)? = #isolation, from start: Int64, upTo end: Int64,
@@ -620,7 +581,7 @@ final class StreamLoader {
             let count = Int(min(size, end - offset))
             // Data makes a copy if the reader kept the previous piece
             if count != piece.count { piece.count = count }
-            let read = piece.withUnsafeMutableBytes { readBytes(at: offset, count: count, into: $0) }
+            let read = piece.withUnsafeMutableBytes { reader.readBytes(at: offset, count: count, into: $0) }
             guard read else { return .damaged }
             onBytes(piece)
             offset += Int64(count)

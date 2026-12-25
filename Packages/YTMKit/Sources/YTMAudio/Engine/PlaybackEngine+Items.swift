@@ -5,10 +5,10 @@ extension PlaybackEngine {
     func open(_ item: AudioItem, at seconds: Double, announcingStart: Bool, upcoming: Bool = false) -> Track? {
         let warmUp = takeWarmed(item)
         guard let loader = warmUp?.loader ?? makeLoader(item) else { return nil }
-        loader.setPaced(true)
-        loader.setPaused(paused)
-        loader.setUpcomingCap(upcoming ? StreamLoader.upcomingLimit : nil)
-        loader.setPlaybackByte(0)
+        loader.pace.setPaced(true)
+        loader.pace.setPaused(paused)
+        loader.pace.setUpcomingCap(upcoming ? StreamLoader.upcomingLimit : nil)
+        loader.pace.setPlaybackByte(0)
         let track = Track(item: item, loader: loader, startAt: seconds, announcesStart: announcingStart)
         track.download = Task { [self] in
             if let warming = warmUp?.task {
@@ -34,7 +34,7 @@ extension PlaybackEngine {
     /// Nil once the failure is reported.
     private func makeLoader(_ item: AudioItem) -> StreamLoader? {
         do {
-            return try StreamLoader(item: item, cache: cache, paced: true)
+            return try StreamLoader(item: item, cache: cache)
         } catch {
             // A copy that won't open is refused and streamed as one that won't play
             let fromCopy = !item.url.isFileURL && cache.hasComplete(cacheKey: item.cacheKey, contentLength: item.contentLength)

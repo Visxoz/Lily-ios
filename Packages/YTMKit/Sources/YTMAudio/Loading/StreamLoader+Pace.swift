@@ -103,6 +103,7 @@ extension StreamLoader {
             update { $0.readPosition = max(position, 0) }
         }
 
+        /// Raises the pacing floor so decoders needing headers, moov-at-end or unindexed seeks never starve
         func demand(upTo byte: Int64) {
             update { $0.neededByte = max($0.neededByte, byte) }
         }

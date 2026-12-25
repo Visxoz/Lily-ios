@@ -110,7 +110,10 @@ struct StreamTransferTests {
             id: plain.id, url: plain.url, headers: [:], contentLength: plain.contentLength, cacheKey: plain.cacheKey,
             loudnessDB: 0, refresh: plain.refresh, cheapOnly: true
         )
-        let source = RecordingByteSource(CellularRefused()) { $2 }
+        // As the system does for a cheap-only request on mobile data
+        let reason = URLError.NetworkUnavailableReason.cellular.rawValue
+        let refusal = URLError(.notConnectedToInternet, userInfo: [NSURLErrorNetworkUnavailableReasonKey: reason])
+        let source = RecordingByteSource(Failing(error: refusal)) { $2 }
         let loader = try makeLoader(item)
         #expect(await loader.run(source: source) == .dropped)
         #expect(source.noted == [0..<block], "not ridden out")
@@ -131,9 +134,6 @@ struct StreamTransferTests {
         let second = try makeLoader(item)
         #expect(await second.run(source: silent) == .dropped)
         #expect(silent.noted == [0..<block], "not ridden out while the phone has a network")
-        let unpinned = RecordingByteSource(MemoryByteSource(files: [:])) { $2 }
-        let third = try makeLoader(item)
-        #expect(await third.run(source: unpinned) == .damaged, "a source that can't keep to the pin refuses")
     }
 
     @Test func aPinnedFileComesWholeInLongRangesWhilePlayingOnly() async throws {
@@ -152,8 +152,9 @@ struct StreamTransferTests {
             loudnessDB: 0, refresh: plain.refresh, cheapOnly: true,
             pinned: AudioItem.Pinned(admits: { _ in true }, head: Data("fLaC".utf8), total: plain.contentLength, reachable: { true }, admitsAddress: nil)
         )
-        let source = RecordingByteSource(Pinnable(files: ["song": song])) { $2 }
-        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: directory.url, limit: .max)), paced: true, baseRetryDelay: .zero)
+        let source = RecordingByteSource(PinnedOnly(files: ["song": song])) { $2 }
+        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: directory.url, limit: .max)), baseRetryDelay: .zero)
+        loader.pace.setPaced(true)
         var received = Data()
         #expect(await loader.run(source: source) { received.append($0) } == nil && loader.isComplete)
         #expect(received == song)
@@ -173,22 +174,23 @@ struct StreamTransferTests {
                 : nil
         )
         let (heldAtPause, seek): (Int64, Int64) = pinned ? (1_126_400, 1_572_864) : (102_400, 270_000)
-        let source = RecordingByteSource(Pinnable(files: ["song": song])) { $2 }
-        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: directory.url, limit: .max)), paced: true, baseRetryDelay: .zero)
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": song])) { $2 }
+        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: directory.url, limit: .max)), baseRetryDelay: .zero)
+        loader.pace.setPaced(true)
         var received = Data()
         let failure = await loader.run(source: source) { piece in
             received.append(piece)
             if Int64(received.count) == heldAtPause {
-                loader.setPaused(true)
+                loader.pace.setPaused(true)
                 loader.readPosition = seek
             } else if Int64(received.count) > seek + 100_000 {
-                loader.setPaused(false)
-                loader.setPlaybackByte(4 * block)
+                loader.pace.setPaused(false)
+                loader.pace.setPlaybackByte(4 * block)
             }
         } onElsewhere: {
             // Only a second request starting at the seek gets here, let on so the check below fails rather than hangs
-            loader.setPaused(false)
-            loader.setPlaybackByte(4 * block)
+            loader.pace.setPaused(false)
+            loader.pace.setPlaybackByte(4 * block)
         }
         #expect(failure == nil && received == song)
         #expect(source.noted.count { $0.contains(seek) } == 1)
@@ -208,7 +210,7 @@ struct StreamTransferTests {
     }
 }
 
-private final class ShortAnswers: ByteSource {
+private final class ShortAnswers: PlainByteSource {
     let song: Data
     let limit: Int
     let sent = Mutex(0)
@@ -229,23 +231,20 @@ private final class ShortAnswers: ByteSource {
     }
 }
 
-/// Serves a pinned request as a plain one, as the real source does once its checks pass
-private struct Pinnable: ByteSource {
+/// Refuses any request that comes without its item's pin and cheap-only flag
+private struct PinnedOnly: ByteSource {
     let files: [String: Data]
-
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        MemoryByteSource(files: files).bytes(of: url, headers: headers, range: range)
-    }
 
     func bytes(
         of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
         onRedirect: (@Sendable (URL) -> Void)?
     ) -> AsyncThrowingStream<Data, any Error> {
-        bytes(of: url, headers: headers, range: range)
+        guard cheapOnly, pinned != nil else { return AsyncThrowingStream { $0.finish(throwing: ByteSourceError.notTheFile) } }
+        return MemoryByteSource(files: files).bytes(of: url, headers: headers, range: range)
     }
 }
 
-private struct HeldStart: ByteSource {
+private struct HeldStart: PlainByteSource {
     let first = AsyncThrowingStream.makeStream(of: Data.self, throwing: (any Error).self)
     let song: Data
 
@@ -255,38 +254,7 @@ private struct HeldStart: ByteSource {
     }
 }
 
-private struct Failing: ByteSource {
-    let error: any Error & Sendable
-
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        AsyncThrowingStream { $0.finish(throwing: error) }
-    }
-
-    func bytes(
-        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
-        onRedirect: (@Sendable (URL) -> Void)?
-    ) -> AsyncThrowingStream<Data, any Error> {
-        bytes(of: url, headers: headers, range: range)
-    }
-}
-
-private struct CellularRefused: ByteSource {
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        let reason = URLError.NetworkUnavailableReason.cellular.rawValue
-        let error = URLError(.notConnectedToInternet, userInfo: [NSURLErrorNetworkUnavailableReasonKey: reason])
-        return AsyncThrowingStream { $0.finish(throwing: error) }
-    }
-
-    /// As the system does for a cheap-only request on mobile data
-    func bytes(
-        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
-        onRedirect: (@Sendable (URL) -> Void)?
-    ) -> AsyncThrowingStream<Data, any Error> {
-        bytes(of: url, headers: headers, range: range)
-    }
-}
-
-private struct RefusingServer: ByteSource {
+private struct RefusingServer: PlainByteSource {
     let after: Int64
     let status: Int
 

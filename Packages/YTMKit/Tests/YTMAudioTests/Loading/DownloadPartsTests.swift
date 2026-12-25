@@ -4,7 +4,7 @@ import Testing
 @testable import YTMAudio
 
 /// Goes quiet at byte `cut` of any file, until `open`
-private final class CutLink: ByteSource {
+private final class CutLink: PlainByteSource {
     static let cut = 3 * StreamLoader.rangeLength / 2
     private let files: [String: Data]
     private let state = Mutex<(ranges: [Range<Int64>], isOpen: Bool, held: [AsyncThrowingStream<Data, any Error>.Continuation])>(([], false, []))

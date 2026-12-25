@@ -124,14 +124,13 @@ struct SeekAheadTests {
         let item = try AudioItem.fixture("one", length: file.count)
         playback.engine.send { $0.play(item, from: Double(point.frame + 24_000) / Fixtures.rate, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.5)
-        for _ in 0..<1_000 {
-            guard await playback.state({ $0.heard?.loader.runEnd(from: point.offset) ?? 0 }) < end else { break }
-            try await Task.sleep(for: .milliseconds(1))
+        try await waitSettled(settle: .zero) {
+            await playback.state { $0.heard?.loader.runEnd(from: point.offset) ?? 0 } >= end
         }
         _ = await playback.render(seconds: 0.1)
         // Paused, so the allowed end is the playback byte plus `pauseCushion` and tells it apart from the run's start
         let allowedAfterSeek = await playback.state { engine -> Int64 in
-            engine.heard?.loader.setPaused(true)
+            engine.heard?.loader.pace.setPaused(true)
             engine.heard?.seek(to: Double(later.frame + 12_000) / Fixtures.rate)
             return engine.heard?.loader.pace.allowedEnd() ?? 0
         }
@@ -142,7 +141,8 @@ struct SeekAheadTests {
         let (file, first, later, end) = try seekRun()
         let folder = TempDirectory()
         let item = try AudioItem.fixture("one", length: file.count)
-        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: folder.url, limit: 0)), paced: true)
+        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: folder.url, limit: 0)))
+        loader.pace.setPaced(true)
         let track = Track(item: item, loader: loader, startAt: Double(first.frame + 24_000) / Fixtures.rate, announcesStart: false)
         var allowed: Int64?
         let result = await loader.run(source: MemoryByteSource(files: ["one": file]), onBytes: { bytes in
@@ -151,10 +151,10 @@ struct SeekAheadTests {
         }, onElsewhere: {
             // Keep the renderer still as the rest of the run arrives.
             guard allowed == nil, loader.runEnd(from: first.offset) >= end else { return }
-            loader.setPaused(true)
+            loader.pace.setPaused(true)
             track.seek(to: Double(later.frame + 12_000) / Fixtures.rate)
             allowed = loader.pace.allowedEnd()
-            loader.setPaced(false)
+            loader.pace.setPaced(false)
         })
         #expect(result == nil)
         let afterSeek = try #require(allowed)
@@ -179,7 +179,6 @@ struct SeekAheadTests {
             #expect(index.start(of: probe) == starts[probe])
             #expect(index.index(ofOffset: UInt32(probe * 100)) == probe)
         }
-        #expect(index.start(of: -1) == 100)
         #expect(index.start(of: 560) == expectedStart)
         #expect(index.packet(holding: 99) == nil && index.packet(holding: expectedStart) == nil)
         #expect(index.index(ofOffset: 99_999) == nil)

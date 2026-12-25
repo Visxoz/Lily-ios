@@ -16,9 +16,42 @@ private extension AsyncThrowingStream.Continuation where Element == Data, Failur
     }
 }
 
+/// A source that takes no notice of what else a request asks
+protocol PlainByteSource: ByteSource {
+    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error>
+}
+
+extension PlainByteSource {
+    func bytes(
+        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
+        onRedirect: (@Sendable (URL) -> Void)?
+    ) -> AsyncThrowingStream<Data, any Error> {
+        bytes(of: url, headers: headers, range: range)
+    }
+}
+
+extension ByteSource {
+    /// A plain request
+    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
+        bytes(of: url, headers: headers, range: range, cheapOnly: false, pinned: nil, onRedirect: nil)
+    }
+}
+
+/// Fails every request with `error`
+struct Failing: ByteSource {
+    let error: any Error & Sendable
+
+    func bytes(
+        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
+        onRedirect: (@Sendable (URL) -> Void)?
+    ) -> AsyncThrowingStream<Data, any Error> {
+        AsyncThrowingStream { $0.finish(throwing: error) }
+    }
+}
+
 /// Serves a file held in memory, in pieces, as the network would; refuses
 /// ranges from `refuseFrom` on at any URL not marked fresh.
-struct MemoryByteSource: ByteSource {
+struct MemoryByteSource: PlainByteSource {
     let files: [String: Data]
     var piece = 4_096
     var refuseFrom: Int64?
@@ -49,11 +82,6 @@ final class RecordingByteSource<Note: Sendable>: ByteSource {
 
     var noted: [Note] { asked.withLock { $0 } }
 
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        asked.withLock { $0.append(noting(url, headers, range)) }
-        return served.bytes(of: url, headers: headers, range: range)
-    }
-
     func bytes(
         of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
         onRedirect: (@Sendable (URL) -> Void)?
@@ -64,7 +92,7 @@ final class RecordingByteSource<Note: Sendable>: ByteSource {
 }
 
 /// Stalls the first request for `stalling` after `after` bytes
-final class StallingByteSource: ByteSource {
+final class StallingByteSource: PlainByteSource {
     private let served: MemoryByteSource
     private let stalling: String
     private let after: Int
@@ -94,7 +122,7 @@ final class StallingByteSource: ByteSource {
 }
 
 /// Holds requests starting at `gated` until `open`
-final class GatedByteSource: ByteSource {
+final class GatedByteSource: PlainByteSource {
     private let file: Data
     private let gated: Int64
     private let state = Mutex<(ranges: [Range<Int64>], held: [(Range<Int64>, AsyncThrowingStream<Data, any Error>.Continuation)], isOpen: Bool)>(

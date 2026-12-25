@@ -3,23 +3,11 @@ import Synchronization
 
 protocol ByteSource: Sendable {
     /// An upper bound of `Int64.max` asks for the rest of a file of unknown length.
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error>
     /// `cheapOnly` keeps the request off cellular, hotspots and Low Data Mode, refused by the system.
     func bytes(
         of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
         onRedirect: (@Sendable (URL) -> Void)?
     ) -> AsyncThrowingStream<Data, any Error>
-}
-
-extension ByteSource {
-    /// A source that can't keep to either refuses, rather than fetch without them
-    func bytes(
-        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
-        onRedirect: (@Sendable (URL) -> Void)?
-    ) -> AsyncThrowingStream<Data, any Error> {
-        guard !cheapOnly, pinned == nil else { return AsyncThrowingStream { $0.finish(throwing: ByteSourceError.notTheFile) } }
-        return bytes(of: url, headers: headers, range: range)
-    }
 }
 
 enum ByteSourceError: Error, Equatable {
@@ -29,7 +17,7 @@ enum ByteSourceError: Error, Equatable {
     /// The answer doesn't line up with the bytes already held
     case notPartial
     case empty
-    /// A pinned file answered other than as checked, so it's another file, or a source can't keep it to the pin
+    /// A pinned file answered other than as checked, so it's another file
     case notTheFile
     /// A pinned range went to an address off the public internet
     case notPublic
@@ -69,10 +57,6 @@ final class HTTPByteSource: ByteSource {
             if pinned { made.pinned = session } else { made.plain = session }
             return session
         }
-    }
-
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        bytes(of: url, headers: headers, range: range, cheapOnly: false, pinned: nil, onRedirect: nil)
     }
 
     func bytes(

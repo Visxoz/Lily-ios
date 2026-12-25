@@ -113,11 +113,11 @@ actor PlaybackEngine {
     var fadeInNext: Double? = PlaybackEngine.fadeInSeconds
     var paused = false {
         didSet {
-            heard?.loader.setPaused(paused)
+            heard?.loader.pace.setPaused(paused)
             if let producing, producing !== heard {
-                producing.loader.setPaused(paused)
+                producing.loader.pace.setPaused(paused)
             }
-            next?.loader.setPaused(paused)
+            next?.loader.pace.setPaused(paused)
         }
     }
     var buffering = false
