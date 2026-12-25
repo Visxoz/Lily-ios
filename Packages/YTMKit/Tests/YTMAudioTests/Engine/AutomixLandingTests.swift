@@ -166,6 +166,21 @@ struct AutomixLandingTests {
         #expect(short.landing == .beat && sizes(short.layout) == [1, 2, 1])
     }
 
+    @Test func keepsASungVoiceWithinAFifthOfItsOwnSpeed() throws {
+        func layout(_ out: Double, _ last: [Range<Double>], _ next: Double, _ first: [Range<Double>]) throws -> [Int]? {
+            let (tail, intro) = (try window(bpm: out, words: last), try window(bpm: next, words: first))
+            let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+            return Automix.synced(tail: tail, intro: intro, rate: rate, room: tail.frames, voices: voices, heard: .unknown).map { sizes($0.layout) }
+        }
+        // 100 into 130 BPM has the outgoing a fifth fast two thirds through 8 bars, so its last word must be over by then
+        #expect(try layout(100, [], 130, []) == [1, 6, 1])
+        #expect(try layout(100, [10..<20], 130, []) == [1, 6, 1])
+        #expect(try layout(100, [10..<26], 130, []) == nil)
+        // And 130 into 100 the incoming a fifth fast a third through them, so its first word waits, or meets 4 bars' ramp later on
+        #expect(try layout(130, [], 100, [8..<12]) == [1, 6, 1])
+        #expect(try layout(130, [], 100, [5..<9]) == [0, 3, 1])
+    }
+
     @Test func runsKeysApartPastFourBarsOnlyOverABassTradeThatHolds() throws {
         var tail = try window(bass: true)
         var intro = try window(bpm: 124, bass: true)

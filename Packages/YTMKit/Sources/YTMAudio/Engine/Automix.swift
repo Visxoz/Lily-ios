@@ -41,6 +41,8 @@ enum Automix {
     /// The ramp's steepest in BPM per bar, the steeper one where no gentle one fits a phrase, then the steepest, tried
     /// only where no gentler blend fits on the bar or the beat
     private static let slope = 2.5, steepSlope = 5.0, rescueSlope = 10.0
+    /// How far off its own speed a voice sung over half gain may run, as a ratio, the stretch smears a singer past it
+    private static let sungStretch = 0.2
     /// The most bars a blend runs where either song's singing is unknown or the keys are apart with no bass trade to hold
     private static let unsungBars = 4
     /// Beats to a bar
@@ -603,6 +605,16 @@ enum Automix {
                 guard playedIntro.rounded() <= inSpan,
                       let cost = voices.cost(tail: end, start: s, frames: Double(frames), decks: decks, rate: rate)
                 else { return }
+                // An equal-power fade holds a deck over half gain for two thirds of it. No voice sung there may smear.
+                if let clock = stretched?.clock, let decks, let singing = voices.singing {
+                    let (third, twoThirds) = (Double(frames) / 3, 2 * Double(frames) / 3)
+                    let ending = singing.out.last { decks.outgoing.playedFrames($0.lowerBound - s) < twoThirds }
+                        .map { min(decks.outgoing.playedFrames($0.upperBound - s), twoThirds) } ?? 0
+                    let opening = singing.into.first { decks.incoming.playedFrames($0.upperBound) > third }
+                        .map { max(decks.incoming.playedFrames($0.lowerBound), third) } ?? Double(frames)
+                    // The outgoing strays most at its last audible word, the incoming at its first.
+                    if abs(po / clock.period(at: ending) - 1) >= sungStretch || abs(pi / clock.period(at: opening) - 1) >= sungStretch { return }
+                }
                 // A phrase boundary offsets a word moving a sixth of the fade towards silence.
                 let exit = introHasPhrases && intro.cues?.phrase(near: playedIntro / rate, tolerance: min(tolerance, pi / (2 * rate))) == true
                 let edges = (entry ? 1.0 : 0) + (exit ? 1.0 : 0)
