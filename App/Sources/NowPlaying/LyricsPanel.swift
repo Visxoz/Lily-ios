@@ -403,6 +403,7 @@ private struct LyricLine: View, Equatable {
 
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.text == rhs.text && lhs.words == rhs.words && lhs.romanised == rhs.romanised
@@ -420,16 +421,16 @@ private struct LyricLine: View, Equatable {
                     // Only the lit break fills, and without motion it simply lights
                     Group {
                         if lit, !reduceMotion {
-                            let span = interlude.upperBound - interlude.lowerBound
-                            InterludeDots(filled: 0)
+                            InterludeDots()
                                 .hidden()
                                 .overlay {
-                                    filling(until: interlude.upperBound, edge: edge) { time in
-                                        InterludeDots(filled: (time - interlude.lowerBound) / span * 3)
-                                    }
+                                    filling(
+                                        [InterludeDots.cells(over: interlude, rightToLeft: layoutDirection == .rightToLeft)],
+                                        until: interlude.upperBound, edge: edge
+                                    ) { _ in InterludeDots() }
                                 }
                         } else {
-                            InterludeDots(filled: 3)
+                            InterludeDots()
                         }
                     }
                     // One element for the dots outside the clock so VoiceOver can still reach the break to seek
@@ -461,17 +462,26 @@ private struct LyricLine: View, Equatable {
         // An unseen copy keeps the room and speaks to VoiceOver
         return texts(line.at(nil), behind.at(nil), alignment: edge.horizontal)
             .frame(maxWidth: .infinity, alignment: edge)
-            .overlay {
-                filling(until: max(line.end, behind.end), edge: edge) { texts(line.at($0), behind.at($0), alignment: edge.horizontal) }
+            .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                GeometryReader { space in
+                    let sets = FillCell.words(layouts, in: space)
+                    // The background's lines count on from the main text's
+                    let above = layouts.first?.layout.count ?? 0
+                    filling(sets, until: max(line.end, behind.end), edge: edge) { turn in
+                        texts(
+                            line.at(.infinity, turn: sets.count > 1 ? turn : nil),
+                            behind.at(.infinity, turn: sets.count > 1 ? (above + turn) % 2 : nil), alignment: edge.horizontal
+                        )
+                    }
+                }
             }
     }
 
-    /// Out of the list's tree and layout, as every tick would otherwise go through all the lines
     private func filling(
-        until end: Double, edge: Alignment, @ViewBuilder content: @escaping (Double) -> some View
+        _ sets: [[FillCell]], until end: Double, edge: Alignment, @ViewBuilder content: @escaping (Int) -> some View
     ) -> some View {
-        OwnTree {
-            LyricFillClock(end: end, offset: offset, seekHold: seekHold, content: content)
+        LyricFill(sets: sets, end: end, offset: offset, seekHold: seekHold) { turn in
+            content(turn)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge)
         }
@@ -499,25 +509,31 @@ private struct LyricLine: View, Equatable {
     }
 }
 
-/// Three dots lighting in turn as `filled` runs from 0 to 3
+/// Three dots, which light in turn across a break
 private struct InterludeDots: View {
-    let filled: Double
-
     @Environment(\.theme) private var theme
 
+    private static let size: CGFloat = 10, spacing: CGFloat = 8, height: CGFloat = 28
+
     var body: some View {
-        HStack(spacing: 8) {
-            dot(0)
-            dot(1)
-            dot(2)
+        HStack(spacing: Self.spacing) {
+            ForEach(0..<3, id: \.self) { _ in
+                Circle()
+                    .fill(theme.text)
+                    .frame(width: Self.size, height: Self.size)
+            }
         }
-        .frame(height: 28)
+        .frame(height: Self.height)
     }
 
-    private func dot(_ index: Double) -> some View {
-        Circle()
-            .fill(theme.text)
-            .opacity(SungFill.dim + (1 - SungFill.dim) * min(max(filled - index, 0), 1))
-            .frame(width: 10, height: 10)
+    static func cells(over span: Range<Double>, rightToLeft: Bool) -> [FillCell] {
+        let third = (span.upperBound - span.lowerBound) / 3
+        return (0..<3).map { dot in
+            let start = span.lowerBound + Double(dot) * third
+            return FillCell(
+                box: CGRect(x: CGFloat(rightToLeft ? 2 - dot : dot) * (size + spacing), y: 0, width: size, height: height),
+                span: FillSpan(start: start, end: start + third), style: .whole
+            )
+        }
     }
 }

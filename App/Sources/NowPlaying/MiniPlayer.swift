@@ -264,18 +264,15 @@ struct Playhead<Content: View>: View {
     let interval: Double
     var held = false
     var showsBuffer = false
-    /// Shared across a subtree when newly mounted children must see an in-flight seek on frame one
-    var seekHold: SeekHold?
     @ViewBuilder let content: (Double) -> Content
 
     @Environment(AppModel.self) private var app
     @Environment(\.offPage) private var offPage
     @Environment(\.isBackgrounded) private var isBackgrounded
-    @State private var ownHold = SeekHold()
+    @State private var hold = SeekHold()
 
     var body: some View {
         let player = app.player
-        let hold = seekHold ?? ownHold
         // Read here to redraw a paused playhead after a seek or a new song
         let _ = (player.lastSeek, player.presentations)
         let paused = offPage || isBackgrounded || held || !player.isPlaying || (!showsBuffer && player.isBuffering && player.casting == nil)

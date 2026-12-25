@@ -15,8 +15,8 @@ nonisolated enum TimedRows: Equatable {
     }
 
     /// A receiver can jump back without a seek, as can a loop that reaches the words
-    static func canHoldFill(until cutoff: Double, loop: ClosedRange<Double>?, remote: Bool) -> Bool {
-        !remote && (loop?.lowerBound ?? .infinity) >= cutoff
+    static func canHoldFill(until end: Double, loop: ClosedRange<Double>?, remote: Bool) -> Bool {
+        !remote && (loop?.lowerBound ?? .infinity) >= end
     }
 
     func wait(after index: Int?, at time: Double, speed: Double, checking: Bool, automix: Bool, duration: TimeInterval) -> Double? {
@@ -111,52 +111,5 @@ struct MarkerClock: View {
                     }
                 }
             }
-    }
-}
-
-/// The dots and words share the same 30 fps fill, a stalled local clock has nothing to animate
-struct LyricFillClock<Content: View>: View {
-    let end: Double
-    let offset: Double
-    let seekHold: SeekHold
-    @ViewBuilder let content: (Double) -> Content
-
-    @Environment(AppModel.self) private var app
-    @State private var finished = false
-
-    var body: some View {
-        let player = app.player
-        let cutoff = end + 0.25
-        let held = finished && TimedRows.canHoldFill(until: cutoff + offset, loop: player.loop, remote: player.casting != nil)
-        Playhead(interval: 1.0 / 30, held: held, seekHold: seekHold) { time in
-            let at = time - offset
-            content(at)
-                .onChange(of: at >= cutoff, initial: true) { _, done in finished = done }
-        }
-        .onChange(of: player.lastSeek) { _, seek in finished = seek.to - offset >= cutoff }
-        .onChange(of: player.presentations) { finished = false }
-        .onChange(of: offset) { finished = seekHold.time(for: player) - offset >= cutoff }
-        .onChange(of: end) { finished = seekHold.time(for: player) - offset >= cutoff }
-    }
-}
-
-/// Updates apart from the views around it, in a hosting view that keeps their environment
-struct OwnTree<Content: View>: UIViewRepresentable {
-    @ViewBuilder let content: Content
-
-    func makeUIView(context: Context) -> UIView {
-        configuration(context).makeContentView()
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        (view as? any UIContentView)?.configuration = configuration(context)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
-        proposal.replacingUnspecifiedDimensions()
-    }
-
-    private func configuration(_ context: Context) -> some UIContentConfiguration {
-        UIHostingConfiguration { content.environment(\.self, context.environment) }.margins(.all, 0)
     }
 }
