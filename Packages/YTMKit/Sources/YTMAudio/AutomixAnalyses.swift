@@ -1,6 +1,6 @@
 /// Automix's analyses of one file, kept between plays so a replayed song isn't decoded again for them
 public struct AutomixAnalyses: Codable, Sendable, Equatable {
-    static let current = 9
+    static let current = 10
 
     enum Window: String, Codable, Sendable {
         case intro, tail

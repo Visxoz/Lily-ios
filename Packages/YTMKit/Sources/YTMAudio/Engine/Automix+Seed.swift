@@ -33,6 +33,8 @@ extension Automix {
     private static let maxStray = 0.1
     /// The furthest a beat may lie off the grid of a span in seconds, as a tempo ramp strays little on average
     private static let maxOffset = 0.08
+    /// The share of the beats outside the longest steady stretch that must fall on its half beats for it to stand alone
+    private static let halfBeatShare = 0.8
     /// The share of the meter's span its beats there must stretch across, first to last, for it to get their grid
     private static let minCover = 0.4
     /// The share of downbeats that must fall on the same beat of the bar, how many times the next beat's, and the
@@ -48,10 +50,39 @@ extension Automix {
 
     /// Both trackers have to earn a steady grid before the decks can stretch to it.
     static func seed(times found: [Double], downbeats downs: [Double]) -> Seed? {
+        guard found.count >= minBeats else { return nil }
         // Over the whole window, as a span's few beats hide a drift
         let whole = grid(found, downs)
-        guard found.count >= minBeats, (whole?.drift ?? 0) <= maxStray else { return nil }
+        if whole.map({ $0.drift > maxStray || $0.offset > maxOffset }) ?? true, let steady = steadiest(found, downs) { return steady }
+        guard (whole?.drift ?? 0) <= maxStray else { return nil }
         return Seed(times: whole?.times ?? found, downbeats: downs, gap: whole?.gap)
+    }
+
+    /// The longest stretch of beats in one count, kept where most beats outside it fall on its half beats, as an
+    /// intro is often heard on the off beat until the drums come in
+    private static func steadiest(_ found: [Double], _ downbeats: [Double]) -> Seed? {
+        let gaps = zip(found.dropFirst(), found).map { $0 - $1 }
+        let median = gaps.sorted()[gaps.count / 2]
+        var (longest, start) = (0..<0, 0)
+        for (i, gap) in gaps.enumerated() {
+            if beats(in: gap, of: median) == nil { start = i + 1 }
+            if found[i + 1] - found[start] > found[longest.upperBound] - found[longest.lowerBound] { longest = start..<(i + 1) }
+        }
+        guard let kept = grid(Array(found[longest.lowerBound...longest.upperBound]), downbeats),
+              kept.drift <= maxStray, kept.offset <= maxOffset else { return nil }
+        // Those alone, as a tempo that changes part way has a long steady stretch too
+        let others = found[..<longest.lowerBound] + found[(longest.upperBound + 1)...]
+        let on = others.count {
+            let half = 2 * ($0 - kept.beat) / kept.period
+            return abs(half - half.rounded()) <= 2 * maxStray
+        }
+        return Double(on) >= halfBeatShare * Double(others.count) ? Seed(times: kept.times, downbeats: downbeats, gap: kept.gap) : nil
+    }
+
+    /// The whole beats of `beat` seconds a gap spans, nil where it is off them
+    private static func beats(in gap: Double, of beat: Double) -> Double? {
+        let count = (gap / beat).rounded()
+        return count > 0 && abs(gap - count * beat) <= gapSpread * beat ? count : nil
     }
 
     /// The grid `found` keeps to in seconds, its bar should `downbeats` agree, the beats on it before off beats go and
@@ -84,15 +115,11 @@ extension Automix {
         }
         var spanned = [Bool](repeating: false, count: gaps.count)
         var (steady, singles) = (0, 0)
-        let tolerance = gapSpread * median
-        for i in gaps.indices {
-            let g = gaps[i]
-            let step = (g / median).rounded()
-            if step > 0, abs(g - step * median) <= tolerance {
-                spanned[i] = true
-                steady += 1
-                if step == 1 { singles += 1 }
-            }
+        for (i, gap) in gaps.enumerated() {
+            guard let step = beats(in: gap, of: median) else { continue }
+            spanned[i] = true
+            steady += 1
+            if step == 1 { singles += 1 }
         }
         guard Double(steady) >= steadyGaps * Double(gaps.count) else { return nil }
         // Each beat's number, a missed beat counted, a peak dropped unless in a run of two spanning gaps

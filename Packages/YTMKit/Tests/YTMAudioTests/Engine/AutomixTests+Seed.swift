@@ -96,9 +96,6 @@ extension AutomixTests {
             let swung = (0..<30).map { 7 + (first + second) * ($0 / 2) + ($0 % 2) * first }
             #expect(whole(Automix.seed(beats: logits(swung), downbeats: logits([]))) == nil, "gaps of \(first) and \(second) frames")
         }
-        // More gaps two beats long than one, so too few keep to either
-        let sparse = beats(every: 25, from: 7, numbers: 0..<60, missing: Set(stride(from: 1, to: 45, by: 2)))
-        #expect(whole(Automix.seed(beats: logits(sparse), downbeats: logits([]))) == nil, "most gaps two beats long")
         // Downbeats on every beat of the bar in turn make no bar
         let steady = beats(every: 25, from: 7, numbers: 0..<60)
         let seed = try #require(whole(Automix.seed(beats: logits(steady), downbeats: logits(Array(steady.prefix(8))))))
@@ -108,6 +105,23 @@ extension AutomixTests {
             let few = try #require(whole(Automix.seed(beats: logits(steady), downbeats: logits(beats(every: 25, from: 7, numbers: numbers)))))
             #expect(few.downbeat == nil, "\(numbers)")
         }
+    }
+
+    @Test func seedsAGridWhereTheBeatFlipsPartWay() throws {
+        // Heard on the off beat for 7 s until the drums come in, bars from their first beat
+        let drums = beats(every: 26, from: 384, numbers: 0..<42)
+        let bars = beats(every: 26, from: 384, numbers: stride(from: 0, to: 42, by: 4))
+        let flipped = beats(every: 26, from: 7, numbers: 0..<14) + drums
+        let grid = try #require(whole(Automix.seed(beats: logits(flipped), downbeats: logits(bars))))
+        let off = [(7.68 - grid.first) / grid.period, (7.68 - (grid.downbeat ?? .nan)) / (4 * grid.period)]
+        #expect(abs(grid.period - 0.52) < 1e-9 && off.allSatisfy { abs($0 - $0.rounded()) < 1e-6 }, "\(grid)")
+        // Every other beat for 22 s then every one, too few gaps of either length alone
+        let sparse = beats(every: 25, from: 7, numbers: 0..<60, missing: Set(stride(from: 1, to: 45, by: 2)))
+        let doubled = try #require(whole(Automix.seed(beats: logits(sparse), downbeats: logits([]))))
+        #expect(abs(doubled.period - 0.5) < 1e-9 && abs(doubled.first - 0.14) < 1e-9, "\(doubled)")
+        // Another tempo before them is no half beat of theirs
+        let changed = beats(every: 37, from: 7, numbers: 0..<20) + beats(every: 26, from: 730, numbers: 0..<29)
+        #expect(whole(Automix.seed(beats: logits(changed), downbeats: logits([]))) == nil)
     }
 
     @Test func seedsNothingFromADriftingTempo() throws {
