@@ -1,0 +1,32 @@
+name: Restore main's Release build
+description: Lets scripts/build-ipa.sh compile only what changed since. Run it after a checkout.
+
+inputs:
+  lookup-only:
+    description: Only look whether this code is already built, restoring nothing
+    default: 'false'
+
+outputs:
+  key:
+    description: What to save this build under
+    value: ${{ steps.key.outputs.key }}
+  built:
+    description: Whether this very code is already built
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # The project isn't in it, as a release changes only the version there.
+    - id: key
+      shell: bash
+      run: zsh scripts/cache-key.sh ipa Packages/YTMKit/Package.swift Config scripts/build-ipa.sh -- App Widget Packages/YTMKit/Sources scripts/cache-key.sh scripts/date-files.py >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: build/DerivedData
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+        lookup-only: ${{ inputs.lookup-only }}
+    - shell: bash
+      run: python3 scripts/date-files.py
