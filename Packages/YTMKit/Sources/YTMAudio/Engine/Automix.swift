@@ -531,8 +531,9 @@ enum Automix {
         // The end of an unsung fade-out may be given up, from where it has fallen 9 dB under the loud level.
         let quietEnd = tail.quietEdge(below: -9)
         let trim = max(min(tail.outro, voices.quietTail ?? 0, quietEnd), 0)
-        // Giving up the final bars must buy at least half a phrase marker's worth of improvement.
-        let earlierCost = 0.5
+        // Giving up the final bars must buy at least half a phrase marker's worth of improvement. A further step back,
+        // or the beat over the bar, must win by half a dB's worth past that, so ties fall one way at any sample rate.
+        let (earlierCost, margin) = (0.5, 1.0 / 24)
         let accentEdge = tail.outro > 0 && tail.hasEnergy ? quietEnd + po / 2 : .infinity
         func skipsAccent(ending: Double) -> Bool {
             let skipped = end - ending
@@ -636,7 +637,7 @@ enum Automix {
                     }
                 }
                 let ranked = score - dip
-                guard ranked > bestScore else { return }
+                guard ranked > bestScore + (back > 1 ? margin : 0) else { return }
                 bestScore = ranked
                 matched = edges
                 bestDip = dip
@@ -714,7 +715,7 @@ enum Automix {
             // Stick with the bar unless a short beat-aligned landing makes the handover much cleaner.
             let short = list.lazy.filter { $0.lead + $0.ramp + $0.settle <= phrases[2] }
             let beat = fit(o0: outBeat, step: outStep, d: inBeat, barred: false, trying: short)
-            return beat.score > bar.score + earlierCost ? beat.plan : bar.plan
+            return beat.score > bar.score + earlierCost + margin ? beat.plan : bar.plan
         }
         func blend(within most: Int) -> Synced? {
             let candidates = layouts(

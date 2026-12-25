@@ -394,6 +394,45 @@ struct AutomixLandingTests {
         tail.energy = fading
         let sung = try choose(tail, intro)
         #expect(sung.start + sung.frames >= Int(27 * rate))
+        // Nor into soft music that holds to the end, which no fade-out was measured over
+        tail = try window()
+        tail.energy = Data(repeating: 200, count: 56) + Data(repeating: 160, count: 64)
+        let held = try choose(tail, intro)
+        #expect(held.start + held.frames == tail.frames)
+    }
+
+    @Test func givesUpNoMoreOfAFadeWhereEarlierLandingsTieAtAnySampleRate() throws {
+        // Keys apart leave 4 bars, 40 dB down a fade unless they land 2 bars back on its top, and further back only ties
+        var tail = try window(bpm: 121.3, bar: 0.37, fade: 13.5)
+        tail.energy = Data(repeating: 200, count: 66) + Data(repeating: 120, count: 54)
+        var intro = try window(bpm: 133)
+        intro.energy = Data(repeating: 200, count: 20) + Data((1...16).map { UInt8(200 - 5 * $0) }) + Data(repeating: 120, count: 84)
+        let top = 0.37 + 32 * 60 / 121.3
+        let mix = try choose(tail, intro, heard: .apart)
+        #expect(sizes(mix.layout) == [0, 3, 1] && abs(Double(mix.start) / rate - top) < 0.001)
+        // The same seconds at 44.1 kHz, where every landing rounds another way
+        let slow = 44_100.0
+        let (scaledTail, scaledIntro) = (tail.scaled(by: slow / rate), intro.scaled(by: slow / rate))
+        let voices = Automix.Voices(Sung(), tail: scaledTail, intro: scaledIntro, tailEnd: 30, introStart: 0, rate: slow)
+        let scaled = try #require(Automix.synced(
+            tail: scaledTail, intro: scaledIntro, rate: slow, room: scaledTail.frames, voices: voices, heard: .apart
+        ))
+        #expect(abs(Double(scaled.start) / slow - top) < 0.001 && abs(Double(scaled.frames) / slow - Double(mix.frames) / rate) < 0.001)
+    }
+
+    @Test func sticksWithTheBarWhereAPhraseOnTheBeatOnlyTiesAtAnySampleRate() throws {
+        // 10 beats back a beat lands on a phrase, worth as much as giving up the fade costs, so no cleaner than the bar
+        var tail = try window(bpm: 63, bar: 0.2, fade: 16, phrases: [2, 17.24])
+        tail.energy = Data(repeating: 200, count: 56) + Data((1...64).map { UInt8(200 - 120 * $0 / 64) })
+        var intro = try window(bpm: 68.04, bar: 0.1, words: [4..<12], phrases: [2, 16.11])
+        intro.energy = Data(repeating: 200, count: 120)
+        let onBar = 0.2 + 12 * 60 / 63 - 0.1 * 68.04 / 63
+        for other in [rate, 44_100] {
+            let (out, next) = (tail.scaled(by: other / rate), intro.scaled(by: other / rate))
+            let voices = Automix.Voices(Sung(), tail: out, intro: next, tailEnd: 30, introStart: 0, rate: other)
+            let mix = try #require(Automix.synced(tail: out, intro: next, rate: other, room: out.frames, voices: voices, heard: .unknown))
+            #expect(mix.landing == .phrase && abs(Double(mix.start) / other - onBar) < 0.001, "\(other)")
+        }
     }
 
     @Test func leavesTheLastWordIntactEvenWhenThePhraseIsEarlier() throws {
