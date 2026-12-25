@@ -9,7 +9,8 @@ out=$root/build
 derived=$out/DerivedData
 app=$derived/Build/Products/Release-iphoneos/Lily.app
 
-rm -rf "$out/Payload" "$out/Lily.ipa"
+# The last build's app goes too, or files this one no longer has would stay in it
+rm -rf "$out/Payload" "$out/Lily.ipa" "$app" "${app:h}/LilyWidget.appex"
 # CI passes the Last.fm keys, a local build keeps its own file
 if [[ -n ${CI:-} ]]; then
   if [[ -z ${LASTFM_API_KEY:-} || -z ${LASTFM_API_SECRET:-} ]]; then

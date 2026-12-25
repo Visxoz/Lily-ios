@@ -85,6 +85,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: ./.github/actions/release-cache
+
       - name: Build Lily.ipa
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}

@@ -1,0 +1,55 @@
+# Keeps a Release build of main's newest code, for the next .ipa to start from.
+name: Release cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - App/**
+      - Widget/**
+      - Packages/YTMKit/Sources/**
+      - Packages/YTMKit/Package.swift
+      - Config/**
+      - scripts/build-ipa.sh
+      - scripts/cache-key.sh
+      - scripts/date-files.py
+      - .github/actions/release-cache/**
+      - .github/workflows/release-cache.yml
+
+permissions:
+  contents: read
+
+# Only the newest code is worth keeping.
+concurrency:
+  group: release-cache
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    # Forks don't have the runner
+    if: github.repository == 'Visxoz/Lily-ios'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Nobody waits for this one, so it builds from nothing and no fault is carried from build to build.
+      - id: cache
+        uses: ./.github/actions/release-cache
+        with:
+          lookup-only: true
+      # Pull requests can read main's caches, so the real keys stay out of this one.
+      - if: steps.cache.outputs.built != 'true'
+        run: zsh scripts/build-ipa.sh
+        env:
+          LASTFM_API_KEY: none
+          LASTFM_API_SECRET: none
+      - if: steps.cache.outputs.built != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/DerivedData
+          key: ${{ steps.cache.outputs.key }}
