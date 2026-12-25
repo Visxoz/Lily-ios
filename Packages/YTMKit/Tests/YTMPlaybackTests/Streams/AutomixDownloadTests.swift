@@ -17,7 +17,7 @@ struct AutomixDownloadTests {
         let alternate = folder.appending(path: "retry.mlmodelc", directoryHint: .isDirectory)
         let tracker = BeatTracker(url: alternate)
         // Fail foreground preparation, then make the model available to the independent CPU configuration.
-        await tracker.prepare()
+        #expect(await !tracker.prepare())
         try FileManager.default.createSymbolicLink(at: alternate, withDestinationURL: beats)
         let mel = [Float](repeating: 0, count: BeatMel.windowFrames * BeatMel.bands)
         _ = try await tracker.seed(mel, cpuOnly: { true })

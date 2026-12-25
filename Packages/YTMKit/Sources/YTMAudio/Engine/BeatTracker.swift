@@ -2,15 +2,14 @@ import CoreML
 
 /// Finds the beat in a window's mel, so the engine's tests stand in for the model
 protocol BeatTracking: AnyObject, AutomixModel {
-    func prepare() async
-    var isPrepared: Bool { get async }
+    /// False should the model not load, so it's tried again
+    func prepare() async -> Bool
     /// The window's beats and downbeats, nil should they be too few or drift, throws should the model not run
     func seed(_ mel: [Float], cpuOnly: @Sendable () -> Bool) async throws -> Automix.Seed?
 }
 
 extension BeatTracking {
-    func prepare() async {}
-    var isPrepared: Bool { true }
+    func prepare() async -> Bool { true }
 }
 
 /// Beat This! compiled for Core ML, on a queue of its own as a prediction blocks and MLModel isn't Sendable
@@ -47,12 +46,11 @@ actor BeatTracker: BeatTracking {
         if model != nil, lifetime.lastUse <= moment { evict() }
     }
 
-    var isPrepared: Bool { model != nil && !cpuOnly }
-
     /// Loads ahead of the first window as compiling for the Neural Engine can take 20 s
-    func prepare() {
-        guard !Task.isCancelled, MusicReading.allowsPrediction, load(cpuOnly: false) != nil else { return }
+    func prepare() -> Bool {
+        guard !Task.isCancelled, MusicReading.allowsPrediction, load(cpuOnly: false) != nil else { return false }
         lifetime.used()
+        return true
     }
 
     func seed(_ mel: [Float], cpuOnly: @Sendable () -> Bool) throws -> Automix.Seed? {

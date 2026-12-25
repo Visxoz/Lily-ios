@@ -14,7 +14,7 @@ enum Automix {
     /// An unsynced blend's shortest and longest
     static let minSeconds = 3.0
     static let maxSeconds = 12.0
-    /// Below these an item is blended over half of itself at most without a beat, as before the windows grew
+    /// Below these an item is blended over half of itself at most without a beat
     private static let shortTailSeconds = 20.0, shortIntroSeconds = maxSeconds
     /// 2.5 ms steps, so two items' beats, each fitted within a step, line up within 5 ms, short of a flam
     static let hopsPerSecond = 400
@@ -45,7 +45,6 @@ enum Automix {
     private static let sungStretch = 0.2
     /// The most bars a blend runs where either song's singing is unknown or the keys are apart with no bass trade to hold
     private static let unsungBars = 4
-    /// Beats to a bar
     static let barBeats = 4.0
     /// The share of an item's energy that must be bass for it to carry bass
     private static let bassShare = 0.15
@@ -117,8 +116,8 @@ enum Automix {
         /// Frames the item fades out over, from an end `fadedDB` under its loud level back to where its level last
         /// held or last swelled, 0 for an ending that stops or holds a softer level to the end
         let outro: Double
-        /// Frames before the item first sounds near the loudest of its first `shortIntroSeconds`, as before the windows
-        /// grew, so a build later than an unsynced blend runs is not waited for
+        /// Frames before the item first sounds near the loudest of its first `shortIntroSeconds`, so a build later than
+        /// an unsynced blend runs is not waited for
         let build: Double
         /// Its last second comes near its loud level
         fileprivate let endsLoud: Bool
@@ -129,15 +128,10 @@ enum Automix {
 
         /// Frame counts and positions scaled by `ratio`, for matching an item at another sample rate
         func scaled(by ratio: Double) -> Analysis {
-            guard ratio > 0, ratio.isFinite else { return self }
             let scaledFrames = Int(min(max((Double(frames) * ratio).rounded(), 0), Double(Self.maxFrames)))
             let limit = Double(scaledFrames)
-            let scaledBeats = beats.flatMap { b -> Beats? in
-                let period = b.period * ratio
-                let first = b.first * ratio
-                let downbeat = b.downbeat.map { $0 * ratio }
-                guard period > 0, period.isFinite, first.isFinite, downbeat?.isFinite != false else { return nil }
-                return Beats(period: period, first: first, downbeat: downbeat, source: b.source)
+            let scaledBeats = beats.map { b in
+                Beats(period: b.period * ratio, first: b.first * ratio, downbeat: b.downbeat.map { $0 * ratio }, source: b.source)
             }
             let scaledVoice: Voice? = voice.map {
                 if case .sung(let first, let last) = $0 {
@@ -159,17 +153,7 @@ enum Automix {
             let count = level.count / second
             guard count >= heldSeconds else { return 0 }
             // Each second's peak, the last first
-            let peaks = level.withUnsafeBufferPointer { ptr -> [Float] in
-                guard let base = ptr.baseAddress else { return [] }
-                return [Float](unsafeUninitializedCapacity: count) { dst, initialized in
-                    guard let out = dst.baseAddress else { return }
-                    for i in 0..<count {
-                        vDSP_maxv(base + level.count - (i + 1) * second, 1, out + i, vDSP_Length(second))
-                    }
-                    initialized = count
-                }
-            }
-            guard peaks.count >= heldSeconds else { return 0 }
+            let peaks = (0..<count).map { vDSP.maximum(level[(level.count - ($0 + 1) * second)..<(level.count - $0 * second)]) }
             let hiss = loud - hissDB
             func held(_ from: Int) -> Bool {
                 let window = peaks[from..<(from + heldSeconds)]
@@ -197,8 +181,7 @@ enum Automix {
         /// An echo out over the last whole beats, up to `echoBeats`, and the beat, in frames, only for an item that
         /// ends hard, with no fade-out and its last second near loud
         func echo(longest: Double, rate: Double) -> (length: Double, beat: Double)? {
-            guard rate > 0, rate.isFinite, outro == 0, endsLoud, let beats,
-                  Automix.sanePeriod(rate: rate).contains(beats.period) else { return nil }
+            guard outro == 0, endsLoud, let beats, Automix.sanePeriod(rate: rate).contains(beats.period) else { return nil }
             let end = Double(frames)
             let target = min(echoBeats * beats.period, longest)
             let k = max(((end - target - beats.first) / beats.period).rounded(.up), 0)
@@ -387,25 +370,20 @@ enum Automix {
             frames += count
         }
 
-        /// Upgrade an older window only when a new beat scan already measured it.
-        func energy(frames: Int) -> (cells: Data, loudDB: Float)? {
-            Analysis.envelope(smooth(all, min(frames, self.frames) / hop))
-        }
-
-        /// `seed` is the beat model's grid in frames from the meter's first, kept with its bar or none, the voice and
-        /// tone kept with it
-        func analysis(frames: Int, seed: Beats?, voice: Voice?, tone: Tone?, phased: Bool = false) -> Analysis {
+        /// `seed` is the beat model's grid in frames from the meter's first, already on the onsets, kept with its bar or
+        /// none, the voice and tone kept with it
+        func analysis(frames: Int, seed: Beats?, voice: Voice?, tone: Tone?) -> Analysis {
             let frames = min(frames, self.frames)
             let hops = frames / hop
             return Analysis(
                 frames: frames, hop: hop, level: smooth(all, hops),
                 // Strictly, so silence carries none
-                beats: phased && seed != nil ? seed : beats(frames: frames, seed: seed),
+                beats: seed ?? beats(frames: frames, seed: nil),
                 bass: low[hops] > bassShare * all[hops], voice: voice, tone: tone
             )
         }
 
-        /// The beat in the first `hops`, the seed's moved onto the onsets else theirs alone with the bar from the bass
+        /// The beat in the first `frames`, the seed's moved onto the onsets else theirs alone with the bar from the bass
         func beats(frames: Int, seed: Beats?, seedRate: Double? = nil) -> Beats? {
             let hops = min(frames, self.frames) / hop
             let (onsets, hits) = Automix.onsetsAndHits(all: all, low: low, high: high, hops: hops, collectHits: seed == nil)
@@ -506,7 +484,7 @@ enum Automix {
     static func synced(
         tail: Analysis, intro: Analysis, rate: Double, room: Int, voices: Voices, heard: Harmony, gainRatio: Float = 1
     ) -> Synced? {
-        guard rate > 0, rate.isFinite, let out = tail.beats, let next = intro.beats else { return nil }
+        guard let out = tail.beats, let next = intro.beats else { return nil }
         let (po, end) = (out.period, Double(tail.frames))
         // Skip bogus saved periods outside real musical tempi before dividing or rounding to Int
         let sane = sanePeriod(rate: rate)
@@ -833,7 +811,7 @@ enum Automix {
 
     /// The bass trade over half a beat, ending on the incoming item's bar line nearest midway, or its beat
     static func trade(_ intro: Analysis, _ length: Double, _ rate: Double) -> (at: Int, length: Int) {
-        guard rate > 0, rate.isFinite, let beats = intro.beats, sanePeriod(rate: rate).contains(beats.period) else {
+        guard let beats = intro.beats, sanePeriod(rate: rate).contains(beats.period) else {
             let tradeLength = tradeSeconds * rate
             return trade(ending: (length + tradeLength) / 2, over: tradeLength, frames: length)
         }
@@ -844,10 +822,8 @@ enum Automix {
 
     /// A bass trade over `length` frames ending at `end`, kept within a blend of `frames`
     private static func trade(ending end: Double, over length: Double, frames: Double) -> (at: Int, length: Int) {
-        let safeFrames = frames.isFinite ? max(frames, 0) : 0
-        let safeLength = length.isFinite ? min(max(length, 0), safeFrames) : 0
-        let safeEnd = end.isFinite ? end : safeFrames / 2
-        return (Int(min(max(safeEnd - safeLength, 0), safeFrames - safeLength)), max(Int(safeLength), 1))
+        let length = min(length, frames)
+        return (Int(min(max(end - length, 0), frames - length)), max(Int(length), 1))
     }
 
     /// An item shorter than `seconds` is blended over half of it at most
@@ -862,7 +838,6 @@ enum Automix {
     /// `period` halved or doubled to the octave nearest `to` on a log scale, as an item in double time still lands on
     /// every other beat
     static func fold(_ period: Double, to: Double) -> Double {
-        guard period > 0, to > 0, period.isFinite, to.isFinite else { return period }
         var period = period
         let high = to * 2.0.squareRoot()
         let low = to / 2.0.squareRoot()
@@ -885,10 +860,8 @@ extension Automix.Analysis {
     private static let silenceDB = 20 * log10(Crossfade.silence)
 
     /// Sample the existing half-second smoothing every quarter second. All positions stay relative to the window.
-    fileprivate static func envelope(_ level: [Float], loud measured: Float? = nil) -> (cells: Data, loudDB: Float)? {
-        guard !level.isEmpty else { return nil }
-        let loud = measured ?? loudLevel(level)
-        guard loud.isFinite, loud > silenceDB else { return nil }
+    private static func envelope(_ level: [Float], loud: Float) -> (cells: Data, loudDB: Float)? {
+        guard !level.isEmpty, loud.isFinite, loud > silenceDB else { return nil }
         let width = Automix.hopsPerSecond / 4
         let count = min(maxCells, (level.count + width - 1) / width)
         var cells = Data(capacity: count)
@@ -907,12 +880,8 @@ extension Automix.Analysis {
         let loud = Self.loudLevel(level)
         let envelope = Self.envelope(level, loud: loud)
         let introLimit = min(level.count, Int(Automix.shortIntroSeconds) * Automix.hopsPerSecond)
-        var introPeak = -Float.greatestFiniteMagnitude
-        if introLimit > 0 {
-            level.withUnsafeBufferPointer { ptr in
-                if let base = ptr.baseAddress { vDSP_maxv(base, 1, &introPeak, vDSP_Length(introLimit)) }
-            }
-        }
+        // Under a hop there is no level at all
+        let introPeak = level.isEmpty ? 0 : vDSP.maximum(level.prefix(introLimit))
         let quiet = introPeak - Automix.quietDB
         self.init(
             frames: frames, beats: beats, bass: bass, voice: voice, tone: tone, energy: envelope?.cells, loudDB: envelope?.loudDB,

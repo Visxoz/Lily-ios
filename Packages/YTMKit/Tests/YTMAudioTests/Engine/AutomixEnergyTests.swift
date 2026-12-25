@@ -22,8 +22,8 @@ struct AutomixEnergyTests {
                 }
             }
         }
-        let energy = try #require(meter.energy(frames: count * 2))
-        #expect(energy.cells.allSatisfy { $0 == 200 })
+        let energy = try #require(meter.analysis(frames: count * 2, seed: nil, voice: nil, tone: nil).energy)
+        #expect(energy.allSatisfy { $0 == 200 })
         let result = try #require(samples.finish(frames: count * 2))
         #expect(result.detectionMix.last == 0.25)
         #expect(result.mono.last == (stereo ? 0 : 0.25))
@@ -34,10 +34,10 @@ struct AutomixEnergyTests {
         let samples = stereo(4, rate: rate) { $0 < 88_200 ? 0.5 : 0.05 }
         let window = analysed(samples, rate: rate, piece: 317)
         #expect(window.hasEnergy)
-        let envelope = try #require(metered(samples, rate: rate).meter.energy(frames: window.frames))
-        #expect(window.energy == envelope.cells && window.loudDB == envelope.loudDB)
-        #expect(abs(Double(envelope.loudDB) + 6.02) < 0.01)
-        #expect(window.energy == analysed(samples, rate: rate).energy)
+        let whole = analysed(samples, rate: rate)
+        #expect(window.energy == whole.energy && window.loudDB == whole.loudDB)
+        let loudDB = try #require(window.loudDB)
+        #expect(abs(Double(loudDB) + 6.02) < 0.01)
         #expect(window.relativeDB(at: -1) == 0)
         #expect(window.relativeDB(at: 3 * rate) == -20)
         #expect(window.relativeDB(at: .greatestFiniteMagnitude) == -20)
@@ -68,22 +68,13 @@ struct AutomixEnergyTests {
         #expect(window.relativeDB(at: 36_000) == -12)
     }
 
-    @Test func boundsCachedEnergyAndUpgradesOlderWindows() throws {
+    @Test func boundsCachedEnergy() throws {
         let json = #"{"frames":48000,"bass":false,"outro":0,"build":0,"endsLoud":true}"#
         let analysis = try JSONDecoder().decode(Automix.Analysis.self, from: Data(json.utf8))
         #expect(!analysis.hasEnergy)
-        var older = AutomixAnalyses()
-        older.intro = analysis
-        var newer = AutomixAnalyses()
-        newer.intro = analysed(stereo(1) { _ in 0.5 })
-        #expect(newer.merged(with: older).intro?.hasEnergy == true)
-        #expect(older.merged(with: newer).intro?.hasEnergy == true)
-        var oldEnvelope = newer
-        oldEnvelope.intro?.loudDB = nil
-        #expect(oldEnvelope.merged(with: newer).intro == newer.intro)
-        #expect(newer.merged(with: oldEnvelope).intro == newer.intro)
-        oldEnvelope.intro?.loudDB = 1_000
-        let invalidLevel = try JSONEncoder().encode(oldEnvelope.intro)
+        var tooLoud = analysed(stereo(1) { _ in 0.5 })
+        tooLoud.loudDB = 1_000
+        let invalidLevel = try JSONEncoder().encode(tooLoud)
         let restored = try JSONDecoder().decode(Automix.Analysis.self, from: invalidLevel)
         #expect(restored.hasEnergy && restored.loudDB == nil)
         for count in [0, 121] {

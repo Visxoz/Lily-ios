@@ -44,12 +44,7 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 0.5)
         let steady = output[12_000..<24_000]
-        var crossings = 0
-        if steady.count > 1 {
-            for index in (steady.startIndex + 1)..<steady.endIndex where (steady[index - 1] < 0) != (steady[index] < 0) {
-                crossings += 1
-            }
-        }
+        let crossings = zip(steady, steady.dropFirst()).count { ($0 < 0) != ($1 < 0) }
         #expect(abs(crossings - 220) < 22, "still 440 Hz, not the 550 Hz a record would give")
         // Behind the player's frame by what the time-pitch holds, as heard
         let position = await playback.pinnedPosition()
@@ -86,7 +81,7 @@ struct PlaybackEngineTests {
         let incoming = try DecodableFile("two", in: files).decode()
         // The fade ends where the first item's sound does, and brings in the second's first
         // sound, the codec rings on a little past the one and leads the other.
-        let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
+        let end = outgoing.soundEnd
         let lead = incoming.leadingSound
         #expect(abs(end - 228_000) < 1_000 && abs(lead - 2_000) < 300)
         let length = 24_000
@@ -119,7 +114,7 @@ struct PlaybackEngineTests {
         let output = await playback.heard(seconds: 27)
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
-        let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
+        let end = outgoing.soundEnd
         let lead = incoming.leadingSound
         let length = Int(Automix.blendSeconds * Fixtures.rate)
         expectSame(output[480..<end - length], outgoing[480...], "the first item up to the blend")
@@ -203,7 +198,7 @@ struct PlaybackEngineTests {
         let output = await playback.heard(seconds: 26)
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
-        let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
+        let end = outgoing.soundEnd
         let lead = incoming.leadingSound
         // The blend's length is where the second item carries on after the first's sound ends.
         let after = output[end..<end + 480]
@@ -250,7 +245,7 @@ struct PlaybackEngineTests {
         }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let flat = balance(await playback.render(seconds: 1))
-        playback.engine.send { $0.setEqualiser(enabled: true, gains: [0, 12, 0, 0, 0, 0, 0, 0, 0, 0]) }
+        playback.engine.send { $0.graph.setEqualiser(enabled: true, gains: [0, 12, 0, 0, 0, 0, 0, 0, 0, 0]) }
         playback.engine.send { $0.seek(to: 0, session: 1) }
         let boosted = await playback.render(seconds: 1)
         #expect(abs(balance(boosted) - flat - 12) < 1.5, "62 Hz lifted 12 dB against 1 kHz")
@@ -273,10 +268,7 @@ struct PlaybackEngineTests {
         let half = playback.held + Int(PauseFade.seconds * Fixtures.rate) / 2 - 1
         #expect(largestError(fade[(half - 50)...(half + 50)], decoded[(before.count + half - 50)...].lazy.map { $0 / 4 }) < 0.01, "a quarter half way")
         #expect(fade.suffix(100).allSatisfy { $0 == 0 }, "silent once the fade has passed")
-        for _ in 0..<250 {
-            guard await playback.state({ $0.playerRunning }) else { break }
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        try await waitSettled(settle: .zero) { await playback.state { !$0.playerRunning } }
         playback.engine.send { $0.resume() }
         let after = await playback.heard(seconds: 0.3)
         #expect(peak(after[..<48]) < 0.01, "fading back in from nothing")
@@ -323,11 +315,11 @@ struct PlaybackEngineTests {
 
     @Test func startsMutedWithoutFadingDownFromFull() async throws {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 48_000))
-        playback.engine.send { $0.setLevel(0) }
+        playback.engine.send { $0.graph.setLevel(0) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 0.3)
         #expect(output.allSatisfy { $0 == 0 }, "never heard while muted")
-        playback.engine.send { $0.setLevel(1) }
+        playback.engine.send { $0.graph.setLevel(1) }
         let unmuted = await playback.render(seconds: 0.3)
         #expect(peak(unmuted.suffix(4_800)) > 0.2, "heard once unmuted")
     }
@@ -336,12 +328,12 @@ struct PlaybackEngineTests {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.heard(seconds: 0.3)
-        playback.engine.send { $0.setLevel(0.1) }
+        playback.engine.send { $0.graph.setLevel(0.1) }
         let faded = await playback.heard(seconds: 0.2)
         // As the sleep timer does, pausing then putting the level back for the next play
         let paused = await playback.state { engine in
             engine.pause()
-            engine.setLevel(1)
+            engine.graph.setLevel(1)
             return (0..<10).flatMap { _ in OfflinePlayback.piece(engine).left }
         }
         #expect(peak(faded.suffix(1_024)) > 0.03, "playing on at a tenth")
@@ -356,10 +348,7 @@ struct PlaybackEngineTests {
         _ = await playback.render(seconds: 0.3)
         playback.engine.send { $0.pause() }
         // Past the fade, when the stopped output reports all it had scheduled as played.
-        for _ in 0..<250 {
-            guard await playback.state({ $0.playerRunning }) else { break }
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        try await waitSettled(settle: .zero) { await playback.state { !$0.playerRunning } }
         let (heard, running) = await playback.state { ($0.heard?.item.id, $0.playerRunning) }
         #expect(!running, "the output stopped")
         #expect(heard == "one", "neither crossed into the next nor finished while paused")
@@ -402,9 +391,7 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.warm(item) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.heard(seconds: 0.5)
-        while await playback.state({ $0.clock.buffered }) < 1 {
-            _ = await playback.render(seconds: 0.1)
-        }
+        await playback.renderUntilBuffered()
         let length = Int64(file.count)
         #expect(source.noted == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<length], "every byte asked for once")
         let decoded = try DecodableFile(file).decode(limit: 24_000)
@@ -425,17 +412,12 @@ struct PlaybackEngineTests {
         let next = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(next, .gapless, session: 1) }
-        for _ in 0..<1_000 {
-            guard await playback.state({ $0.next?.loader.available ?? 0 }) < Int64(half) else { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await waitSettled(settle: .zero) { await playback.state({ $0.next?.loader.available ?? 0 }) >= Int64(half) }
         // A skip to the queued item, the engine stops, then plays it.
         playback.engine.send { $0.stop(session: 2, output: .changingSong) }
         playback.engine.send { $0.play(next, from: 0, paused: false, session: 3) }
         let output = await playback.heard(seconds: 0.5)
-        while await playback.state({ $0.clock.buffered }) < 1 {
-            _ = await playback.render(seconds: 0.1)
-        }
+        await playback.renderUntilBuffered()
         let length = Int64(two.count)
         #expect(source.ranges == [0..<length, Int64(half)..<length], "the bytes it had are not asked for again")
         let decoded = try DecodableFile(two).decode(limit: 24_000)
@@ -471,11 +453,7 @@ struct PlaybackEngineTests {
             return engine.graph.engine.isRunning
         }
         #expect(stillRunning)
-        for _ in 0..<250 {
-            guard await playback.state({ $0.graph.engine.isRunning }) else { break }
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        #expect(await playback.state { !$0.graph.engine.isRunning }, "second prepare still shuts down when idle")
+        #expect(try await playback.outputStops(), "second prepare still shuts down when idle")
     }
 
     @Test func stalePrepareTimerDoesNotCutPauseRampShort() async throws {
@@ -490,11 +468,7 @@ struct PlaybackEngineTests {
         // Past the stale prepare timer, still inside pause's ramp
         let running = await playback.outputRunning(after: .milliseconds(90)) { $0.pause() }
         #expect(running, "stale prepare timer left pause's ramp alone")
-        for _ in 0..<1_000 {
-            guard await playback.state({ $0.graph.engine.isRunning }) else { break }
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        #expect(await playback.state { !$0.graph.engine.isRunning }, "pause stops output once its ramp finishes")
+        #expect(try await playback.outputStops(), "pause stops output once its ramp finishes")
     }
 
     @Test func failedPlayOpenReSilencesAndStopsPreparedOutput() async throws {
@@ -510,11 +484,7 @@ struct PlaybackEngineTests {
             return engine.graph.engine.isRunning
         }
         #expect(runningAfterFailure)
-        for _ in 0..<250 {
-            guard await playback.state({ $0.graph.engine.isRunning }) else { break }
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        #expect(await playback.state { !$0.graph.engine.isRunning }, "failed open still shuts the prepared output down")
+        #expect(try await playback.outputStops(), "failed open still shuts the prepared output down")
     }
 }
 
@@ -530,10 +500,10 @@ func clicks(_ bpm: Double, seconds: Double, rate: Double = Fixtures.rate, floor:
         // Only visit frames around each click pulse rather than testing every sample in debug builds.
         var beat = 0
         while true {
-            let start = max(first, first + Int((Double(beat) * period).rounded(.down)))
+            let start = first + Int((Double(beat) * period).rounded(.up))
             guard start < total else { break }
-            let end = min(total, first + Int((Double(beat) * period + width).rounded(.up)) + 1)
-            for frame in start..<end where Double(frame - first).truncatingRemainder(dividingBy: period) < width {
+            let end = min(total, first + Int((Double(beat) * period + width).rounded(.up)))
+            for frame in start..<end {
                 base[frame] = 0.4
             }
             beat += 1
@@ -545,6 +515,8 @@ func clicks(_ bpm: Double, seconds: Double, rate: Double = Fixtures.rate, floor:
 extension [Float] {
     /// The first frame heard, where a blend trims the incoming's lead to
     var leadingSound: Int { firstIndex { abs($0) >= Crossfade.silence } ?? 0 }
+    /// The frame just after the last one heard
+    var soundEnd: Int { (lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1 }
 }
 
 /// The power of `samples` at `hz`.

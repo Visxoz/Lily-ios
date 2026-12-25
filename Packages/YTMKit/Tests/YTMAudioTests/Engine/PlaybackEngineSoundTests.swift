@@ -27,14 +27,14 @@ struct PlaybackEngineSoundTests {
 
     @Test func balanceRampsToOneSide() async throws {
         let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 48_000))
-        playback.engine.send { $0.setStereo(crossfeed: 0, widen: false, mono: false, balance: 1) }
+        playback.engine.send { $0.graph.setStereo(crossfeed: 0, widen: false, mono: false, balance: 1) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         try expectRightOnly(await playback.renderBoth(seconds: 0.5), held: playback.held, file)
     }
 
     @Test func keepsTheSoundThroughARebuild() async throws {
         let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 48_000))
-        playback.engine.send { $0.setStereo(crossfeed: 0, widen: false, mono: false, balance: 1) }
+        playback.engine.send { $0.graph.setStereo(crossfeed: 0, widen: false, mono: false, balance: 1) }
         playback.engine.send { $0.rebuildGraph() }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         try expectRightOnly(await playback.renderBoth(seconds: 0.5), held: playback.held, file)
@@ -44,7 +44,7 @@ struct PlaybackEngineSoundTests {
         let file = try Fixtures.opusWebM(Fixtures.signal(frames: 48_000))
         let playback = OfflinePlayback(files: ["one": file], rate: 44_100)
         let item = try AudioItem.fixture("one", length: file.count)
-        playback.engine.send { $0.setStereo(crossfeed: 0, widen: false, mono: false, balance: 1) }
+        playback.engine.send { $0.graph.setStereo(crossfeed: 0, widen: false, mono: false, balance: 1) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let rendered = await playback.renderBoth(seconds: 0.5)
         let output = (left: rendered.left.dropFirst(playback.held), right: rendered.right.dropFirst(playback.held))

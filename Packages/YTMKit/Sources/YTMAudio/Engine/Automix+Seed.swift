@@ -126,11 +126,7 @@ extension Automix {
                 }
             }
             let kept = odd > even ? 1 : 0
-            var keptTimes: [Double] = []
-            keptTimes.reserveCapacity(times.count / 2 + 1)
-            for i in times.indices where Int(numbers[i]) & 1 == kept {
-                keptTimes.append(times[i])
-            }
+            let keptTimes = zip(numbers, times).filter { Int($0.0) & 1 == kept }.map { $0.1 }
             var halved = grid(keptTimes, downbeats, halvedFromFast: fast)
             // Every beat heard, so a span can vote for itself
             halved?.times = times
@@ -149,33 +145,22 @@ extension Automix {
         // Each downbeat in this span on its nearest beat of the grid, once, so outside metre changes never sway it
         let near = (times[0] - period / 2)...(times[times.count - 1] + period / 2)
         let bars = Set(downbeats.lazy.filter { near.contains($0) }.map { Int((($0 - beat) / period).rounded()) })
-        var (c0, c1, c2, c3) = (0, 0, 0, 0)
-        for bar in bars {
-            switch bar & 3 {
-            case 0: c0 += 1
-            case 1: c1 += 1
-            case 2: c2 += 1
-            default: c3 += 1
-            }
-        }
+        var counts = [0, 0, 0, 0]
+        for bar in bars { counts[bar & 3] += 1 }
         func enough(_ count: Int, against next: Int) -> Bool {
             let unanimous = count == minDownbeats - 1 && count == bars.count
             return (count >= minDownbeats || unanimous) && Double(count) >= barShare * Double(bars.count) && count >= barLead * next
         }
-        var (phase, top, runnerUp) = (0, c0, 0)
-        func rank(_ i: Int, _ c: Int) {
-            if c > top { (runnerUp, top, phase) = (top, c, i) } else if c > runnerUp { runnerUp = c }
-        }
-        rank(1, c1); rank(2, c2); rank(3, c3)
+        let phase = counts.indices.max { counts[$0] < counts[$1] } ?? 0
         var downbeat: Double?
-        if enough(top, against: runnerUp) {
+        if enough(counts[phase], against: counts.sorted()[2]) {
             downbeat = beat + Double(phase) * period
         } else if halvedFromFast {
             // Fast 4/4 tracks halved into half time put downbeats every two beats, splitting across a parity pair
-            let (even, odd) = (c0 + c2, c1 + c3)
+            let (even, odd) = (counts[0] + counts[2], counts[1] + counts[3])
             let (strong, weak) = even >= odd ? (even, odd) : (odd, even)
             if enough(strong, against: weak) {
-                let picked = even >= odd ? (c0 >= c2 ? 0 : 2) : (c1 >= c3 ? 1 : 3)
+                let picked = even >= odd ? (counts[0] >= counts[2] ? 0 : 2) : (counts[1] >= counts[3] ? 1 : 3)
                 downbeat = beat + Double(picked) * period
             }
         }

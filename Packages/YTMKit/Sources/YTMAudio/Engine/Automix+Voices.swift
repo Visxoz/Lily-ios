@@ -71,7 +71,6 @@ extension Automix {
                 if first >= frames { return false }
                 if outEnd <= first {
                     i += 1
-                    while i < out.count, out[i].upperBound <= start { i += 1 }
                     guard i < out.count else { return false }
                     outEnd = decks?.outgoing.playedFrames(out[i].upperBound - start) ?? (out[i].upperBound - start)
                     continue
@@ -181,7 +180,6 @@ extension Automix.Analysis {
     fileprivate func vocalBoundary(rate: Double, ending: Bool) -> Double? {
         guard let cues, cues.detail >= .instruments else { return nil }
         let step = energyInterval
-        guard step > 0 else { return nil }
         let end = Double(frames)
         let quiet = quietEdge(below: -45, ending: ending)
         guard quiet >= rate, quiet < end else { return nil }

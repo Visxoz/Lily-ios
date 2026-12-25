@@ -29,12 +29,12 @@ struct VocalAudio: Sendable {
     /// Opposite channels can cancel in mono. Keep the original pair for the stereo model.
     var detectionMix: [Float] {
         guard let side, side.count == mono.count else { return mono }
-        if Self.isQuiet(mono) { return side }
+        if mono.withUnsafeBufferPointer(Self.isQuiet) { return side }
         var mix = mono
         // Only copy the mix when part of the window cancels, preserving the stereo pair for refinement.
         for start in stride(from: 0, to: mono.count, by: 1_024) {
             let range = start..<min(start + 1_024, mono.count)
-            if Self.isQuiet(mono[range]), !Self.isQuiet(side[range]) {
+            if mono[range].withUnsafeBufferPointer(Self.isQuiet), !side[range].withUnsafeBufferPointer(Self.isQuiet) {
                 mix[range] = side[range]
             }
         }
@@ -53,17 +53,10 @@ struct VocalAudio: Sendable {
         var peak: Float = 0
         vDSP_maxmgv(base, 1, &peak, vDSP_Length(samples.count))
         guard peak < 1e-6 else { return false }
-        // vDSP_maxmgv ignores NaN on Apple Silicon, so check finiteness to match the Sequence overload
+        // vDSP_maxmgv ignores NaN on Apple Silicon, so check finiteness too
         var energy: Float = 0
         vDSP_svesq(base, 1, &energy, vDSP_Length(samples.count))
         return energy.isFinite
-    }
-
-    static func isQuiet(_ samples: some Sequence<Float>) -> Bool {
-        if let quiet = samples.withContiguousStorageIfAvailable(isQuiet) {
-            return quiet
-        }
-        return samples.allSatisfy { abs($0) < 1e-6 }
     }
 }
 

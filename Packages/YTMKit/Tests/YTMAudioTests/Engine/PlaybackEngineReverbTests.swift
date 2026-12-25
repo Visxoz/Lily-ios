@@ -60,7 +60,7 @@ struct PlaybackEngineReverbTests {
         let signal = cut(48_000, after: 24_000)
         let (playback, _, item) = try OfflinePlayback.single(signal)
         playback.engine.send { $0.setReverb(.mediumHall) }
-        playback.engine.send { $0.setReverbMix(mix) }
+        playback.engine.send { $0.graph.setReverbMix(mix) }
         if rebuilt { playback.engine.send { $0.rebuildGraph() } }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 0.75)

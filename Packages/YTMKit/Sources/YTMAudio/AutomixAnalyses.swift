@@ -87,9 +87,6 @@ public struct AutomixAnalyses: Codable, Sendable, Equatable {
             if hadBeat { combined.mark(window, modelled: true) }
             if new == old { return new }
             var best = old
-            if !best.hasEnergy || (best.loudDB == nil && new.loudDB != nil) {
-                (best.energy, best.loudDB) = (new.energy, new.loudDB)
-            }
             if best.tone == nil, let tone = new.tone { best.tone = tone }
             best.update(beats: new.beats, voice: new.voice, cues: new.cues)
             return best

@@ -43,11 +43,7 @@ extension PlaybackEngineTests {
             return engine.graph.engine.isRunning
         }
         #expect(draining, "the last buffer still gets to the device")
-        for _ in 0..<250 {
-            if await playback.state({ !$0.graph.engine.isRunning }) { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("the stopped player kept rendering silence")
+        #expect(try await playback.outputStops(), "the stopped player kept rendering silence")
     }
 
     @Test func aNewPlayCancelsTheOldDrain() async throws {
@@ -121,11 +117,7 @@ extension PlaybackEngineTests {
         }
         _ = await playback.heard(seconds: 1.1)
         #expect(playback.events.last == .finished)
-        for _ in 0..<250 {
-            if await playback.state({ !$0.graph.engine.isRunning }) { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("the finished player kept the output running without stop()")
+        #expect(try await playback.outputStops(), "the finished player kept the output running without stop()")
     }
 
     @Test func detachesOptionalEffectNodesWhenDisabled() async {

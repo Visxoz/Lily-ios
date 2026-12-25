@@ -6,8 +6,10 @@ import Testing
 @testable import YTMAudio
 
 struct MusicSamplesTests {
-    @Test(arguments: [8_000, 22_050, 44_100, 48_000, 96_000, 384_000])
-    func trimsBothChannelsAtTheSameSourceFrame(rate: Int) throws {
+    @Test(arguments: [
+        (8_000, 44_100.0), (22_050, 22_050), (44_100, 44_100), (48_000, 48_000), (96_000, 44_100), (384_000, 44_100),
+    ])
+    func trimsBothChannelsAtTheSameSourceFrame(rate: Int, readAt: Double) throws {
         let samples = try #require(MusicSamples(rate: Double(rate), frames: 2 * rate, stereo: true))
         let piece = 1_001
         var scratch = [Float](repeating: 0, count: piece)
@@ -21,7 +23,7 @@ struct MusicSamplesTests {
         }
         let audio = try #require(samples.finish(frames: rate))
         let side = try #require(audio.side)
-        #expect(audio.rate == (MusicReading.rates.contains(Double(rate)) ? Double(rate) : 44_100))
+        #expect(audio.rate == readAt)
         try #require(audio.mono.count == Int(audio.rate) && side.count == audio.mono.count)
         let middle = audio.mono.count / 2
         #expect(abs(audio.mono[middle] + side[middle] - 0.625) < 0.001)
@@ -80,8 +82,8 @@ struct MusicSamplesTests {
 
 #if canImport(MusicUnderstanding)
 struct MusicReaderTests {
+    @available(iOS 27, *)
     @Test func ignoresNearlyCoincidentBeatTimes() throws {
-        guard #available(iOS 27, *) else { return }
         var beats = (0..<18).map { CMTime(value: 1, timescale: Int32.max - Int32($0)) }
         beats += [time(8), time(16), time(24)]
         let reading = try #require(MusicReader.reading(
@@ -98,9 +100,9 @@ struct MusicReaderTests {
         CMTimeRange(start: time(start), duration: time(end - start))
     }
 
+    @available(iOS 27, *)
     @Test(arguments: [22_050.0, 44_100.0, 48_000.0])
     func fillsTheMonoBufferAtTheDecodedRate(rate: Double) async throws {
-        guard #available(iOS 27, *) else { return }
         let samples: [Float] = Array(repeating: 0.5, count: Int(rate)) + [-0.5, 0, 0.25, 1]
         let audio = try MusicReader.Audio(samples, rate: rate)
         #expect(!audio.complete)
@@ -117,8 +119,8 @@ struct MusicReaderTests {
         #expect(audio.complete && copied == samples)
     }
 
+    @available(iOS 27, *)
     @Test func keepsInstrumentSpansAndOnlyInteriorPhraseStarts() throws {
-        guard #available(iOS 27, *) else { return }
         let reading = try #require(MusicReader.reading(
             seconds: 12, ranges: [.vocal: [span(1, 3), span(7, 10)], .bass: [span(2, 5)], .drum: [span(3, 12)]],
             measuredVocals: true, phrases: [span(0.25, 4), span(4, 8), span(4, 8), .invalid, span(8, 12), span(12, 15)],
@@ -128,8 +130,8 @@ struct MusicReaderTests {
         #expect(reading.seed == nil)
     }
 
+    @available(iOS 27, *)
     @Test func distinguishesAnInstrumentalFromMissingOrUnusableVocals() throws {
-        guard #available(iOS 27, *) else { return }
         func read(_ ranges: [CMTimeRange]?, measured: Bool) -> MusicReading? {
             var instruments: [InstrumentActivityResult.Instrument: [CMTimeRange]] = [.drum: [span(0, 10)]]
             instruments[.vocal] = ranges
@@ -142,8 +144,8 @@ struct MusicReaderTests {
         #expect(instrumental.cues == MusicCues(seconds: 10, vocals: [], bass: [], drums: [0..<10], phrases: []))
     }
 
+    @available(iOS 27, *)
     @Test func seedsFromDistinctBeatsAndBarsInsideTheWindow() throws {
-        guard #available(iOS 27, *) else { return }
         let beats = (0..<24).map { Double($0) / 2 }
         let bars = [0.0, 2, 4, 6, 8, 10]
         let stray: [CMTime] = [.invalid, .indefinite, time(-1), time(12), time(14), time(2)]
@@ -156,8 +158,8 @@ struct MusicReaderTests {
         #expect(seed.downbeats == bars)
     }
 
+    @available(iOS 27, *)
     @Test func honoursCancellationBeforePreparingAudio() async {
-        guard #available(iOS 27, *) else { return }
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await MusicReader().read([], rate: 0)

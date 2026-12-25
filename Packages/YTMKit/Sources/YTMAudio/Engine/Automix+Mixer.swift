@@ -76,7 +76,7 @@ extension Automix {
         return x
     }
 
-    /// From Double, as `Float.pi` rounds down where Rust's rounds to nearest
+    /// From Double, which rounds to nearest where `Float.pi` rounds down
     private static let quarterTurn = Float(Double.pi / 2)
 
     /// Equal-power curves in and out at `t` through a blend, keeping the loudness steady where linear ones dip
@@ -209,15 +209,8 @@ extension Automix {
         /// Cascaded Butterworth low-shelf, yielding exact `|H| = (w^4 + bass w0^4) / (w^4 + w0^4)` with zero retuning
         @inline(__always)
         mutating func shelf(_ x: Pair, bass: Double) -> Pair {
-            let gain: Double
-            let bandGain: Double
-            if bass <= 0 {
-                (gain, bandGain) = (0, 0)
-            } else {
-                gain = bass.squareRoot()
-                bandGain = gain.squareRoot() * butterworthK
-            }
-            return shelf(x, gain: gain, bandGain: bandGain)
+            let gain = bass.squareRoot()
+            return shelf(x, gain: gain, bandGain: gain.squareRoot() * butterworthK)
         }
     }
 
@@ -390,9 +383,8 @@ extension Automix {
                     return
                 }
                 guard slice.count > 0 else { return }
-                let length = max(trade.length, 1)
-                let invLength = 1 / Float(length)
-                let end = trade.at + length
+                let invLength = 1 / Float(trade.length)
+                let end = trade.at + trade.length
                 Self.withScratch(for: slice) { base, chunk, zeros in
                     let (tBuf, riseBuf, fallBuf, outGainBuf) = (base, base + chunk, base + 2 * chunk, base + 3 * chunk)
                     var start = 0
@@ -509,7 +501,6 @@ extension Automix {
             }
 
             private static func fillRamp(from position: Int, step: Float, count: Int, into dst: UnsafeMutablePointer<Float>) {
-                guard count > 0 else { return }
                 let n = vDSP_Length(count)
                 var base = Float(position)
                 var one: Float = 1
@@ -517,17 +508,12 @@ extension Automix {
                 // Exact integer indices before scaling keep split-packet runs bit-identical across chunk boundaries
                 vDSP_vramp(&base, &one, dst, 1, n)
                 vDSP_vsmul(dst, 1, &s, dst, 1, n)
-                if dst[0] < 0 || dst[count - 1] > 1 {
-                    var zero: Float = 0
-                    vDSP_vclip(dst, 1, &zero, &one, dst, 1, n)
-                }
             }
 
             private static func fillEqualPower(
                 from position: Int, step: Float, count: Int,
                 tBuf: UnsafeMutablePointer<Float>, rise: UnsafeMutablePointer<Float>, fall: UnsafeMutablePointer<Float>
             ) {
-                guard count > 0 else { return }
                 let n = vDSP_Length(count)
                 var qt = quarterTurn
                 fillRamp(from: position, step: step, count: count, into: tBuf)
@@ -742,7 +728,7 @@ extension Automix {
                         let frame = slice.position + i
                         var (fadeIn, dry, send): (Float, Float, Float) = (1, 0, 0)
                         if frame < beat {
-                            fadeIn = sin(min(max(Float(frame) * invBeat, 0), 1) * quarterTurn)
+                            fadeIn = sin(Float(frame) * invBeat * quarterTurn)
                             (dry, send) = (1, ease(Float(frame + 1) * invEdge))
                         } else if Float(frame - beat) < edge {
                             // Sent a feedback down, as the repeat it joins is, so the line's own seam is a crossfade
@@ -757,7 +743,7 @@ extension Automix {
                             let s = ease(Float(frame - openStart) * invOpen)
                             new = incomingBass.shelf(new, bass: Double(sin(s * quarterTurn)))
                         }
-                        let left = max(frames - frame, 0)
+                        let left = frames - frame
                         // The line holds the beat at full, so the first repeat is already one feedback down
                         let ring = feedback * (left < beat ? sin(Float(left) * invBeat * quarterTurn) : 1)
                         let echoed = Pair(linePtr[cursor], linePtr[cursor + 1])

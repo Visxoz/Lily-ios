@@ -85,22 +85,17 @@ private func bitEqual(_ lhs: ArraySlice<Float>, _ rhs: ArraySlice<Float>) -> Boo
     }
 }
 
-private func bitEqual(_ a: Stereo, _ b: Stereo) -> Bool {
-    bitEqual(a.left[...], b.left[...]) && bitEqual(a.right[...], b.right[...])
-}
-
-private func bitEqual(_ a: Stereo, from offset: Int, _ b: Stereo) -> Bool {
+private func bitEqual(_ a: Stereo, from offset: Int = 0, _ b: Stereo) -> Bool {
     bitEqual(a.left[offset...], b.left[offset...]) && bitEqual(a.right[offset...], b.right[offset...])
 }
 
 /// Each click, a song frame, heard once and within 1 ms of where `curve` plays it
-private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch, radius: Int = 2_400) throws {
+private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch, radius: Int = 2_400) {
     // Evaluate high-passed edges directly within each click's window so the bed never allocates a full-length buffer
     for click in clicks {
         let at = curve.playedFrames(Double(click))
         let low = Int(at) - radius
         let high = Int(at) + radius
-        try #require(low < high)
         var peak = low
         var peakEdge: Float = -1
         Fixtures.each(low..<high) { i in
@@ -293,7 +288,7 @@ struct StretchTests {
         let clicks = Array(stride(from: 12_000, to: 132_000, by: gap))
         for click in clicks { left[click] += 0.8 }
         let curve = try #require(Stretch(ramp: ramp, speed: speed))
-        try expectSingleAndOnTime(try stretch((left, left), curve).left, clicks: clicks, curve: curve)
+        expectSingleAndOnTime(try stretch((left, left), curve).left, clicks: clicks, curve: curve)
     }
 
     @Test(arguments: [0.77, 1.3])
@@ -305,13 +300,8 @@ struct StretchTests {
         let curve = try #require(Stretch(ramp: 6_000, speed: speed))
         let out = try stretch((left, left), curve)
         #expect(out.left.allSatisfy(\.isFinite) && out.right.allSatisfy(\.isFinite))
-        var maxPeak: Float = 0
-        for sample in out.left {
-            let level = abs(sample)
-            if level > maxPeak { maxPeak = level }
-        }
-        #expect(maxPeak < 2, "no blowup from phase unwrapping")
-        try expectSingleAndOnTime(out.left, clicks: clicks, curve: curve, radius: 1_000)
+        #expect(peak(out.left) < 2, "no blowup from phase unwrapping")
+        expectSingleAndOnTime(out.left, clicks: clicks, curve: curve, radius: 1_000)
     }
 
     @Test func keepsLowEndAttacksInPhaseAcrossARamp() throws {
@@ -373,7 +363,7 @@ struct StretchTests {
         var clicked = sine(55, 220_000, amplitude: 0.1)
         let clicks = joins.flatMap { [curve.song(at: $0 - 1_500), curve.song(at: $0 + 1_500)] }
         for click in clicks { clicked[click] += 0.8 }
-        try expectSingleAndOnTime(try stretch((clicked, clicked), curve).left, clicks: clicks, curve: curve)
+        expectSingleAndOnTime(try stretch((clicked, clicked), curve).left, clicks: clicks, curve: curve)
     }
 
     @Test func restartsAsIfItHadNeverIdled() throws {
@@ -511,8 +501,8 @@ struct StretchTests {
         let out = try stretch((tone, tone), curve, from: origin, frames: 9_600).left
         // From the frame played before it took over, a step no steeper than the sine's own 0.029
         let joined = [tone[origin - 1]] + out
-        #expect((zip(joined, joined.dropFirst()).map { abs($1 - $0) }.max() ?? 1) < 0.035)
-        #expect((out.prefix(2_400).map(abs).max() ?? 0) > 0.45, "at its level from the start")
+        #expect(maxStep(joined) < 0.035)
+        #expect(peak(out.prefix(2_400)) > 0.45, "at its level from the start")
     }
 
     // Only optimised builds render with zero allocations, serialised as cases share the hook's counter

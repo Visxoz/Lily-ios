@@ -9,12 +9,6 @@ struct SkipSilenceTests {
     private static let one = Fixtures.signal(frames: 120_000, silence: 9_600) + gap + Fixtures.signal(frames: 108_000) + gap
     private static let two = Fixtures.signal(frames: 48_000, silence: 4_800).map { -$0 }
 
-    private static func sounding(_ samples: [Float]) -> Range<Int> {
-        let first = samples.firstIndex { abs($0) >= Crossfade.silence } ?? 0
-        let last = samples.lastIndex { abs($0) >= Crossfade.silence } ?? 0
-        return first..<last + 1
-    }
-
     /// Plays one into two gaplessly with skipping silence on
     private func playing(_ files: [String: Data]) throws -> OfflinePlayback {
         let playback = OfflinePlayback(files: files)
@@ -29,7 +23,7 @@ struct SkipSilenceTests {
         let files = ["one": try Fixtures.opusWebM(Self.one), "two": try Fixtures.opusWebM(Self.two)]
         let decodedOne = try DecodableFile("one", in: files).decode()
         let decodedTwo = try DecodableFile("two", in: files).decode()
-        let (first, second) = (Self.sounding(decodedOne), Self.sounding(decodedTwo))
+        let (first, second) = (decodedOne.leadingSound..<decodedOne.soundEnd, decodedTwo.leadingSound..<decodedTwo.soundEnd)
         let playback = try playing(files)
         let start = await playback.heard(seconds: 0.5)
         let position = await playback.pinnedPosition()

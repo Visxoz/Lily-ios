@@ -34,7 +34,7 @@ extension Automix {
     /// How far the beat model's grid is moved onto the onsets at most, 40 ms, past the 25 ms or so it lags them
     private static let phaseHops = hopsPerSecond / 25
     /// How many times the mean over those phases the comb's peak must gather, which a song's beat tops and onsets
-    /// tied to none fall short of, 2.3 against 1.9 on the probe's nearest pair
+    /// tied to none fall short of, 2.3 against 1.9 where the two came closest
     private static let phaseContrast: Float = 2
     /// How far a stretch's beats may fall from the grid on average, in hops, before the period or tempo is off
     private static let steadyHops = 4.0
@@ -131,7 +131,6 @@ extension Automix {
 
     /// Each of the first `hops` hops' energy averaged over `smoothHops` around it, in dB
     static func smooth(_ sums: [Double], _ hops: Int) -> [Float] {
-        guard hops > 0 else { return [] }
         let half = smoothHops / 2
         guard hops > smoothHops else {
             return (0..<hops).map { i in
@@ -232,22 +231,7 @@ extension Automix {
 
     /// The onset of `of` near the beats of `grid`, moved on by `shift` beats
     private static func near(_ of: [Float], _ grid: Grid, _ shift: Double) -> Double {
-        guard !of.isEmpty else { return 0 }
-        let last = Double(of.count - 1)
-        let anchor = grid.anchor + shift * grid.period
-        let (from, to) = ((-anchor / grid.period).rounded(.up), ((last - anchor) / grid.period).rounded(.down))
-        guard from <= to, to - from <= last else { return 0 }
-        var sum = 0.0
-        for k in Int(from)...Int(to) {
-            let beat = anchor + Double(k) * grid.period
-            let first = max(Int((beat - centreHops).rounded(.up)), 0)
-            let final = min(Int((beat + centreHops).rounded(.down)), of.count - 1)
-            guard first <= final else { continue }
-            var mass = 0.0
-            for hop in first...final { mass += Double(of[hop]) }
-            if mass > 0 { sum += mass }
-        }
-        return sum
+        centres(of, (grid.period, grid.anchor + shift * grid.period)).reduce(0) { $0 + $1.mass }
     }
 
     /// The grid near `lag` gathering the most of `blurred`, fitted through `onsets`
@@ -361,12 +345,8 @@ extension Automix {
         let (base, width, n) = (anchors.lowerBound, anchors.count, onsets.count)
         scores.withUnsafeMutableBufferPointer { dst in
             guard let scoresPtr = dst.baseAddress else { return }
-            if width <= 32 {
-                for d in 0..<width { scoresPtr[d] = 0 }
-            } else {
-                vDSP_vclr(scoresPtr, 1, vDSP_Length(width))
-            }
-            guard n > 0, period > 0, period.isFinite else { return }
+            dst.update(repeating: 0)
+            guard period > 0 else { return }
             onsets.withUnsafeBufferPointer { src in
                 guard let onsetsPtr = src.baseAddress else { return }
                 var k = ((-Double(anchors.upperBound) - 0.5) / period).rounded(.up)
@@ -445,7 +425,6 @@ extension Automix {
     /// Each onset spread over `spreadHops` either side, tapering
     private static func spread(_ onsets: [Float]) -> [Float] {
         let n = onsets.count
-        guard n > 0 else { return [] }
         func edge(_ i: Int) -> Float {
             var sum: Float = 0
             for j in max(i - spreadHops, 0)..<min(i + spreadHops + 1, n) {

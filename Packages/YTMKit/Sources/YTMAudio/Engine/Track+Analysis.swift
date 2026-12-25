@@ -23,7 +23,7 @@ extension Track {
                 return result
             }
             guard let meter else { return .empty }
-            var result = meter.analysis(frames: frames, seed: grid, voice: voice, tone: tone, phased: true)
+            var result = meter.analysis(frames: frames, seed: grid, voice: voice, tone: tone)
             result.cues = cues
             return result
         }
@@ -39,8 +39,7 @@ extension Track {
         private var mono: [Float] = []
 
         init(rate: Double, frames: Int, modelling: Bool, music: MusicCues.Detail?, stereo: Bool, cached: Automix.Analysis?) {
-            // Backfill old envelopes only when an upgrade already needs the audio.
-            if cached?.hasEnergy != true || cached?.loudDB == nil || modelling || (music == .phrases && Automix.needsRhythm(cached?.beats)) {
+            if cached == nil || modelling || (music == .phrases && Automix.needsRhythm(cached?.beats)) {
                 meter = Automix.Meter(rate: rate, frames: frames)
             }
             tone = cached == nil ? ToneMeter(rate: rate) : nil
@@ -267,10 +266,7 @@ extension Track {
     ) -> Automix.Analysis? {
         guard frames > 0 else { return failedScan(window) }
         var ask = meters.ask(frames: frames, start: start, mel: mel?.takeWindow(from: first))
-        if var cached = analyses[window], cached.frames == frames {
-            if !cached.hasEnergy || cached.loudDB == nil, let envelope = ask.meter?.energy(frames: frames) {
-                (cached.energy, cached.loudDB) = (envelope.cells, envelope.loudDB)
-            }
+        if let cached = analyses[window], cached.frames == frames {
             if !ask.waitingForBeat && !Automix.needsRhythm(cached.beats) {
                 ask.meter = nil
             }

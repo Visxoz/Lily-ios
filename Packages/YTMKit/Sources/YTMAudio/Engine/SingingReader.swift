@@ -67,8 +67,8 @@ struct VocalActivity {
     private let seconds: Double
     let needsVocals: Bool
 
-    init(events: [Float], seconds: Double) throws {
-        guard seconds >= 1, seconds <= MusicCues.maxSeconds, !events.isEmpty else { throw VocalError.invalidAudio }
+    /// `read` has already checked the length, and a model never answers with no scores
+    init(events: [Float], seconds: Double) {
         self.seconds = seconds
         let count = Int((seconds * MusicCues.ticks).rounded(.up))
         self.events = Self.smooth(events, count: count, rate: 25, radius: 10)

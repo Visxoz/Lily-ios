@@ -220,7 +220,7 @@ extension PlaybackEngine {
     }
 
     private func acquireBuffer(_ track: Track, frames: Int) -> (AVAudioPCMBuffer, UnsafePointer<UnsafeMutablePointer<Float>>)? {
-        guard frames > 0, let format = track.bufferFormat else { return nil }
+        guard let format = track.bufferFormat else { return nil }
         if let last = bufferPool.last, last.format != format {
             bufferPool.removeAll()
         }
@@ -258,8 +258,8 @@ extension PlaybackEngine {
             // Both or neither so the beats never meet halfway, deferring a short crossfade if a deck fails
             if let outgoing = Stretch.Reader(curve: decks.outgoing, from: plan.from.position, rate: rate),
                let into = Stretch.Reader(curve: decks.incoming, from: incoming.position, rate: rate) {
-                plan.from.startDeck(outgoing)
-                incoming.startDeck(into)
+                plan.from.deck = outgoing
+                incoming.deck = into
             } else {
                 let remaining = Int64(decks.outgoing.songFrames(Double(length)).rounded())
                 let short = min(remaining, Int64(0.5 * rate))
@@ -385,7 +385,7 @@ extension PlaybackEngine {
     private func drained() {
         guard let track = producing else { return }
         if track.finished, fade == nil {
-            ended()
+            ended(track)
         } else if playerRunning {
             resetPlayer()
             clock.hold()
@@ -393,8 +393,7 @@ extension PlaybackEngine {
     }
 
     /// The item has played out; a next that could not follow on (another rate, or still opening) starts afresh.
-    private func ended() {
-        guard let track = producing else { return }
+    private func ended(_ track: Track) {
         if let failure = track.failure {
             next?.cancel()
             next = nil
@@ -447,7 +446,6 @@ extension PlaybackEngine {
     /// Starts the item on a fresh player timeline, as one of another rate must.
     func startAfresh(_ track: Track) {
         if nextTransition == .automix { Logger.automix.debug("no blend, started afresh") }
-        heard?.cancel()
         track.resetRate()
         heard = track
         producing = track

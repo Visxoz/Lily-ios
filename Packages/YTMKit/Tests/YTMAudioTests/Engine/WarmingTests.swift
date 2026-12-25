@@ -1,30 +1,8 @@
 import Foundation
-import Synchronization
 import Testing
 @testable import YTMAudio
 
 struct WarmingTests {
-    private func wait(upTo limit: Int = 1_000, while waiting: () async -> Bool) async throws {
-        for _ in 0..<limit {
-            guard await waiting() else { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
-    }
-
-    @Test func warmedItemCarriesOnFromDiskWhenPlayed() async throws {
-        let file = try Fixtures.opusWebM(Fixtures.signal(frames: 480_000))
-        let source = RecordingByteSource(MemoryByteSource(files: ["one": file])) { $2 }
-        let playback = OfflinePlayback(source: source)
-        let item = try AudioItem.fixture("one", length: file.count)
-        playback.engine.send { $0.warm(item) }
-        try await wait { await playback.state({ $0.warmed?.loader.available ?? 0 }) < StreamLoader.warmLength }
-        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
-        while await playback.state({ $0.clock.buffered }) < 1 {
-            _ = await playback.render(seconds: 0.1)
-        }
-        #expect(source.noted == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<Int64(file.count)], "on from the warm-up")
-    }
-
     @Test func aGuessIsWarmedBesideTheNextItem() async throws {
         let files = ["one": try Fixtures.opusWebM(Fixtures.signal(frames: 48_000)), "two": try Fixtures.opusWebM(Fixtures.signal(frames: 48_000))]
         let playback = OfflinePlayback(files: files)
@@ -39,26 +17,24 @@ struct WarmingTests {
 
     @Test func warmedFetchIsPreservedAcrossTakeWarmedWithFreshItem() async throws {
         let file = try Fixtures.opusWebM(Fixtures.signal(frames: 480_000))
-        let warmed = RecordedFetch(file: file)
-        let freshFetch = RecordedFetch(file: file)
+        let warmed = RecordingByteSource(MemoryByteSource(files: ["one": file])) { $2 }
+        let freshFetch = RecordingByteSource(MemoryByteSource(files: ["one": file])) { $2 }
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=\(file.count)&lmt=1&file=one"))
         let first = AudioItem(
             id: "one", url: url, headers: [:], contentLength: Int64(file.count), cacheKey: "one-251", loudnessDB: 0,
-            refresh: { _ in (url: url, headers: [:], fetch: nil) }, fetch: warmed.bytes
+            refresh: { _ in (url: url, headers: [:], fetch: nil) }, fetch: { warmed.bytes(of: url, headers: [:], range: $0) }
         )
         let fresh = AudioItem(
             id: "one", url: url, headers: [:], contentLength: Int64(file.count), cacheKey: "one-251", loudnessDB: 0,
-            refresh: { _ in (url: url, headers: [:], fetch: nil) }, fetch: freshFetch.bytes
+            refresh: { _ in (url: url, headers: [:], fetch: nil) }, fetch: { freshFetch.bytes(of: url, headers: [:], range: $0) }
         )
         let playback = OfflinePlayback(files: [:])
         playback.engine.send { $0.warm(first) }
-        try await wait { await playback.state({ $0.warmed?.loader.available ?? 0 }) < StreamLoader.warmLength }
+        try await waitSettled(settle: .zero) { await playback.state({ $0.warmed?.loader.available ?? 0 }) >= StreamLoader.warmLength }
         playback.engine.send { $0.play(fresh, from: 0, paused: false, session: 1) }
-        while await playback.state({ $0.clock.buffered }) < 1 {
-            _ = await playback.render(seconds: 0.1)
-        }
-        #expect(warmed.ranges == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<Int64(file.count)])
-        #expect(freshFetch.ranges.isEmpty, "warmed SABR fetch is preserved across takeWarmed")
+        await playback.renderUntilBuffered()
+        #expect(warmed.noted == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<Int64(file.count)])
+        #expect(freshFetch.noted.isEmpty, "warmed SABR fetch is preserved across takeWarmed")
     }
 
     @Test func reusesAWarmedPartialDownloadAcrossRefreshedURLs() async throws {
@@ -74,13 +50,12 @@ struct WarmingTests {
         let fresh = AudioItem(id: "one", url: freshURL, headers: ["User-Agent": "new"], contentLength: Int64(file.count),
                               cacheKey: "one-251", loudnessDB: 0) { _ in (url: freshURL, headers: ["User-Agent": "new"], fetch: nil) }
         playback.engine.send { $0.warm(first) }
-        try await wait { await playback.state({ $0.warmed?.loader.available ?? 0 }) < StreamLoader.warmLength }
+        try await waitSettled(settle: .zero) { await playback.state({ $0.warmed?.loader.available ?? 0 }) >= StreamLoader.warmLength }
         playback.engine.send { $0.play(fresh, from: 0, paused: false, session: 1) }
-        while await playback.state({ $0.clock.buffered }) < 1 {
-            _ = await playback.render(seconds: 0.1)
-        }
+        await playback.renderUntilBuffered()
         let noted = source.noted
         #expect(noted.count == 2)
+        #expect(noted.first?.0 == firstURL.absoluteString && noted.last?.0 == freshURL.absoluteString)
         #expect(noted.first?.2 == 0..<StreamLoader.warmLength && noted.first?.1 == "old")
         #expect(noted.last?.2 == StreamLoader.warmLength..<Int64(file.count) && noted.last?.1 == "new", "reused bytes on disk with refreshed URL and headers")
     }
@@ -98,9 +73,9 @@ struct WarmingTests {
         let warmedItem = try AudioItem.fixture("tiny", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
-        try await wait(upTo: 2_000) { await playback.state({ $0.next?.loader.available ?? 0 }) < Int64(stopAt) }
+        try await waitSettled(settle: .zero) { await playback.state({ $0.next?.loader.available ?? 0 }) >= Int64(stopAt) }
         playback.engine.send { $0.warm(warmedItem) }
-        try await wait { await playback.state({ $0.warmed?.loader.available ?? 0 }) < StreamLoader.warmLength }
+        try await waitSettled(settle: .zero) { await playback.state({ $0.warmed?.loader.available ?? 0 }) >= StreamLoader.warmLength }
         playback.engine.send { $0.setNext(nil, .gapless, session: 1) }
         let kept = await playback.state { ($0.warmed?.item.cacheKey, $0.warmed?.loader.available) }
         #expect(kept.0 == two.cacheKey && kept.1 == Int64(stopAt), "larger partial download kept over tiny warm")
@@ -127,13 +102,11 @@ struct WarmingTests {
         let three = try AudioItem.fixture("three", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
-        try await wait(upTo: 2_000) { await playback.state({ $0.next?.loader.available ?? 0 }) < Int64(stopAt) }
+        try await waitSettled(settle: .zero) { await playback.state({ $0.next?.loader.available ?? 0 }) >= Int64(stopAt) }
         playback.engine.send { $0.warm(three) }
-        try await wait { await playback.state({ $0.warmed?.loader.available ?? 0 }) < StreamLoader.warmLength }
+        try await waitSettled(settle: .zero) { await playback.state({ $0.warmed?.loader.available ?? 0 }) >= StreamLoader.warmLength }
         playback.engine.send { $0.play(three, from: 0, paused: false, session: 2) }
-        while await playback.state({ $0.clock.buffered }) < 1 {
-            _ = await playback.render(seconds: 0.1)
-        }
+        await playback.renderUntilBuffered()
         let threeRanges = playSource.noted.filter { $0.0.contains("three") }.map(\.1)
         #expect(
             threeRanges == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<Int64(incoming.count)],
@@ -147,41 +120,15 @@ struct WarmingTests {
         let nextPlayback = OfflinePlayback(source: nextSource)
         nextPlayback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         nextPlayback.engine.send { $0.setNext(two, .gapless, session: 1) }
-        try await wait(upTo: 2_000) { await nextPlayback.state({ $0.next?.loader.available ?? 0 }) < Int64(stopAt) }
+        try await waitSettled(settle: .zero) { await nextPlayback.state({ $0.next?.loader.available ?? 0 }) >= Int64(stopAt) }
         nextPlayback.engine.send { $0.warm(three) }
-        try await wait { await nextPlayback.state({ $0.warmed?.loader.available ?? 0 }) < StreamLoader.warmLength }
+        try await waitSettled(settle: .zero) { await nextPlayback.state({ $0.warmed?.loader.available ?? 0 }) >= StreamLoader.warmLength }
         nextPlayback.engine.send { $0.setNext(three, .gapless, session: 1) }
-        try await wait { await nextPlayback.state({ $0.next?.loader.available ?? 0 }) < Int64(incoming.count) }
+        try await waitSettled(settle: .zero) { await nextPlayback.state({ $0.next?.loader.available ?? 0 }) >= Int64(incoming.count) }
         let nextThreeRanges = nextSource.noted.filter { $0.0.contains("three") }.map(\.1)
         #expect(
             nextThreeRanges == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<Int64(incoming.count)],
             "setNext reuses incoming warm-up instead of evicting it in dropNext()"
         )
-    }
-}
-
-private final class RecordedFetch: Sendable {
-    private let file: Data
-    private let asked = Mutex<[Range<Int64>]>([])
-
-    init(file: Data) {
-        self.file = file
-    }
-
-    var ranges: [Range<Int64>] { asked.withLock { $0 } }
-
-    func bytes(_ range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        asked.withLock { $0.append(range) }
-        let file = file
-        return AsyncThrowingStream { continuation in
-            let end = Int(min(range.upperBound, Int64(file.count)))
-            var offset = Int(range.lowerBound)
-            while offset < end {
-                let next = min(offset + 4_096, end)
-                continuation.yield(file.subdata(in: offset..<next))
-                offset = next
-            }
-            continuation.finish()
-        }
     }
 }

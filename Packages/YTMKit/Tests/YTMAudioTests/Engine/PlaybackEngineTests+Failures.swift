@@ -8,24 +8,10 @@ extension PlaybackEngineTests {
         let item = AudioItem(id: "gone", url: stale, headers: [:], contentLength: 100, cacheKey: "gone-\(UUID())", loudnessDB: 0) { _ in
             (url: stale, headers: [:], fetch: nil)
         }
-        let (stream, sink) = AsyncStream.makeStream(of: PlaybackEngine.Stamped.self)
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = AudioCache.Location(directory: directory, limit: 1 << 20)
-        let engine = PlaybackEngine(output: .offline(sampleRate: 48_000), source: MemoryByteSource(files: [:], refuseFrom: 0), cache: cache, events: sink)
-        engine.send { $0.play(item, from: 0, paused: false, session: 1) }
-        var events: [AudioEvent] = []
-        for await stamped in stream {
-            events.append(stamped.event)
-            if case .failed = stamped.event { break }
-        }
-        await withCheckedContinuation { continuation in
-            engine.send {
-                $0.shutDown()
-                continuation.resume()
-            }
-        }
-        #expect(events == [.buffering(true), .failed(id: "gone", failure: .refused)])
+        let playback = OfflinePlayback(source: MemoryByteSource(files: [:], refuseFrom: 0))
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        try await waitSettled(settle: .zero) { playback.events.count >= 2 }
+        #expect(playback.events.prefix(2) == [.buffering(true), .failed(id: "gone", failure: .refused)])
     }
 
     @Test(arguments: [false, true]) func saysAFailedItemPlayedTheCopyKept(unreadable: Bool) async throws {
@@ -76,10 +62,7 @@ extension PlaybackEngineTests {
             return engine.producing?.download
         })
         let failed = { playback.events.contains { if case .failed(_, _, false) = $0 { true } else { false } } }
-        for _ in 0..<1_000 {
-            guard !failed() else { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await waitSettled(settle: .zero) { failed() }
         #expect(failed())
         source.open()
         await download.value

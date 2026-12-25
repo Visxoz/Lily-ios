@@ -20,8 +20,8 @@ private func clickOnsets(in samples: [Float]) -> [Int] {
     }
 }
 
-/// Caches encoded files, decoded PCM and real Automix analyses for the shared stretched click pair so parallel
-/// blend tests do not repeat Opus encoding, full-track decoding or metering.
+/// Caches decoded PCM and real Automix analyses for the shared stretched click pair so parallel blend tests do not
+/// repeat full-track decoding or metering.
 private final class StretchedCache: Sendable {
     static let shared = StretchedCache()
 
@@ -30,7 +30,6 @@ private final class StretchedCache: Sendable {
     let twoClicks: [Float]
     let oneClickOnsets: [Int]
     let twoClickOnsets: [Int]
-    private let encoded = Mutex<[String: Data]?>(nil)
     private let analysesTask = Mutex<Task<(one: AutomixAnalyses, two: AutomixAnalyses), any Error>?>(nil)
     private let decodedOneTask = Mutex<Task<[Float], any Error>?>(nil)
     private let decodedTwoTask = Mutex<Task<[Float], any Error>?>(nil)
@@ -45,15 +44,7 @@ private final class StretchedCache: Sendable {
     }
 
     func files() throws -> [String: Data] {
-        try encoded.withLock { cached -> [String: Data] in
-            if let cached { return cached }
-            let built = [
-                "one": try Fixtures.opusWebM(oneClicks),
-                "two": try Fixtures.opusWebM(twoClicks),
-            ]
-            cached = built
-            return built
-        }
+        ["one": try Fixtures.opusWebM(oneClicks), "two": try Fixtures.opusWebM(twoClicks)]
     }
 
     private static func memo<T: Sendable>(
@@ -71,16 +62,7 @@ private final class StretchedCache: Sendable {
 
     func analyses() async throws -> (one: AutomixAnalyses, two: AutomixAnalyses) {
         try await Self.memo(analysesTask) {
-            let files = try self.files()
-            let playback = OfflinePlayback(files: files)
-            let one = try AudioItem.fixture("one", in: files)
-            let two = try AudioItem.fixture("two", in: files)
-            playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
-            playback.engine.send { $0.setNext(two, .automix, session: 1) }
-            for _ in 0..<300 {
-                guard await playback.state({ $0.plan == nil }) else { break }
-                _ = await playback.render(seconds: 0.1)
-            }
+            let playback = try await PlaybackEngineTests().plannedBlend(self.files()).playback
             let result = await playback.state { engine -> (one: AutomixAnalyses, two: AutomixAnalyses)? in
                 guard let oneAnalyses = engine.producing?.analyses, oneAnalyses.tail != nil,
                       let twoAnalyses = engine.next?.analyses, twoAnalyses.intro != nil
@@ -132,7 +114,7 @@ extension PlaybackEngineTests {
     typealias Blend = (playback: OfflinePlayback, output: [Float], start: Int, decks: Automix.Decks, length: Int)
 
     /// Plays one into two by Automix until the blend is planned, `tracker` seeding its beats: the output so far, and
-    /// the blend's start, decks and length
+    /// the blend's start, decks and length. `cachedAnalyses` are those of `stretched`, so only for its files.
     func plannedBlend(
         _ files: [String: Data],
         tracker: (any BeatTracking)? = nil,
@@ -140,20 +122,9 @@ extension PlaybackEngineTests {
         cachedAnalyses: Bool = false
     ) async throws -> Blend {
         let playback = OfflinePlayback(files: files)
-        var oneAnalyses: AutomixAnalyses?
-        var twoAnalyses: AutomixAnalyses?
-        if tracker == nil, cachedAnalyses {
-            let cachedFiles = try StretchedCache.shared.files()
-            let matchesOne = files["one"] == cachedFiles["one"]
-            let matchesTwo = files["two"] == cachedFiles["two"]
-            if matchesOne || matchesTwo {
-                let cached = try await StretchedCache.shared.analyses()
-                if matchesOne { oneAnalyses = cached.one }
-                if matchesTwo { twoAnalyses = cached.two }
-            }
-        }
-        let one = try Self.fixture("one", in: files, analyses: oneAnalyses)
-        let two = try Self.fixture("two", in: files, analyses: twoAnalyses)
+        let cached = try await cachedAnalyses ? StretchedCache.shared.analyses() : nil
+        let one = try Self.fixture("one", in: files, analyses: cached?.one)
+        let two = try Self.fixture("two", in: files, analyses: cached?.two)
         playback.engine.send { engine in
             engine.beatTracker = tracker
             engine.skipSilence = skipSilence
@@ -225,14 +196,8 @@ extension PlaybackEngineTests {
         let minBeat = blend.start + 2_400
         let maxBeat = blend.start + blend.length - 2_400
         let extract = { (onsets: [Int], deck: Stretch, origin: Int, scale: Double) -> [Int] in
-            var beats: [Int] = []
-            for onset in onsets {
-                let beat = blend.start + Int(deck.playedFrames(Double(onset - origin) * scale).rounded())
-                if beat >= minBeat && beat <= maxBeat {
-                    beats.append(beat)
-                }
-            }
-            return beats
+            onsets.map { blend.start + Int(deck.playedFrames(Double($0 - origin) * scale).rounded()) }
+                .filter { $0 >= minBeat && $0 <= maxBeat }
         }
         let (out, into) = (
             extract(outOnsets, blend.decks.outgoing, blend.start, 1),
@@ -245,15 +210,7 @@ extension PlaybackEngineTests {
             let near = (beat - 2_400)..<(beat + 2_400)
             let loudest = peak(output[near])
             let threshold = loudest / 2
-            var found: Int?
-            output.withUnsafeBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
-                for frame in near where abs(base[frame]) >= threshold {
-                    found = frame
-                    break
-                }
-            }
-            let onset = try #require(found)
+            let onset = try #require(near.first { abs(output[$0]) >= threshold })
             #expect(abs(onset - beat) <= tolerance, "within \(tolerance) frames at \(beat)")
         }
     }
@@ -472,20 +429,12 @@ extension PlaybackEngineTests {
 
     @Test func replansWhenNextSungArrivesBeforeBlendStart() async throws {
         let files = try stretched()
-        let plainOne = try AudioItem.fixture("one", in: files)
-        let plainTwo = try AudioItem.fixture("two", in: files)
         var oneAnalyses = AutomixAnalyses()
         oneAnalyses.tail = .init(end: Int64(60 * Fixtures.rate), analysis: analysed(clicks(120, from: 0.125, for: 30)))
         var twoAnalyses = AutomixAnalyses()
         twoAnalyses.intro = analysed(clicks(126, from: 0, for: 30))
-        let one = AudioItem(
-            id: plainOne.id, url: plainOne.url, headers: [:], contentLength: plainOne.contentLength, cacheKey: plainOne.cacheKey,
-            loudnessDB: 0, refresh: plainOne.refresh, analyses: oneAnalyses
-        )
-        let two = AudioItem(
-            id: plainTwo.id, url: plainTwo.url, headers: [:], contentLength: plainTwo.contentLength, cacheKey: plainTwo.cacheKey,
-            loudnessDB: 0, refresh: plainTwo.refresh, analyses: twoAnalyses
-        )
+        let one = try Self.fixture("one", in: files, analyses: oneAnalyses)
+        let two = try Self.fixture("two", in: files, analyses: twoAnalyses)
         let playback = OfflinePlayback(files: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }

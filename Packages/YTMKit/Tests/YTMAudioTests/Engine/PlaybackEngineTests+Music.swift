@@ -33,7 +33,10 @@ private final class MusicProbe: MusicReadingSource, BeatTracking {
     private let preparations = Mutex(0)
     var warmups: Int { preparations.withLock { $0 } }
 
-    func prepare() async { preparations.withLock { $0 += 1 } }
+    func prepare() async -> Bool {
+        preparations.withLock { $0 += 1 }
+        return true
+    }
 
     let processors = Mutex<[Bool]>([])
     private let firstBeatOnly: Bool
@@ -235,7 +238,7 @@ extension PlaybackEngineTests {
         }
         let audio = try #require(window)
         let late = await audio.meter()
-        #expect(late.energy(frames: audio.mono.count) != nil)
+        #expect(late.analysis(frames: audio.mono.count, seed: nil, voice: nil, tone: nil).hasEnergy)
         #expect(audio.rate == 44_100 && audio.mono.count == 44_100)
         let expected = Array(left.suffix(44_100))
         #expect(audio.detectionMix == expected)

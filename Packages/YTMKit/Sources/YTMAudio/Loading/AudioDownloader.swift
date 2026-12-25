@@ -19,17 +19,15 @@ public actor AudioDownloader {
     private var parts: [StreamLoader] = []
 
     /// `proxy` sets up the session at the first download, off the main actor.
-    public init(directory: URL, proxy: @escaping @Sendable (URLSessionConfiguration) -> Void) {
-        self.init(directory: directory, playCache: AudioCache.defaultDirectory, source: HTTPByteSource(proxy: proxy))
+    package init(
+        directory: URL, playCache: URL = AudioCache.defaultDirectory, proxy: @escaping @Sendable (URLSessionConfiguration) -> Void
+    ) {
+        self.init(directory: directory, playCache: playCache, source: HTTPByteSource(proxy: proxy))
     }
 
     /// Shares the player's session so playback and downloads reuse googlevideo connections
-    package init(directory: URL, playCache: URL = AudioCache.defaultDirectory, sharing player: AudioPlayer) {
-        self.init(directory: directory, playCache: playCache, source: player.source)
-    }
-
-    init(directory: URL, playCache: URL, proxy: @escaping @Sendable (URLSessionConfiguration) -> Void) {
-        self.init(directory: directory, playCache: playCache, source: HTTPByteSource(proxy: proxy))
+    package init(directory: URL, sharing player: AudioPlayer) {
+        self.init(directory: directory, source: player.source)
     }
 
     init(
@@ -72,7 +70,6 @@ public actor AudioDownloader {
 
     /// Throws `CancellationError` when cancelled and `AudioFailure` otherwise.
     public func download(_ item: AudioItem, progress: @Sendable (Double) -> Void) async throws {
-        if cache.hasComplete(cacheKey: item.cacheKey, contentLength: item.contentLength) { return }
         // A song played lately may already be whole in the play cache
         if !adoptPlayCache(cacheKey: item.cacheKey, contentLength: item.contentLength) {
             do {

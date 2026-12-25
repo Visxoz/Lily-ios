@@ -23,7 +23,7 @@ final class Track {
     /// Where its trailing silence is cut, nil plays to its last frame
     var stopAt: Int64?
     /// Automix's deck, read in place of the decoder's frames from the blend's start until drained
-    private(set) var deck: Stretch.Reader?
+    var deck: Stretch.Reader?
     /// Resamples decoded frames when sharing a player of another rate
     private var resampler: StereoResampler?
     /// A rate `matchRate` failed to open a converter for, so planning stops retrying it
@@ -315,11 +315,6 @@ final class Track {
             }
         }
         return .frames(resampler.available)
-    }
-
-    /// Plays on from here through `deck`
-    func startDeck(_ deck: Stretch.Reader) {
-        self.deck = deck
     }
 
     /// Carries on as it is from the deck's held frames, then the decoder, never seeking it, at speed 1 as a deck

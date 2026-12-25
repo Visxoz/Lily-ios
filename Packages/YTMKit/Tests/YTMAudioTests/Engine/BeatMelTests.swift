@@ -18,7 +18,7 @@ struct BeatMelTests {
         for k in 0..<4 { x[k * 11_025] += 0.8 }
         let found = try mel(x.map { Float($0) }, rate: 22_050)
         try #require(found.frames == 101)
-        // torchaudio's values, from build/models/scripts/melref.py
+        // torchaudio's values
         let want: [(frame: Int, values: [Float])] = [
             (0, [5.84059, 6.45973, 1.69928, 4.75994, 4.37785, 5.58529]),
             (1, [2.81598, 3.38614, 0.51029, 1.85877, 1.54367, 2.59516]),
@@ -52,12 +52,7 @@ struct BeatMelTests {
             for t in clicks { input[Int((t * rate).rounded())] = 1 }
             var output: [Float] = []
             let keep = { (run: UnsafePointer<Float>, count: Int) in output += UnsafeBufferPointer(start: run, count: count) }
-            input.withUnsafeMutableBufferPointer { input in
-                guard let base = input.baseAddress else { return }
-                for start in stride(from: 0, to: input.count, by: 1_001) {
-                    resampler.add(base + start, count: min(1_001, input.count - start), keep)
-                }
-            }
+            Fixtures.feed(input) { resampler.add($0, count: $1, keep) }
             resampler.finish(keep)
             try #require(output.count > 22_050 * 9 / 10, "\(rate) Hz: \(output.count) out")
             for t in clicks {
@@ -86,12 +81,7 @@ struct BeatMelTests {
         input[12_000] = 1
         var output: [Float] = []
         let keep = { (run: UnsafePointer<Float>, count: Int) in output += UnsafeBufferPointer(start: run, count: count) }
-        input.withUnsafeMutableBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return }
-            for start in stride(from: 0, to: buffer.count, by: 8_192) {
-                resampler.add(base + start, count: min(8_192, buffer.count - start), keep)
-            }
-        }
+        Fixtures.feed(input, piece: 8_192) { resampler.add($0, count: $1, keep) }
         resampler.finish(keep)
         let expected = Int((Double(input.count) * 22_050 / rate).rounded())
         #expect(abs(output.count - expected) <= 64, "got \(output.count) frames, expected \(expected)")

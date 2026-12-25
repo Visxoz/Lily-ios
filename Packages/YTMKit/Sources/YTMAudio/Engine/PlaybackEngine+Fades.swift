@@ -22,9 +22,8 @@ extension PlaybackEngine {
         guard beatPreparationPending, !automixInBackground, beatPrepareTask == nil, let tracker = beatTracker, modelWorkAllowed() else { return }
         beatPrepareTask = Task(priority: .utility) { [weak self] in
             guard !Task.isCancelled else { return }
-            await tracker.prepare()
+            let ready = await tracker.prepare()
             guard !Task.isCancelled else { return }
-            let ready = await tracker.isPrepared
             await self?.beatModelPrepared(ready)
         }
     }

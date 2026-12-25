@@ -17,18 +17,18 @@ struct SingingReaderTests {
     @Test func onlyChecksUncertainVocalsAndIgnoresAnIsolatedSpike() throws {
         var scores = [Float](repeating: 0, count: 250)
         scores[124] = 1
-        let quiet = try VocalActivity(events: scores, seconds: 10)
+        let quiet = VocalActivity(events: scores, seconds: 10)
         #expect(!quiet.needsVocals)
         #expect(try quiet.cues(vocals: nil).vocals(rate: 1, frames: 10).isEmpty)
         scores.replaceSubrange(100..<150, with: repeatElement(0.6, count: 50))
-        let clear = try VocalActivity(events: scores, seconds: 10)
+        let clear = VocalActivity(events: scores, seconds: 10)
         #expect(!clear.needsVocals)
         let spans = try clear.cues(vocals: nil).vocals(rate: 1, frames: 10)
         #expect(spans == [3.9..<6.1])
     }
 
     @Test func checksWeakVocalsAndKeepsTheFirstPassIfTheSecondFails() throws {
-        let weak = try VocalActivity(events: [Float](repeating: 0.1, count: 250), seconds: 10)
+        let weak = VocalActivity(events: [Float](repeating: 0.1, count: 250), seconds: 10)
         #expect(weak.needsVocals)
         // Zero-padding past the 10 s clip shouldn't eat into the singing in the last 400 ms.
         let kind = VocalSpectrum.Kind.vocals
@@ -40,7 +40,7 @@ struct SingingReaderTests {
 
         let agreement = [Float](repeating: 0.4, count: VocalSpectrum.Kind.vocals.outputCount)
 
-        let uncertain = try VocalActivity(events: [Float](repeating: 0.18, count: 850), seconds: 34)
+        let uncertain = VocalActivity(events: [Float](repeating: 0.18, count: 850), seconds: 34)
         #expect(try uncertain.cues(vocals: nil).detail == .provisional)
         #expect(try uncertain.cues(vocals: agreement).detail == .singing)
         #expect(try uncertain.cues(vocals: nil).vocals(rate: 1, frames: 34) == [0..<34])
@@ -66,14 +66,11 @@ struct SingingReaderTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
-    @Test func treatsNonFiniteSamplesAsNotQuietAcrossOverloads() {
-        #expect(VocalAudio.isQuiet([Float](repeating: 0, count: 64)))
-        #expect(VocalAudio.isQuiet(AnySequence([Float](repeating: 0, count: 64))))
+    @Test func treatsNonFiniteSamplesAsNotQuiet() {
+        #expect([Float](repeating: 0, count: 64).withUnsafeBufferPointer(VocalAudio.isQuiet))
         for sample: Float in [.nan, .infinity, -.infinity] {
             let samples: [Float] = [0, sample, 0]
-            #expect(!VocalAudio.isQuiet(samples))
             #expect(!samples.withUnsafeBufferPointer(VocalAudio.isQuiet))
-            #expect(!VocalAudio.isQuiet(AnySequence(samples)))
         }
     }
 }

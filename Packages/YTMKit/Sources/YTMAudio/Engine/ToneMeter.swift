@@ -22,49 +22,22 @@ extension Automix {
 
         typealias Key = (tonic: Int, minor: Bool, confident: Bool, cents: Float)
 
-        /// The best of the 24 keys by correlation with the profiles, with the tuning, nil for a malformed chroma
-        var key: Key? {
-            guard chroma.count == 12 else { return nil }
+        /// The best of the 24 keys by correlation with the profiles, with the tuning
+        var key: Key {
             // Correlation ignores how flat the chroma is, so noise would still find a key
-            var sum: Float = 0
-            for c in chroma { sum += c }
-            let mean = sum / 12
-            return withUnsafeTemporaryAllocation(of: Float.self, capacity: 36) { buf in
-                guard let x = buf.baseAddress else { return nil }
-                let r = x + 12
-                var sumSq: Float = 0
-                for i in 0..<12 {
-                    let d = chroma[i] - mean
-                    x[i] = d
-                    sumSq += d * d
-                }
-                let spread = (sumSq / 12).squareRoot()
-                let length = sumSq.squareRoot()
-                if length > 0 {
-                    let inv = 1 / length
-                    for i in 0..<12 { x[i] *= inv }
-                }
-                var found = 0
-                var bestScore: Float = -.infinity
-                for index in 0..<24 {
-                    let (shape, tonic) = (Self.shapes[index / 12], index % 12)
-                    var dot: Float = 0
-                    for i in 0..<12 {
-                        let k = i >= tonic ? i - tonic : i - tonic + 12
-                        dot += x[i] * shape[k]
-                    }
-                    r[index] = dot
-                    if dot > bestScore { (found, bestScore) = (index, dot) }
-                }
-                let wheel = Self.camelot(found % 12, minor: found >= 12)
-                // A relative major or minor shares the notes, so it says nothing against the key
-                var second: Float = -.infinity
-                for index in 0..<24 where Self.camelot(index % 12, minor: index >= 12) != wheel {
-                    if r[index] > second { second = r[index] }
-                }
-                let confident = bestScore >= Self.minCorrelation && bestScore - second >= Self.margin && spread > Self.flatness * mean
-                return (found % 12, found >= 12, confident, cents)
+            let mean = chroma.reduce(0, +) / 12
+            let spread = (chroma.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / 12).squareRoot()
+            let x = Self.unit(chroma)
+            let r = (0..<24).map { index in
+                let (shape, tonic) = (Self.shapes[index / 12], index % 12)
+                return (0..<12).reduce(Float(0)) { $0 + x[$1] * shape[($1 - tonic + 12) % 12] }
             }
+            let found = r.indices.max { r[$0] < r[$1] } ?? 0
+            let wheel = Self.camelot(found % 12, minor: found >= 12)
+            // A relative major or minor shares the notes, so it says nothing against the key
+            let second = r.indices.lazy.filter { Self.camelot($0 % 12, minor: $0 >= 12) != wheel }.map { r[$0] }.max() ?? -.infinity
+            let confident = r[found] >= Self.minCorrelation && r[found] - second >= Self.margin && spread > Self.flatness * mean
+            return (found % 12, found >= 12, confident, cents)
         }
 
         /// Its number on the Camelot wheel, each fifth one step round, a minor key numbered as its relative major
@@ -96,8 +69,6 @@ extension Automix {
     static func harmony(out: Tone.Key?, next: Tone.Key?) -> Harmony {
         guard let out, let next, out.confident, next.confident else { return .unknown }
         let shift = (Double(out.cents) - Double(next.cents)) / 100
-        // A kept tuning out of range, or not a number, would trap the conversion below
-        guard abs(shift) < 100 else { return .unknown }
         let semitones = shift.rounded()
         guard abs(shift - semitones) * 100 <= maxDetune else { return .detuned }
         let steps = abs(Tone.camelot(out.tonic + Int(semitones), minor: out.minor) - Tone.camelot(next.tonic, minor: next.minor))
@@ -219,7 +190,6 @@ final class ToneMeter {
             (x, y) = (x + folded * trig.cos, y + folded * trig.sin)
         }
         let turn = atan2(y, x) / (2 * Float.pi)
-        guard turn.isFinite else { return nil }
         let shift = turn >= 0.5 ? turn - 1 : turn
         var chroma = [Float](repeating: 0, count: 12)
         // Each cent's fractional offset repeats across all 12 octaves, so trig runs 100 times instead of 1,200
@@ -234,7 +204,6 @@ final class ToneMeter {
             }
         }
         let strongest = chroma.max() ?? 0
-        guard strongest.isFinite else { return nil }
         return Automix.Tone(chroma: strongest > 0 ? chroma.map { $0 / strongest } : chroma, cents: shift * 100)
     }
 

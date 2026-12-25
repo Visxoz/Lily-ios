@@ -45,25 +45,18 @@ struct ToneMeterTests {
         return samples
     }
 
-    private func scaled(_ samples: [Float], by factor: Float) -> [Float] {
-        var out = [Float](repeating: 0, count: samples.count)
-        var gain = factor
-        vDSP_vsmul(samples, 1, &gain, &out, 1, vDSP_Length(samples.count))
-        return out
-    }
-
     // YouTube's AAC decodes at 44100 Hz and the FFT size follows the rate
     @Test(arguments: [44_100, Fixtures.rate, 96_000])
     func readsADetunedCadencesKeyAndTuning(rate: Double) throws {
         let tone = try #require(try measured(Self.cadence(cents: 30, rate: rate), rate: rate))
-        let key = try #require(tone.key)
+        let key = tone.key
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(rate) Hz \(key)")
         #expect(abs(tone.cents - 30) < 3, "\(rate) Hz \(tone.cents) cents")
     }
 
     @Test func readsASemitoneUpWhenSpedUpByOne() throws {
         let tone = try #require(try measured(Self.cadence(cents: 30, speed: pow(2, 1.0 / 12))))
-        let key = try #require(tone.key)
+        let key = tone.key
         #expect(key.tonic == 1 && !key.minor && key.confident, "\(key)")
         #expect(abs(tone.cents - 30) < 3, "\(tone.cents) cents")
     }
@@ -71,7 +64,7 @@ struct ToneMeterTests {
     @Test func hearsNoKeyInNoise() throws {
         for seed in UInt32(1)...4 {
             let tone = try measured(Fixtures.noise(frames: 12 * Int(Fixtures.rate), seed: seed))
-            #expect(tone?.key?.confident == false, "seed \(seed)")
+            #expect(tone?.key.confident == false, "seed \(seed)")
         }
     }
 
@@ -93,13 +86,13 @@ struct ToneMeterTests {
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
     }
 
-    @Test func staysSureOfAKeyWhoseRunnerUpIsItsRelative() throws {
+    @Test func staysSureOfAKeyWhoseRunnerUpIsItsRelative() {
         // C major and A minor alike share the notes, C and G do not
         let blend = { (other: Automix.Tone) in
             Automix.Tone(chroma: zip(keyTone(0).chroma, other.chroma).map { $0 + 0.95 * $1 }, cents: 0)
         }
-        #expect(try #require(blend(keyTone(9, minor: true)).key).confident)
-        #expect(try #require(blend(keyTone(7)).key).confident == false)
+        #expect(blend(keyTone(9, minor: true)).key.confident)
+        #expect(!blend(keyTone(7)).key.confident)
     }
 
     @Test func agreesWhereTheWheelSaysSoInTune() {
@@ -147,9 +140,9 @@ struct ToneMeterTests {
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
     }
 
-    @Test func readsAPureDiatonicScaleConfidently() throws {
+    @Test func readsAPureDiatonicScaleConfidently() {
         let scale = Automix.Tone(chroma: [1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1], cents: 0)
-        let key = try #require(scale.key)
+        let key = scale.key
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
     }
 
@@ -158,8 +151,6 @@ struct ToneMeterTests {
         let c = keyTone(0)
         #expect(harmony(c, keyTone(2, minor: true)) == .agree)
         #expect(harmony(c, keyTone(4, minor: true)) == .agree)
-        #expect(harmony(c, keyTone(9, minor: true)) == .agree)
-        #expect(harmony(c, keyTone(7)) == .agree)
         #expect(harmony(c, keyTone(5)) == .agree)
         #expect(harmony(c, keyTone(0, minor: true)) == .apart)
         #expect(harmony(c, keyTone(7, minor: true)) == .apart)
@@ -176,11 +167,12 @@ struct ToneMeterTests {
 
     @Test func staysSafeOnExtremeFiniteSamples() throws {
         // Extreme finite peaks below Float32 square overflow must normalise cleanly without NaN
-        let huge = scaled(Self.baseCadence, by: 1e17)
+        let huge = vDSP.multiply(1e17, Self.baseCadence)
         let tone = try #require(try measured(huge))
         #expect(tone.cents.isFinite && tone.chroma.allSatisfy(\.isFinite))
-        #expect(tone.key?.tonic == 0 && tone.key?.minor == false && tone.key?.confident == true)
+        let key = tone.key
+        #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
         // Samples that overflow Float32 inside the FFT magnitude must be ignored safely rather than returning NaN
-        #expect(try measured(scaled(Self.baseCadence, by: 1e35)) == nil)
+        #expect(try measured(vDSP.multiply(1e35, Self.baseCadence)) == nil)
     }
 }

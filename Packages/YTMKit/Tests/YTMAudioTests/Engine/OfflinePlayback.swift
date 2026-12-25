@@ -7,7 +7,6 @@ private final class EventLog: Sendable {
     private struct State {
         var events: [AudioEvent] = []
         var flushes: [CheckedContinuation<Void, Never>] = []
-        var finished = false
     }
 
     private let state = Mutex(State())
@@ -25,24 +24,12 @@ private final class EventLog: Sendable {
         waiter?.resume()
     }
 
-    func close() {
-        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
-            state.finished = true
-            defer { state.flushes.removeAll() }
-            return state.flushes
-        }
-        for waiter in waiters { waiter.resume() }
-    }
-
     func enqueueFlush(_ yieldFence: () -> Void) async {
         await withCheckedContinuation { continuation in
-            let alreadyFinished = state.withLock { state -> Bool in
-                if state.finished { return true }
-                state.flushes.append(continuation)
+            state.withLock {
+                $0.flushes.append(continuation)
                 yieldFence()
-                return false
             }
-            if alreadyFinished { continuation.resume() }
         }
     }
 }
@@ -80,7 +67,6 @@ final class OfflinePlayback: Sendable {
                     received.append(stamped.event)
                 }
             }
-            received.close()
         }
     }
 
@@ -141,6 +127,12 @@ final class OfflinePlayback: Sendable {
         }
     }
 
+    /// Whether the output stops, as its timers have it, before the wait runs out
+    func outputStops() async throws -> Bool {
+        try await waitSettled(settle: .zero) { await state { !$0.graph.engine.isRunning } }
+        return await state { !$0.graph.engine.isRunning }
+    }
+
     /// The left channel of `seconds` rendered.
     func render(seconds: Double) async -> [Float] {
         await render(seconds: seconds, stereo: false).left
@@ -157,6 +149,13 @@ final class OfflinePlayback: Sendable {
     /// Both channels of `seconds` rendered, each piece once the engine has sound ahead of it.
     func renderBoth(seconds: Double) async -> (left: [Float], right: [Float]) {
         await render(seconds: seconds, stereo: true)
+    }
+
+    /// Renders until the whole item is in
+    func renderUntilBuffered() async {
+        while await state({ $0.clock.buffered }) < 1 {
+            _ = await render(seconds: 0.1)
+        }
     }
 
     private func render(seconds: Double, stereo: Bool) async -> (left: [Float], right: [Float]) {

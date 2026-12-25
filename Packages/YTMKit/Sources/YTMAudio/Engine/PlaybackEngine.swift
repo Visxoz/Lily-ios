@@ -20,12 +20,8 @@ actor PlaybackEngine {
 
     static let bufferSeconds = 1.0
     static let aheadSeconds = 4.0
-    /// Slack past the pause fade and the device's buffers before the output stops.
-    static let pauseRamp = DispatchTimeInterval.milliseconds(50)
     /// After this long with nothing playing, the output stops so the device can sleep.
     static let idleAfter = DispatchTimeInterval.seconds(30)
-    /// Shorter idle wait for a pre-started output so a failed resolve doesn't hold hardware awake
-    static let prepareIdleAfter = DispatchTimeInterval.seconds(10)
     /// The fade-in after a start, seek or stall: about one device callback.
     static let fadeInSeconds = 0.01
 
@@ -127,9 +123,11 @@ actor PlaybackEngine {
     var buffering = false
     /// Bumped by every pause and resume, so a stale delayed stop does nothing.
     var pauseToken = 0
-    var pauseRamp = PlaybackEngine.pauseRamp
+    /// Slack past the pause fade and the device's buffers before the output stops.
+    var pauseRamp = DispatchTimeInterval.milliseconds(50)
     private var idleStop: (any DispatchSourceTimer)?
-    var prepareIdleAfter = PlaybackEngine.prepareIdleAfter
+    /// Shorter idle wait for a pre-started output so a failed resolve doesn't hold hardware awake
+    var prepareIdleAfter = DispatchTimeInterval.seconds(10)
     /// Safety-net sleep after `.finished` if the caller never follows up with `play()` or `stop()`
     var finishGrace = PlaybackEngine.idleAfter
 
@@ -376,18 +374,6 @@ actor PlaybackEngine {
         }
     }
 
-    func setLevel(_ level: Float) {
-        graph.setLevel(level)
-    }
-
-    func setEqualiser(enabled: Bool, gains: [Float]) {
-        graph.setEqualiser(enabled: enabled, gains: gains)
-    }
-
-    func setStereo(crossfeed: Float, widen: Bool, mono: Bool, balance: Float) {
-        graph.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance)
-    }
-
     /// Between two speeds other than 1x the change is live; to or from 1x the output is reconnected, so the sound
     /// carries on from where it was, as after a device change. Paused, `resume` does that.
     func setSpeed(_ speed: Double) {
@@ -398,11 +384,6 @@ actor PlaybackEngine {
     /// Live between presets, on or off rewires as a speed to or from 1x does
     func setReverb(_ preset: AVAudioUnitReverbPreset?) {
         if graph.setReverb(preset) { carryOnRewired() }
-    }
-
-    /// Always live, as it never rewires
-    func setReverbMix(_ mix: Float) {
-        graph.setReverbMix(mix)
     }
 
     private func carryOnRewired() {
@@ -436,7 +417,7 @@ actor PlaybackEngine {
     }
 
     @concurrent
-    nonisolated func cachedRecords(prefix: String) async -> [Data] {
+    func cachedRecords(prefix: String) async -> [Data] {
         if let records = cacheIndex.records(prefix: prefix) {
             return records
         }
@@ -542,21 +523,10 @@ actor PlaybackEngine {
                 if engine.heard == nil { engine.releaseIdleModels() }
             }
         }
-        let wait = delay ?? Self.idleAfter
-        let leeway: DispatchTimeInterval = Self.seconds(of: wait) >= 5 ? .seconds(1) : .milliseconds(20)
-        timer.schedule(deadline: .now() + wait, leeway: leeway)
+        let now = DispatchTime.now()
+        let deadline = now + (delay ?? Self.idleAfter)
+        timer.schedule(deadline: deadline, leeway: deadline >= now + .seconds(5) ? .seconds(1) : .milliseconds(20))
         timer.activate()
-    }
-
-    private static func seconds(of interval: DispatchTimeInterval) -> Double {
-        switch interval {
-        case .seconds(let n): Double(n)
-        case .milliseconds(let n): Double(n) / 1_000
-        case .microseconds(let n): Double(n) / 1_000_000
-        case .nanoseconds(let n): Double(n) / 1_000_000_000
-        case .never: .infinity
-        @unknown default: 0
-        }
     }
 
     private func releaseIdleModels() {

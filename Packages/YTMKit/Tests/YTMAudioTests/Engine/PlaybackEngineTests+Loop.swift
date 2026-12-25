@@ -12,9 +12,9 @@ extension PlaybackEngineTests {
     }
 
     /// The item decoded from `frame`, as a seek there gives it, at `gain`
-    private func decoded(_ file: Data, from frame: Int, gain: Float = Self.gain) throws -> [Float] {
+    private func decoded(_ file: Data, from frame: Int) throws -> [Float] {
         let samples = try DecodableFile(file).decode(from: Int64(frame))
-        return Fixtures.wave(samples.count) { samples[$0] * gain }
+        return Fixtures.wave(samples.count) { samples[$0] * Self.gain }
     }
 
     /// From `at`, laps of `lap`'s first `length` frames, each fading out what ran on before it, `before` for the
@@ -68,10 +68,7 @@ extension PlaybackEngineTests {
 
     @Test(arguments: [Transition.gapless, .crossfade(1, .equalPower)])
     func aLoopHoldsOffTheNext(_ transition: Transition) async throws {
-        let files = ["one": try Fixtures.opusWebM(Fixtures.signal(frames: 144_000)), "two": try Fixtures.opusWebM(Fixtures.signal(frames: 48_000))]
-        let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", in: files)
-        let two = try AudioItem.fixture("two", in: files)
+        let (playback, files, one, two) = try OfflinePlayback.pair(Fixtures.signal(frames: 144_000), Fixtures.signal(frames: 48_000))
         // Ending with the song, where it would otherwise move on
         playback.engine.send { engine in
             engine.play(one, from: 0, paused: false, session: 1)
@@ -160,20 +157,12 @@ extension PlaybackEngineTests {
             engine.setLoop(1...4, session: 1)
         }
         _ = await playback.render(seconds: 6)
-        // Wait for the async event relay to drain the `.failed` event once offline rendering finishes.
-        let failed = { playback.events.contains { if case .failed(id: "one", _, _) = $0 { true } else { false } } }
-        for _ in 0..<500 {
-            guard !failed() else { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(failed(), "\(playback.events)")
+        let failed = playback.events.contains { if case .failed(id: "one", _, _) = $0 { true } else { false } }
+        #expect(failed, "\(playback.events)")
     }
 
     @Test func aSkipToAnotherItemDropsTheLoop() async throws {
-        let files = ["one": try Fixtures.opusWebM(Fixtures.signal(frames: 240_000)), "two": try Fixtures.opusWebM(Fixtures.signal(frames: 240_000))]
-        let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", in: files)
-        let two = try AudioItem.fixture("two", in: files)
+        let (playback, _, one, two) = try OfflinePlayback.pair(Fixtures.signal(frames: 240_000), Fixtures.signal(frames: 240_000))
         playback.engine.send { engine in
             engine.play(one, from: 0, paused: false, session: 1)
             engine.setLoop(1...3, session: 1)

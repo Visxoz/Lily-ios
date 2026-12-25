@@ -1,8 +1,6 @@
-import Foundation
 import Testing
 @testable import YTMAudio
 
-/// Shared 20 s clicks-over-bass fixture reused by both tempo and chunked-metering tests
 private let clicksOverBass = mixed([clicks(124, from: 0.13, for: 20), bass(55, 20, 0.3)])
 private let clicksOverBassWhole = analysed(clicksOverBass)
 
@@ -81,9 +79,7 @@ extension AutomixTests {
         let cases: [(Double, Range<Double>)] = [(12, 7..<12), (20, 0..<10)]
         for (length, kicking) in cases {
             let count = Int(length * Fixtures.rate) * 2
-            let kickSlice = count == fullKicks.count ? fullKicks : Array(fullKicks.prefix(count))
-            let bedSlice = count == fullBed.count ? fullBed : Array(fullBed.prefix(count))
-            let samples = mixed([gated(kickSlice, kicking), bedSlice])
+            let samples = mixed([gated(Array(fullKicks.prefix(count)), kicking), fullBed])
             let beats = try #require(analysed(samples).beats)
             #expect(abs(tempo(beats) - 124) < 0.25, "\(beats)")
             // On the kicks, where they play
@@ -192,9 +188,7 @@ extension AutomixTests {
         let rate = Fixtures.rate
         let signal = Fixtures.signal(frames: 48_000)
         var whole = Automix.Meter(rate: rate, frames: signal.count)
-        signal.withUnsafeBufferPointer { buffer in
-            if let base = buffer.baseAddress { whole.add(mono: base, count: buffer.count) }
-        }
+        Fixtures.feed(signal, piece: signal.count) { whole.add(mono: $0, count: $1) }
         var chunked = Automix.Meter(rate: rate, frames: signal.count)
         let sizes = [17, 53, 120, 257, 1_024, 5_000, 31, 4_096, 89]
         var cursor = 0
@@ -211,6 +205,5 @@ extension AutomixTests {
         let a = whole.analysis(frames: signal.count, seed: nil, voice: nil, tone: nil)
         let b = chunked.analysis(frames: signal.count, seed: nil, voice: nil, tone: nil)
         #expect(a == b, "chunked and single-shot metering must match identically")
-        #expect(whole.energy(frames: signal.count)?.cells == chunked.energy(frames: signal.count)?.cells)
     }
 }

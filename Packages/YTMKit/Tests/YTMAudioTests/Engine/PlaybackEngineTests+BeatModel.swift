@@ -3,11 +3,6 @@ import Synchronization
 import Testing
 @testable import YTMAudio
 
-/// The analyses an item hands on to keep
-private final class Saves: Sendable {
-    let kept = Mutex<[AutomixAnalyses]>([])
-}
-
 /// A beat model that never answers, as one still loading
 private final class Silent: BeatTracking {
     func seed(_ mel: [Float], cpuOnly: @Sendable () -> Bool) async throws -> Automix.Seed? {
@@ -25,58 +20,20 @@ private final class Beatless: BeatTracking {
 /// the onsets', or no steady beat unless `hears`
 private final class Late: BeatTracking {
     static let shift = 0.1
-    private struct Gate {
-        var released = false
-        var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
-    }
-    private let gate = Mutex(Gate())
+    private let released = AsyncStream<Never>.makeStream()
     let hears: Bool
 
     init(hears: Bool = true) {
         self.hears = hears
     }
 
-    /// Wakes every waiting beat request immediately rather than polling a flag.
     func release() {
-        let waiters = gate.withLock { state -> [CheckedContinuation<Void, any Error>] in
-            state.released = true
-            let pending = Array(state.waiters.values)
-            state.waiters.removeAll()
-            return pending
-        }
-        for waiter in waiters {
-            waiter.resume()
-        }
-    }
-
-    private func waitForRelease() async throws {
-        let id = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                enum Action { case resume, cancel, wait }
-                let action = gate.withLock { state -> Action in
-                    if state.released { return .resume }
-                    if Task.isCancelled { return .cancel }
-                    state.waiters[id] = continuation
-                    return .wait
-                }
-                switch action {
-                case .resume:
-                    continuation.resume()
-                case .cancel:
-                    continuation.resume(throwing: CancellationError())
-                case .wait:
-                    break
-                }
-            }
-        } onCancel: {
-            let waiter = gate.withLock { $0.waiters.removeValue(forKey: id) }
-            waiter?.resume(throwing: CancellationError())
-        }
+        released.continuation.finish()
     }
 
     func seed(_ mel: [Float], cpuOnly: @Sendable () -> Bool) async throws -> Automix.Seed? {
-        try await waitForRelease()
+        for await _ in released.stream {}
+        try Task.checkCancellation()
         guard hears else { return nil }
         // Each frame's loudness over the window's mean, so the clicks peak
         let bands = BeatMel.bands
@@ -178,11 +135,8 @@ extension PlaybackEngineTests {
 
     @Test func keepsAnEmptyWindowOutOfEverySave() async throws {
         let files = ["one": try Fixtures.opusWebM(clicks(120, seconds: 2))]
-        let (plain, saves) = (try AudioItem.fixture("one", in: files), Saves())
-        let item = AudioItem(
-            id: plain.id, url: plain.url, headers: [:], contentLength: plain.contentLength, cacheKey: plain.cacheKey, loudnessDB: 0,
-            refresh: plain.refresh, analysed: { analyses in saves.kept.withLock { $0.append(analyses) } }
-        )
+        let saves = Mutex<[AutomixAnalyses]>([])
+        let item = try Self.fixture("one", in: files, analyses: nil) { analyses in saves.withLock { $0.append(analyses) } }
         let playback = OfflinePlayback(files: files)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.1)
@@ -196,12 +150,13 @@ extension PlaybackEngineTests {
             track.answered(.intro, seed: nil, modelled: false)
             return track.analyses.tail != nil
         }
-        let saved = saves.kept.withLock { $0 }
+        let saved = saves.withLock { $0 }
         #expect(kept, "kept for this play alone")
         #expect(saved.count == 1 && saved.first?.intro != nil && saved.first?.tail == nil, "left out of the intro's save, \(saved)")
     }
 
-    @Test func leavesACancelledTracksAskUnanswered() async throws {
+    /// Plays one into two until the tail is asked of a model that never answers
+    private func askedOfTheTail() async throws -> OfflinePlayback {
         let files = try stretched()
         let playback = OfflinePlayback(files: files)
         let one = try AudioItem.fixture("one", in: files)
@@ -213,6 +168,11 @@ extension PlaybackEngineTests {
             guard await playback.state({ $0.producing?.beatTasks.isEmpty != false }) else { break }
             _ = await playback.render(seconds: 0.1)
         }
+        return playback
+    }
+
+    @Test func leavesACancelledTracksAskUnanswered() async throws {
+        let playback = try await askedOfTheTail()
         let asks = await playback.state { engine in
             let tasks = engine.producing?.beatTasks ?? []
             engine.producing?.cancel()
@@ -225,17 +185,7 @@ extension PlaybackEngineTests {
     }
 
     @Test func dropsAnAnswerFromBeforeTheBeatsWereReset() async throws {
-        let files = try stretched()
-        let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", in: files)
-        let two = try AudioItem.fixture("two", in: files)
-        playback.engine.send { $0.beatTracker = Silent() }
-        playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
-        playback.engine.send { $0.setNext(two, .automix, session: 1) }
-        for _ in 0..<300 {
-            guard await playback.state({ $0.producing?.beatTasks.isEmpty != false }) else { break }
-            _ = await playback.render(seconds: 0.1)
-        }
+        let playback = try await askedOfTheTail()
         let asks = await playback.state { engine -> [Task<Void, Never>] in
             guard let track = engine.producing, let rate = track.sampleRate else { return [] }
             let tasks = track.beatTasks
@@ -252,13 +202,9 @@ extension PlaybackEngineTests {
 
     @Test func refreshesUnmodelledAnalysesWhenBeatModelArrivesBeforePlanning() async throws {
         let files = try stretched()
-        let plain = try AudioItem.fixture("one", in: files)
         var cached = AutomixAnalyses()
         cached.tail = .init(end: Int64(60 * Fixtures.rate), analysis: analysed(clicks(120, from: 0.125, for: 30)))
-        let one = AudioItem(
-            id: plain.id, url: plain.url, headers: [:], contentLength: plain.contentLength, cacheKey: plain.cacheKey,
-            loudnessDB: 0, refresh: plain.refresh, analyses: cached
-        )
+        let one = try Self.fixture("one", in: files, analyses: cached)
         let playback = OfflinePlayback(files: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.1)

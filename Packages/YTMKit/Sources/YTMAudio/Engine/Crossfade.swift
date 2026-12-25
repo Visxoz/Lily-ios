@@ -42,24 +42,23 @@ enum Crossfade {
         abs(channels.left[frame]) < silence && abs(channels.right[frame]) < silence
     }
 
+    private static func isSilent(_ channels: Channels, from start: Int, count: Int) -> Bool {
+        var peak: Float = 0
+        vDSP_maxmgv(channels.left + start, 1, &peak, vDSP_Length(count))
+        guard peak < silence else { return false }
+        vDSP_maxmgv(channels.right + start, 1, &peak, vDSP_Length(count))
+        return peak < silence
+    }
+
     static func leadingSilence(_ channels: Channels, count: Int) -> Int {
-        guard count > 0 else { return 0 }
         let chunk = 512
         var offset = 0
         while offset < count {
             let run = min(chunk, count - offset)
-            var peakL: Float = 0
-            vDSP_maxmgv(channels.left + offset, 1, &peakL, vDSP_Length(run))
-            if peakL < silence {
-                var peakR: Float = 0
-                vDSP_maxmgv(channels.right + offset, 1, &peakR, vDSP_Length(run))
-                if peakR < silence {
-                    offset += run
-                    continue
+            if !isSilent(channels, from: offset, count: run) {
+                for frame in offset..<(offset + run) where !isSilent(channels, at: frame) {
+                    return frame
                 }
-            }
-            for frame in offset..<(offset + run) where !isSilent(channels, at: frame) {
-                return frame
             }
             offset += run
         }
@@ -68,24 +67,14 @@ enum Crossfade {
 
     /// The frame after the last that is not silent, or 0
     static func soundEnd(_ channels: Channels, count: Int) -> Int {
-        guard count > 0 else { return 0 }
         let chunk = 512
         var end = count
         while end > 0 {
             let start = max(end - chunk, 0)
-            let run = end - start
-            var peakL: Float = 0
-            vDSP_maxmgv(channels.left + start, 1, &peakL, vDSP_Length(run))
-            if peakL < silence {
-                var peakR: Float = 0
-                vDSP_maxmgv(channels.right + start, 1, &peakR, vDSP_Length(run))
-                if peakR < silence {
-                    end = start
-                    continue
+            if !isSilent(channels, from: start, count: end - start) {
+                for frame in stride(from: end - 1, through: start, by: -1) where !isSilent(channels, at: frame) {
+                    return frame + 1
                 }
-            }
-            for frame in stride(from: end - 1, through: start, by: -1) where !isSilent(channels, at: frame) {
-                return frame + 1
             }
             end = start
         }
@@ -111,21 +100,10 @@ enum Crossfade {
 
     /// `offset` is both the frame of `out` and the frame of the ramp
     static func copy(_ channels: Channels, gain: Ramp, count: Int, into out: UnsafePointer<UnsafeMutablePointer<Float>>, at offset: Int) {
-        guard count > 0 else { return }
         let dstL = out[0] + offset
         let dstR = out[1] + offset
-        if gain.step == 0 {
-            if gain.from == 1 {
-                dstL.update(from: channels.left, count: count)
-                dstR.update(from: channels.right, count: count)
-            } else {
-                var factor = gain.from
-                vDSP_vsmul(channels.left, 1, &factor, dstL, 1, vDSP_Length(count))
-                vDSP_vsmul(channels.right, 1, &factor, dstR, 1, vDSP_Length(count))
-            }
-            return
-        }
-        let rampEnd = max(min(gain.length - offset, count), 0)
+        // A steady gain is all tail, so at 1 it's a plain copy
+        let rampEnd = gain.step == 0 ? 0 : max(min(gain.length - offset, count), 0)
         if rampEnd > 0 {
             var step = gain.step
             // Each call moves `start` on, so it is set afresh for the second channel
@@ -171,7 +149,7 @@ enum Crossfade {
     /// The sound after a start, seek or stall would otherwise step in and click
     static func fadeIn(_ out: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int, over length: Int) {
         let frames = min(count, length)
-        guard frames > 0, length > 0 else { return }
+        guard frames > 0 else { return }
         var step = 1 / Float(length)
         var start = step
         vDSP_vrampmul(out[0], 1, &start, &step, out[0], 1, vDSP_Length(frames))

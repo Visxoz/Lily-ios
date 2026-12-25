@@ -22,7 +22,7 @@ extension Automix {
         preferred: Int, bars: Int, multiple: Int, ramp: ClosedRange<Int>?, outgoing: MusicCues?, incoming: MusicCues?,
         landing: Double, pickup: Double, outPeriod: Double, inPeriod: Double, fadeStart: Double = .infinity
     ) -> Int {
-        guard bars > 2, multiple > 0, (outgoing?.detail ?? .singing) > .singing || (incoming?.detail ?? .singing) > .singing else { return preferred }
+        guard bars > 2, (outgoing?.detail ?? .singing) > .singing || (incoming?.detail ?? .singing) > .singing else { return preferred }
 
         // Listen half a beat either side. We want bass just before the trade on the way out, just after on the way in.
         func score(_ cues: MusicCues?, at time: Double, towards beat: Double) -> Int? {

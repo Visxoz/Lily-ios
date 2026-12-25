@@ -39,7 +39,7 @@ import AVFoundation
         didSet {
             guard equaliser.enabled != oldValue.enabled || equaliser.gains != oldValue.gains else { return }
             let (enabled, gains) = equaliser
-            engine.send { $0.setEqualiser(enabled: enabled, gains: gains) }
+            engine.send { $0.graph.setEqualiser(enabled: enabled, gains: gains) }
         }
     }
 
@@ -93,7 +93,7 @@ import AVFoundation
 
     private func sendLevel() {
         let level = isMuted ? 0 : fade
-        engine.send { $0.setLevel(level) }
+        engine.send { $0.graph.setLevel(level) }
     }
 
     /// Keeps the pitch, and positions, lengths and fades stay in song time
@@ -119,7 +119,7 @@ import AVFoundation
         didSet {
             guard reverbMix != oldValue else { return }
             let mix = reverbMix
-            engine.send { $0.setReverbMix(mix) }
+            engine.send { $0.graph.setReverbMix(mix) }
         }
     }
 
@@ -332,7 +332,7 @@ import AVFoundation
 
     private func sendStereo() {
         let (crossfeed, widen, mono, balance) = (crossfeed, widen, mono, balance)
-        engine.send { $0.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance) }
+        engine.send { $0.graph.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance) }
     }
 
     private func deliver(_ stamped: PlaybackEngine.Stamped) {
