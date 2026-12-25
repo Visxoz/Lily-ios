@@ -131,7 +131,9 @@ extension PlaybackEngine {
             )
             // The planner counts from the start of the tail.
             (start, length, style, decks) = (found - Int64(tail.frames) + Int64(mix.start), Int64(mix.frames), mix.style, mix.decks)
-            made = (style, tail.beats?.source, intro.beats?.source, Double(found - track.position) / rate)
+            // The planner blends two grids on one clock, stretched or as they are, and hands every other pair over
+            let synced = if case .blend = style { tail.beats != nil && intro.beats != nil } else { false }
+            made = (style, synced, tail.beats?.source, intro.beats?.source, Double(found - track.position) / rate)
         }
         plan = FadePlan(
             from: track, start: start, length: length, mixer: Automix.Mixer(frames: Int(length), style: style, rate: rate),

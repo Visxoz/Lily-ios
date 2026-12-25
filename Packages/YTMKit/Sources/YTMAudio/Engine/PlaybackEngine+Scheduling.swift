@@ -265,6 +265,7 @@ extension PlaybackEngine {
                 let fallback = Automix.Mixer(frames: Int(short), style: .crossfade, rate: rate)
                 let deferred = plan.start + remaining - short
                 made?.style = .crossfade
+                made?.synced = false
                 if plan.from.position < deferred {
                     // Drop the pre-matched resampler so a seek or startAfresh before `deferred` keeps native rate
                     incoming.resetRate()
@@ -282,18 +283,19 @@ extension PlaybackEngine {
             fade = Fade(from: plan.from, length: length, mixer: mixer)
         }
         guard let made else { return }
-        // The case's name alone, whatever cases the planner has
-        let style = String(String(describing: made.style).prefix { $0 != "(" })
-        let beats = [made.tail, made.intro].map { $0.map { String(describing: $0) } ?? "none" }.joined(separator: " into ")
-        // On one beat clock when stretched, or blended as they are with a grid on both sides
-        let synced = incoming.deck != nil || (style == "blend" && made.tail != nil && made.intro != nil)
         let seconds = Double(length) / rate
         Logger.automix.debug(
             """
-            \(style, privacy: .public), synced \(synced), \(seconds, format: .fixed(precision: 1)) s, beats \(beats, privacy: .public), \
+            \(Self.caseName(made.style), privacy: .public), synced \(made.synced), \(seconds, format: .fixed(precision: 1)) s, \
+            beats \(Self.caseName(made.tail), privacy: .public) into \(Self.caseName(made.intro), privacy: .public), \
             planned \(made.left, format: .fixed(precision: 1)) s before the end
             """
         )
+    }
+
+    /// A case's name alone for the log, whatever cases the planner has, "none" for nil
+    private static func caseName(_ value: Any?) -> String {
+        value.map { String(String(describing: $0).prefix { $0 != "(" }) } ?? "none"
     }
 
     private func followOn() -> Bool {
@@ -301,6 +303,8 @@ extension PlaybackEngine {
         producing = next
         self.next = nil
         plan = nil
+        // Automix wanted a blend and none was planned in time, which the log would otherwise never show
+        if nextTransition == .automix { Logger.automix.debug("no blend, joined as it is") }
         return true
     }
 
@@ -441,6 +445,7 @@ extension PlaybackEngine {
 
     /// Starts the item on a fresh player timeline, as one of another rate must.
     func startAfresh(_ track: Track) {
+        if nextTransition == .automix { Logger.automix.debug("no blend, started afresh") }
         heard?.cancel()
         track.resetRate()
         heard = track
