@@ -387,7 +387,7 @@ extension AutomixTests {
         let (slow, slower) = kicked(123.1, 107.6, tones: (inTune, keyTone(7)))
         let found = try #require(synced(slow, slower, voices: voices(30, 30)))
         #expect(found.stretched != nil && sizes(found.layout) == [1, 6, 1], "\(found)")
-        // 123.1 into 107.7 with the singing unknown fits no 4 bars, so the 8 holding the steeper ramp, not an echo out
+        // 123.1 into 107.7 with the singing unknown fits no 4 bars under 5 BPM a bar, so the 8 that do, not an echo out
         let (unsung, unsungNext) = kicked(123.1, 107.7)
         #expect(synced(unsung, unsungNext).map { sizes($0.layout) } == [1, 6, 1])
         // 123.1 into 93.9 lies past the cap

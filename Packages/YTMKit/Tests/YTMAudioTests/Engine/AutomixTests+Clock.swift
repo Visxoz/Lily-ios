@@ -89,12 +89,14 @@ extension AutomixTests {
         #expect(layouts(35, 16, false, 0) == [[1, 14, 1], [1, 6, 1]])
         #expect(layouts(7, 16, false, 0) == [[3, 3, 2], [2, 4, 2], [1, 5, 2], [1, 6, 1], [1, 2, 1], [0, 1, 1]], "8 bars where a gentle ramp fits them")
         #expect(layouts(7.8, 4, false, 0) == [[1, 2, 1], [0, 1, 1]])
-        // Past 10 BPM no 4 bars fit under 5 BPM a bar, so the shortest phrase that does, and no longer than 8, then the steepest
+        // Past 10 BPM 4 bars only fit straight in, and past 15 not under 5 BPM a bar, so first the 8 that do
         #expect(layouts(10, 4, false, 0) == [[1, 2, 1], [0, 1, 1]])
-        #expect(layouts(10.1, 4, false, 0) == [[1, 5, 2], [1, 6, 1], [0, 3, 1]])
-        #expect(layouts(15.4, 4, false, 0) == [[1, 6, 1], [0, 3, 1]])
+        #expect(layouts(10.1, 4, false, 0) == [[0, 3, 1]] && layouts(15, 4, false, 0) == [[0, 3, 1]])
+        #expect(layouts(15.1, 4, false, 0) == [[1, 6, 1], [0, 3, 1]])
         #expect(layouts(30, 4, false, 0) == [[1, 6, 1], [0, 3, 1]])
-        #expect(layouts(30.1, 4, false, 0) == [[1, 6, 1]] && layouts(60, 4, false, 0) == [[1, 6, 1]] && layouts(60.1, 4, false, 0).isEmpty)
+        // The steepest 8 bars never pass the cap
+        #expect(layouts(30.1, 4, false, 0).isEmpty)
+        #expect(layouts(30.1, 8, false, 0) == [[1, 6, 1]] && layouts(60, 8, false, 0) == [[1, 6, 1]] && layouts(60.1, 8, false, 0).isEmpty)
         // Detuned never past the 16 bars of any other pair, so a ramp of 18 left out, zero-lead fallbacks appended last
         #expect(layouts(45, 16, true, 0) == [[1, 9, 1], [0, 9, 1]])
         #expect(layouts(1.6, 16, true, 0) == [[1, 1, 1], [0, 1, 1]])

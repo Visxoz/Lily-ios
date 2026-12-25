@@ -149,35 +149,44 @@ struct AutomixLandingTests {
         #expect(early.start == Int(22 * rate) && sizes(early.layout) == [0, 3, 1])
     }
 
-    @Test func bringsAQuietOpeningWordForwardOverTwoBars() throws {
+    @Test func keepsAGentlePhraseOverASteeperRampHoweverItScores() throws {
+        // 18 BPM apart, 4 bars straight in would land on both phrase edges, but 8 hold a ramp of 3 BPM a bar
+        var tail = try window(phrases: [22])
+        var intro = try window(bpm: 138, phrases: [6.96])
+        tail.energy = Data(repeating: 200, count: 120)
+        intro.energy = tail.energy
+        let marked = try choose(tail, intro)
+        #expect(marked.start == Int(14 * rate) && sizes(marked.layout) == [1, 6, 1])
+        // Nor do they give way for a first word under half gain, only where they don't fit
+        let early = try window(bpm: 138, words: [4.2..<8])
+        #expect(sizes(try choose(window(), early).layout) == [1, 6, 1])
+        #expect(sizes(try choose(window(), early, room: 9).layout) == [0, 3, 1])
+        // Nor do 2 bars on the bar, 9 BPM apart, come before 4 gentler ones on the beat where those miss the bar
+        let short = try choose(window(bar: 0.2), window(bpm: 129, bar: 0.1), room: 9)
+        #expect(short.landing == .beat && sizes(short.layout) == [1, 2, 1])
+    }
+
+    @Test func bringsAQuietOpeningWordForwardOnAMarkedBar() throws {
         var tail = try window(bpm: 80, fade: 3, words: [13.3..<19.3], phrases: [21])
         var intro = try window(bpm: 74.55, bar: 3.1, words: [4.7..<8.7], phrases: [12.8])
         tail.energy = Data(repeating: 200, count: 108) + Data(repeating: 150, count: 12)
         intro.energy = Data(repeating: 200, count: 120)
-        // 5.45 BPM apart ramps straight in over 2 bars, the outgoing's last word over in the louder half of its fade-out
         let prior = try choose(tail, intro)
-        #expect(prior.landing == .bar && sizes(prior.layout) == [0, 1, 1])
-        let ended = max(0, 19.3 * rate - Double(prior.start))
-        #expect((prior.stretched?.decks.outgoing.playedFrames(ended) ?? ended) <= Double(prior.frames) / 2)
-        // Levels measured or not
         tail.loudDB = -10
         intro.loudDB = tail.loudDB
         let marked = try choose(tail, intro)
-        #expect(marked.start == prior.start && marked.frames == prior.frames)
+        #expect(marked.landing == .bar && marked.start == prior.start + Int(3 * rate))
+        #expect(marked.frames + Int(3 * rate) == prior.frames)
     }
 
-    @Test func takesTwoBarsOnTheBarWhenFourWouldBuryTheLastWord() throws {
+    @Test func keepsABetterBeatWhenTheMarkedBarWouldBuryTheLastWord() throws {
         var tail = try window(bpm: 138.6, bar: 0.61, fade: 1.75, words: [19.4..<25.4], phrases: [23.1])
         var intro = try window(bpm: 147.8, bar: 1.49, words: [5.8..<9.8], phrases: [6.4])
         tail.energy = Data(repeating: 200, count: 113) + Data(repeating: 150, count: 7)
         intro.energy = Data(repeating: 200, count: 120)
         tail.loudDB = -10
         intro.loudDB = tail.loudDB
-        let mix = try choose(tail, intro, heard: .apart)
-        #expect(mix.landing == .bar && sizes(mix.layout) == [0, 1, 1])
-        // The last word ends in the louder half of the fade-out
-        let ended = 25.4 * rate - Double(mix.start)
-        #expect((mix.stretched?.decks.outgoing.playedFrames(ended) ?? ended) <= Double(mix.frames) / 2)
+        #expect(try choose(tail, intro, heard: .apart).landing == .beat)
     }
 
     @Test func checksTheFinalAccentOnTheBarThatWasScored() throws {
