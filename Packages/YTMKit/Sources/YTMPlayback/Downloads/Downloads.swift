@@ -44,15 +44,8 @@ import YTMCore
                 wantedIDs = state.wantedIDs
                 collected = state.collected
                 nextWantedIndex = 0
-                let wantedDelta = oldWanted.isEmpty ? wantedIDs : wantedIDs.isEmpty ? oldWanted : wantedIDs.symmetricDifference(oldWanted)
-                let collectedDelta = oldCollected.isEmpty ? collected : collected.isEmpty ? oldCollected : collected.symmetricDifference(oldCollected)
-                if wantedDelta.isEmpty {
-                    if !collectedDelta.isEmpty { songSlots.notify(collectedDelta) }
-                } else if collectedDelta.isEmpty {
-                    songSlots.notify(wantedDelta)
-                } else {
-                    songSlots.notify(wantedDelta.union(collectedDelta))
-                }
+                songSlots.notify(wantedIDs.symmetricDifference(oldWanted))
+                songSlots.notify(collected.symmetricDifference(oldCollected))
             }
             // Direct or bulk edits to `index.songs` notify slots too, while hot-path finishes use `recordDownloadedSong`
             if newValue.songs.count != old.songs.count || newValue.songs.keys.contains(where: { old.songs[$0] == nil }) {
@@ -209,7 +202,6 @@ import YTMCore
     }
 
     isolated deinit {
-        indexSaving.cancel()
         monitor?.cancel()
         for task in [watching, refreshing, resting, collectionArtworkTask, artworkSweepTask] { task?.cancel() }
         for download in active.values { download.task.cancel() }
@@ -310,10 +302,7 @@ import YTMCore
         next.smart = []
         index = next
         collectionArtworkDue.removeAll()
-        collectionArtworkActive.removeAll()
-        collectionArtworkGeneration += 1
-        collectionArtworkTask?.cancel()
-        collectionArtworkTask = nil
+        cancelCollectionArtwork()
         if !collectionSynced.isEmpty {
             collectionSynced.removeAll()
             saveCollectionSync()
@@ -380,7 +369,7 @@ import YTMCore
     func release() {
         held = false
         resume()
-        Task { [weak self] in await self?.refreshSaved() }
+        Task { await refreshSaved() }
     }
 
     /// Lists the play cache afresh, off the main actor
@@ -423,7 +412,7 @@ import YTMCore
         refreshIfDue()
         // Once the launch has settled
         if !held {
-            if !collectionArtworkDue.isEmpty { keepCollectionArtwork() }
+            keepCollectionArtwork()
             if !files.artworkDue.isEmpty { Task { [files] in await files.keepArtwork() } }
         }
     }
@@ -475,7 +464,6 @@ import YTMCore
         indexWhole = saved.whole
         index = saved.index
         if saved.joined { saveRecentSoon() }
-        songSlots.notifyAll()
         collectionArtworkDue = Set(indexStorage.collections.compactMap(\.thumbnail))
         // Clears files left by downloads cut short, but not beside a set-aside index, whose songs are still on the phone
         if saved.whole {
@@ -559,7 +547,7 @@ import YTMCore
             nextWantedIndex += 1
             if active[track.id] == nil, isDue(track.id) { start(track) }
         }
-        if !collectionArtworkDue.isEmpty { keepCollectionArtwork() }
+        keepCollectionArtwork()
         fetchLyrics()
     }
 
@@ -693,12 +681,10 @@ import YTMCore
         case .failure(AudioFailure.storage):
             if !outOfRoom { toasts.yield(String(localized: "There's no room to download more songs. Free some space and try again.")) }
             outOfRoom = true
-            nextWantedIndex = 0
         case .failure(is CancellationError):
             nextWantedIndex = 0
         case .failure(let error) where Self.isNetwork(error):
             // Not the song's fault, so it isn't marked failed, everything waits for the network.
-            nextWantedIndex = 0
             rest()
         case .failure(let error):
             let reason = (error as? AudioFailure)?.message ?? sentence(for: error)
@@ -728,25 +714,16 @@ import YTMCore
         songSlots.notify(id)
     }
 
-    private func setFailure(_ reason: String?, for id: String) {
+    private func setFailure(_ reason: String, for id: String) {
         guard failedStorage[id] != reason else { return }
         failedStorage[id] = reason
-        if reason == nil {
-            cleared.remove(id)
-            nextWantedIndex = 0
-        }
         revision += 1
         songSlots.notify(id)
     }
 
     func clearAllFailures() {
         guard !failedStorage.isEmpty else { return }
-        let ids = Array(failedStorage.keys)
-        failedStorage.removeAll()
-        cleared.removeAll()
-        nextWantedIndex = 0
-        revision += 1
-        songSlots.notify(ids)
+        failed = [:]
     }
 
     /// Updated after a batch or reconcile finishes, so `isActive` never flaps between consecutive songs
@@ -859,7 +836,7 @@ import YTMCore
         if self.online != online {
             self.online = online
             // Offline is when the list matters
-            if !online { Task { [weak self] in await self?.refreshSaved() } }
+            if !online { Task { await refreshSaved() } }
         }
         if online, self.metered != metered { self.metered = metered }
         if online, self.constrained != constrained { self.constrained = constrained }
@@ -881,19 +858,10 @@ import YTMCore
         guard canDownload else {
             for download in active.values { download.task.cancel() }
             active.removeAll()
-            if !progressStorage.isEmpty {
-                let ids = Array(progressStorage.keys)
-                progressStorage.removeAll()
-                progressRevision += 1
-                songSlots.notify(ids)
-            }
+            if !progressStorage.isEmpty { progress = [:] }
             nextWantedIndex = 0
-            syncActive()
             lyrics.loading?.cancel()
-            collectionArtworkGeneration += 1
-            collectionArtworkTask?.cancel()
-            collectionArtworkTask = nil
-            collectionArtworkActive.removeAll()
+            cancelCollectionArtwork()
             refreshing?.cancel()
             refreshing = nil
             return

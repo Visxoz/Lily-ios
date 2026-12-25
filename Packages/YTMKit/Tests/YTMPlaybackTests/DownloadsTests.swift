@@ -7,10 +7,6 @@ import YTMAudio
 
 @MainActor
 struct DownloadsTests {
-    private func downloaded(_ track: Track) -> DownloadedSong {
-        DownloadedSong(track: track, stream: FakeMusic.stream(track.id), added: .now)
-    }
-
     @Test func waitForTheLaunchToSettle() async {
         let rig = Rig()
         #expect(rig.player.downloads.held, "not competing with Home")
@@ -981,9 +977,11 @@ struct DownloadsTests {
         let rig = await started()
         let downloads = rig.player.downloads
         let albumArt = "https://lh3.googleusercontent.com/album-art=w544-h544"
+        let listArt = "https://lh3.googleusercontent.com/list-art=w544-h544"
+        downloads.keepCoversHook = { _, _ in [] }
         downloads.index.collections = [
             DownloadedCollection(route: .album("ALB1"), title: "Album", subtitle: "", thumbnail: albumArt, tracks: songs("a")),
-            DownloadedCollection(route: .playlist("PL1"), title: "List 1", subtitle: "", thumbnail: nil, tracks: songs("b")),
+            DownloadedCollection(route: .playlist("PL1"), title: "List 1", subtitle: "", thumbnail: listArt, tracks: songs("b")),
             DownloadedCollection(route: .playlist("PL2"), title: "List 2", subtitle: "", thumbnail: nil, tracks: songs("c")),
         ]
         downloads.collectionArtworkDue.removeAll()
@@ -997,6 +995,7 @@ struct DownloadsTests {
         #expect(downloads.index.collections.first { $0.route == .playlist("PL1") }?.tracks.map(\.id) == ["b", "b2"])
         #expect(downloads.index.collections.first { $0.route == .playlist("PL2") }?.tracks.map(\.id) == ["c", "c2"])
         #expect(!downloads.collectionArtworkDue.contains(albumArt), "unchanged album thumbnail is not re-queued on playlist sync")
+        #expect(downloads.collectionArtworkDue.contains(listArt), "a synced playlist's is, until it is kept")
     }
 
     @Test func removeAllCancelsInFlightRefresh() async throws {

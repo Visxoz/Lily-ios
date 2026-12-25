@@ -74,7 +74,7 @@ extension Downloads {
         } else if case .tracks? = page.more, !page.headerTracks.isEmpty {
             await fetchRemainingTracks(of: page, route: route)
         } else {
-            await fetchTracks(of: route)
+            await fetchTracks(of: route) { try await Self.fetchTracks(of: route, using: music) }
         }
         add(route, title: header.title, subtitle: header.subtitle, thumbnail: header.thumbnail, tracks: tracks, for: account)
     }
@@ -82,7 +82,7 @@ extension Downloads {
     public func download(_ card: Card) async {
         guard let route = card.route, Self.isDownloadable(route), state(of: route) == .none else { return }
         let account = settings.value.account
-        let tracks = await fetchTracks(of: route)
+        let tracks = await fetchTracks(of: route) { try await Self.fetchTracks(of: route, using: music) }
         add(route, title: card.title, subtitle: card.subtitle, thumbnail: card.thumbnail, tracks: tracks, for: account)
     }
 
@@ -257,9 +257,7 @@ extension Downloads {
         // Nothing changed, so nothing is saved
         guard !fetched.isEmpty || settings.value.smartDownloads && Self.isDue(index.smartRefreshed) else { return false }
         if !fetched.isEmpty {
-            var anySynced = false
             var anyFailed = false
-            var syncedCovers: [String] = []
             // Set once below, as each set works out every wanted song again
             var next = index
             for (held, stamp, tracks, loaded, whole) in fetched {
@@ -286,24 +284,13 @@ extension Downloads {
                 if route.isPerAccount { synced.owner = account }
                 if next.collections[at] != synced { next.collections[at] = synced }
                 if loaded { collectionSynced[route] = .now }
-                anySynced = true
-                if let thumbnail = synced.thumbnail { syncedCovers.append(thumbnail) }
+                if let thumbnail = synced.thumbnail { collectionArtworkDue.insert(thumbnail) }
             }
             if !anyFailed { next.collectionsSynced = .now }
             if !anyFailed || next.wantedGeneration != index.wantedGeneration { index = next }
             saveNow()
             saveCollectionSync()
-            if anySynced, !syncedCovers.isEmpty {
-                // Only queue synced playlist covers missing on disk, leaving unchanged albums alone
-                let missing = await Self.missingCovers(syncedCovers, in: store.downloads)
-                guard !Task.isCancelled else { return false }
-                let currentCovers = Set(index.collections.compactMap(\.thumbnail))
-                let stillNeeded = missing.filter { currentCovers.contains($0) }
-                if !stillNeeded.isEmpty {
-                    collectionArtworkDue.formUnion(stillNeeded)
-                    keepCollectionArtwork()
-                }
-            }
+            keepCollectionArtwork()
         }
         var again = false
         // Read afresh, as the setting may have changed while collections synced.
@@ -389,16 +376,18 @@ extension Downloads {
     func pruneDueArtwork() {
         guard !collectionArtworkDue.isEmpty || collectionArtworkTask != nil else { return }
         let valid = keptArtwork
-        if !collectionArtworkDue.isEmpty {
-            collectionArtworkDue.formIntersection(valid)
-        }
+        collectionArtworkDue.formIntersection(valid)
         if collectionArtworkTask != nil, !collectionArtworkActive.isSubset(of: valid) {
-            collectionArtworkGeneration += 1
-            collectionArtworkTask?.cancel()
-            collectionArtworkTask = nil
-            collectionArtworkActive.removeAll()
-            if !collectionArtworkDue.isEmpty { keepCollectionArtwork() }
+            cancelCollectionArtwork()
+            keepCollectionArtwork()
         }
+    }
+
+    func cancelCollectionArtwork() {
+        collectionArtworkGeneration += 1
+        collectionArtworkTask?.cancel()
+        collectionArtworkTask = nil
+        collectionArtworkActive.removeAll()
     }
 
     /// Albums', playlists' and adopted songs' covers, respecting Wi-Fi-only settings and skipping already-saved covers
@@ -443,24 +432,18 @@ extension Downloads {
 
     /// Continues a partly loaded playlist from `page.more` instead of refetching batch 1
     private func fetchRemainingTracks(of first: Page, route: Route) async -> [Track]? {
-        fetching.insert(route)
-        let music = music
-        do {
+        await fetchTracks(of: route) {
             var page = first
-            while fetching.contains(route), case .tracks? = page.more {
+            while case .tracks? = page.more {
                 let step = try await music.loadStep(page)
-                guard fetching.contains(route) else { return nil }
+                // Stopped, so the rest isn't missed
+                guard fetching.contains(route) else { break }
                 guard step.whole else {
                     throw YTMError(.network, String(localized: "Couldn't load the rest of this playlist"))
                 }
                 page = step.page
             }
-            return fetching.remove(route) == nil ? nil : page.headerTracks
-        } catch {
-            if fetching.remove(route) != nil {
-                toasts.yield(String(localized: "Couldn't download: \(sentence(for: error))"))
-            }
-            return nil
+            return page.headerTracks
         }
     }
 
@@ -499,10 +482,10 @@ extension Downloads {
     }
 
     /// Shows the album or playlist as waiting meanwhile, so a second tap doesn't ask again.
-    private func fetchTracks(of route: Route) async -> [Track]? {
+    private func fetchTracks(of route: Route, _ load: @MainActor () async throws -> [Track]) async -> [Track]? {
         fetching.insert(route)
         do {
-            let tracks = try await Self.fetchTracks(of: route, using: music)
+            let tracks = try await load()
             // Nil if Stop downloading took it off meanwhile.
             return fetching.remove(route) == nil ? nil : tracks
         } catch let cut as PlaylistCutShort {
@@ -540,16 +523,6 @@ extension Downloads {
             return !Task.isCancelled
         }
         return results
-    }
-
-    @concurrent
-    private static func missingCovers(_ covers: [String], in folder: URL) async -> [String] {
-        var seen = Set<String>()
-        var missing: [String] = []
-        for cover in covers where seen.insert(cover).inserted {
-            if !ImagePipeline.shared.hasKept(cover, in: folder) { missing.append(cover) }
-        }
-        return missing
     }
 
     private nonisolated static func fetchTracks(of route: Route, using music: any MusicService) async throws -> [Track] {
