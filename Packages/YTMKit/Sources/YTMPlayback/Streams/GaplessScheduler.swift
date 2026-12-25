@@ -144,9 +144,11 @@ extension PlayerController {
             queueNext(next, transition, .success(ready))
             return
         }
-        // A seek can beat the prefetch timer, let Next take over that late request too
+        // A guess still resolving never asks Monochrome, so it's taken over; a real request, which a seek can leave
+        // running this late, is joined, and Next can take it over too
+        let youtube = guessed ?? pendingGuess(nextID)
         let existing = prefetcher.pendingTask(nextID)
-        let task = existing ?? prefetcher.begin(nextID, resolver(for: next, youtube: guessed))
+        let task = existing ?? prefetcher.begin(nextID, resolver(for: next, youtube: youtube))
         let (generation, epoch) = (playback.generation, prefetcher.epoch)
         queueing = Task { [weak self] in
             let result = await task.result.map { StreamPrefetcher.Prefetched(stream: $0, resolvedAt: .now, epoch: epoch) }

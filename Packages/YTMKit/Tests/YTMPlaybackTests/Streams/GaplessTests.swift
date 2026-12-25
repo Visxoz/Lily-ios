@@ -82,6 +82,25 @@ struct GaplessTests {
         #expect(rig.audio.next?.id.hasPrefix("b#") == true, "one blip no longer costs the transition")
     }
 
+    @Test @MainActor func aGuessStillResolvingAtTheDeadlineIsTakenForMonochromeToBetter() async {
+        let rig = await started()
+        await rig.play(songs("a", "b"))
+        await rig.tick(at: 100)
+        rig.player.prefetcher.clear()
+        _ = rig.player.prefetcher.begin("b", guess: true) { FakeMusic.stream("b") }
+        let asked = rig.music.calls.filter { $0 == "stream b" }.count
+        // Off again before anything awaits, so the player never applies it and Monochrome, shared by every test, stays off
+        rig.settings.value.lossless = true
+        rig.player.updateGapless(at: 186)
+        rig.settings.value.lossless = false
+        #expect(rig.player.prefetcher.isPending("b"))
+        let leftAGuess = rig.player.prefetcher.takePendingGuess("b") != nil
+        #expect(!leftAGuess, "asked for as the song up next now")
+        await rig.settle()
+        #expect(rig.audio.next?.id.hasPrefix("b#") == true)
+        #expect(rig.music.calls.filter { $0 == "stream b" }.count == asked, "YouTube isn't asked twice")
+    }
+
     @Test @MainActor func aChangeOfNextSongTellsTheEngineWhetherAutomixStillFollows() async {
         let rig = await started()
         rig.settings.value.automix = true
