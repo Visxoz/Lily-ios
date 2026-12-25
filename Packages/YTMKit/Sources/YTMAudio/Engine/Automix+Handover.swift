@@ -83,7 +83,7 @@ extension Automix {
 
     /// A drop on the one: the incoming's first downbeat on an outgoing downbeat or beat past its last word, the
     /// outgoing washed away from there to its end. Nil where no beat lands within `longest` frames
-    static func drop(tail: Analysis, intro: Analysis, rate: Double, voices: Voices, heard: Harmony, longest: Double) -> Mix? {
+    private static func drop(tail: Analysis, intro: Analysis, rate: Double, voices: Voices, heard: Harmony, longest: Double) -> Mix? {
         guard rate > 0, rate.isFinite, let out = tail.beats else { return nil }
         let sane = sanePeriod(rate: rate)
         let quiet = voices.quietTail ?? voices.last
@@ -95,11 +95,11 @@ extension Automix {
             ($0.downbeat ?? $0.first).truncatingRemainder(dividingBy: $0.downbeat == nil ? $0.period : barBeats * $0.period).rounded()
         } ?? 0
         let first = voices.pickup ? 0 : voices.firstSung ?? .infinity
-        /// The most wash after a lead-in, as a word heard in it must still follow the outgoing's last
-        func most(after lead: Double) -> Double {
-            min(longest - lead, (quiet ?? .infinity) - max(lead - first, 0))
-        }
-        let (end, bar, limit) = (Double(tail.frames), barBeats * out.period, most(after: lead))
+        // The most wash after the lead-in, as a word heard in it must still follow the outgoing's last
+        let limit = min(longest - lead, (quiet ?? .infinity) - max(lead - first, 0))
+        let (end, bar) = (Double(tail.frames), barBeats * out.period)
+        // Slack on each rounding, so a landing right on the grid falls the same way at any sample rate
+        let tie = 1e-6
         // The outgoing's last bar, what of its fade-out is already receding, or the incoming's quiet build. A level
         // that holds is the music, however soft
         let fading = tail.hasEnergy ? min(tail.outro, tail.quietEdge(below: -recedingDB)) : tail.outro
@@ -112,11 +112,11 @@ extension Automix {
             let room = min(limit, reach)
             let last = least + (reach - least).truncatingRemainder(dividingBy: step)
             guard last <= room else { return nil }
-            let found = last + max(((min(aim, room) - last) / step).rounded(.up), 0) * step
-            return found > room ? found - step : found
+            let found = last + max(((min(aim, room) - last) / step - tie).rounded(.up), 0) * step
+            return found > room + tie * step ? found - step : found
         }
         // A downbeat that leaves under half of what was aimed for gives way to a beat that leaves more
-        let onBar = out.downbeat.flatMap { fit(from: $0, every: bar) }.flatMap { 2 * $0 >= min(aim, limit) ? $0 : nil }
+        let onBar = out.downbeat.flatMap { fit(from: $0, every: bar) }.flatMap { 2 * $0 >= min(aim, limit) - tie * bar ? $0 : nil }
         guard let wash = onBar ?? fit(from: out.first, every: out.period) else { return nil }
         // Under a second is a cut, so the incoming starts sooner under the outgoing's last words where its own first
         // still follows them, by a bar of its own or with no beat an outgoing bar

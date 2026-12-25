@@ -33,6 +33,19 @@ extension AutomixLandingTests {
         #expect(wash > bar - 2 && wash < 2 * bar && mix.start + mix.frames == tail.frames, "\(mix)")
     }
 
+    @Test(arguments: [(70.0, 8.0), (72.8, 9), (74.6, 9)])
+    func landsOnTheSameBarAtAnySampleRate(bpm: Double, bars: Double) throws {
+        // The end right on a bar line, where the rounding once fell a bar apart between the two rates
+        let (tail, intro) = (try window(bpm: bpm, bar: 30 - bars * 240 / bpm), try window(bpm: nil))
+        let washes = try [rate, 44_100].map { other in
+            let (out, next) = (tail.scaled(by: other / rate), intro.scaled(by: other / rate))
+            let voices = Automix.Voices(Sung(), tail: out, intro: next, tailEnd: 30, introStart: 0, rate: other)
+            let mix = Automix.plan(tail: out, intro: next, rate: other, room: out.frames, voices: voices)
+            return Double(out.frames - (try #require(landing(mix), "\(mix)")).frame) / other
+        }
+        #expect(abs(washes[0] - 240 / bpm) < 0.001 && abs(washes[1] - washes[0]) < 0.001, "\(washes)")
+    }
+
     @Test func landsOnABeatWhereNoDownbeatFollowsTheLastWord() throws {
         let intro = try window(bpm: 160)
         let beat = rate / 2
