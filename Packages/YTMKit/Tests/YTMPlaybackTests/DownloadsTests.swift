@@ -704,6 +704,28 @@ struct DownloadsTests {
         #expect(downloads.index.collections[0].tracks.map(\.id) == ["a", "b"], "the older answer is dropped")
     }
 
+    @Test func manyPlaylistsChangedAtOnceAreAnnouncedOnce() async {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        // All on the phone, so nothing but the sync itself touches the index
+        var index = DownloadIndex(songs: Dictionary(uniqueKeysWithValues: songs("a", "b", "c", "d", "e").map { ($0.id, downloaded($0)) }))
+        let held = [("from", songs("a", "b")), ("to", songs("c")), ("failed", songs("d")), ("edited", songs("e"))]
+        index.collections = held.map { DownloadedCollection(route: .playlist($0.0), title: "", subtitle: "", thumbnail: nil, tracks: $0.1) }
+        downloads.index = index
+        rig.music.set { $0.radios = ["from": songs("a"), "to": songs("b", "c"), "edited": songs("e", "d")] }
+        downloads.refreshIfDue()
+        // Lands before the refresh asks YouTube, as nothing has suspended yet
+        downloads.add(songs("a"), to: .playlist("edited"))
+        let revision = downloads.revision
+        await downloads.refreshing?.value
+
+        #expect(downloads.revision == revision + 1, "worked out afresh once, not once per playlist")
+        #expect(downloads.index.collections.map { $0.tracks.map(\.id) } == [["a"], ["b", "c"], ["d"], ["e", "a"]])
+        #expect(downloads.index.collectionsSynced == nil, "one failed and one was edited here")
+        #expect(downloads.wanted.map(\.id) == ["a", "b", "c", "d", "e"])
+        #expect(downloads.state(of: "b") == .downloaded, "it only moved to another playlist")
+    }
+
     @Test func aSongYouTubeGreysOutStaysButOneRemovedGoes() {
         func list(_ tracks: [Track]) -> DownloadedCollection {
             DownloadedCollection(route: .playlist("PL"), title: "", subtitle: "", thumbnail: nil, tracks: tracks)

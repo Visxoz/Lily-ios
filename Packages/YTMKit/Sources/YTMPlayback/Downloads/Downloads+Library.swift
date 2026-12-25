@@ -260,11 +260,13 @@ extension Downloads {
             var anySynced = false
             var anyFailed = false
             var syncedCovers: [String] = []
+            // Set once below, as each set works out every wanted song again
+            var next = index
             for (held, stamp, tracks, loaded) in fetched {
                 let route = held.route
-                guard let at = index.collections.firstIndex(where: { $0.route == route }) else { continue }
+                guard let at = next.collections.firstIndex(where: { $0.route == route }) else { continue }
                 // Edited here meanwhile, so the answer may lack that
-                guard index.collections[at].tracks == held.tracks else {
+                guard next.collections[at].tracks == held.tracks else {
                     anyFailed = true
                     continue
                 }
@@ -274,20 +276,21 @@ extension Downloads {
                     anyFailed = true
                     continue
                 }
-                var synced = index.collections[at]
+                var synced = next.collections[at]
                 if loaded {
-                    synced.sync(tracks, stamp: stamp, songs: index.songs)
+                    synced.sync(tracks, stamp: stamp, songs: next.songs)
                 } else {
                     // The same songs as counted, so none were unlisted
                     (synced.stamp, synced.unlisted) = (stamp, synced.unlisted ?? 0)
                 }
                 if route.isPerAccount { synced.owner = account }
-                if index.collections[at] != synced { index.collections[at] = synced }
+                if next.collections[at] != synced { next.collections[at] = synced }
                 if loaded { collectionSynced[route] = .now }
                 anySynced = true
-                if let thumbnail = index.collections[at].thumbnail { syncedCovers.append(thumbnail) }
+                if let thumbnail = synced.thumbnail { syncedCovers.append(thumbnail) }
             }
-            if !anyFailed { index.collectionsSynced = .now }
+            if !anyFailed { next.collectionsSynced = .now }
+            if !anyFailed || next.wantedGeneration != index.wantedGeneration { index = next }
             saveNow()
             saveCollectionSync()
             if anySynced, !syncedCovers.isEmpty {
