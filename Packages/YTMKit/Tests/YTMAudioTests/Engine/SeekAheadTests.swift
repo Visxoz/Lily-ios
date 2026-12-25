@@ -32,10 +32,10 @@ struct SeekAheadTests {
         source.open()
         let output = heard + (await playback.render(seconds: Double(960_000 - start) / Fixtures.rate))
         let second = StreamLoader.secondRangeLength
-        let ahead = stride(from: 2 * megabyte, to: length, by: Int(megabyte)).map { $0..<min($0 + megabyte, length) }
+        let ahead = [point.offset..<3 * megabyte] + stride(from: 3 * megabyte, to: length, by: Int(megabyte)).map { $0..<min($0 + megabyte, length) }
         let rest = try #require(source.ranges.dropFirst(1 + ahead.count).first)
-        #expect(source.ranges == [0..<second] + ahead + [rest, second..<megabyte, megabyte..<2 * megabyte],
-                "the seek's block on to the end once the header is read, then the stepped gaps")
+        #expect(source.ranges == [0..<second] + ahead + [rest, second..<megabyte, megabyte..<2 * megabyte, 2 * megabyte..<point.offset],
+                "the seek's own byte on to the end once the header is read, then the stepped gaps")
         #expect(rest.lowerBound > 0 && rest.upperBound == second, "the first range's rest, left for the seek")
         let decoded = try DecodableFile(file).decode(from: start + shift)
         expectClose(

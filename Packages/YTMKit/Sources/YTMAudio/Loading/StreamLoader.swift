@@ -193,21 +193,23 @@ final class StreamLoader {
         while total <= 0 || available < total {
             guard !Task.isCancelled else { return nil }
             let currentRead = readPosition
-            guard let start = held.nextRange(readingAt: currentRead) else { break }
+            guard var start = held.nextRange(readingAt: currentRead) else { break }
             let (allowed, shouldWait) = pace.decision(for: start)
             if shouldWait {
                 ahead = nil
-                await pace.wait { $0.readPosition == currentRead && $0.shouldWait(for: start) }
+                await pace.wait { [start] in $0.readPosition == currentRead && $0.shouldWait(for: start) }
                 continue
+            }
+            // A seek into the range asked for ahead reads up through it, as those bytes may be here already
+            if let ahead, (ahead.start..<ahead.end).contains(start), held.runEnd(from: ahead.start) == ahead.start {
+                start = ahead.start
             }
             let isFetch = fetch != nil
             var end = Self.rangeEnd(from: start, total: total, allowed: allowed)
             // A fetch isn't throttled, so it asks for the whole gap up to the pacing ceiling
-            if isFetch, total > 0 {
-                end = min(held.gapEnd(from: start), max(allowed, end))
-            } else {
-                end = pinnedEnd(end, from: start, allowed: allowed)
-            }
+            end = isFetch ? max(allowed, end) : pinnedEnd(end, from: start, allowed: allowed)
+            // Never into bytes held, as a seek's run can start anywhere in a megabyte
+            end = min(held.gapEnd(from: start), end)
             let fillingGap = saving && (ahead?.start ?? start) > start
             if fillingGap, let ahead { end = min(ahead.start, end) }
             let opening = !isFetch && start < Self.secondRangeLength ? shared : nil
@@ -285,9 +287,12 @@ final class StreamLoader {
                 bytes = opened.bytes
                 redirect = opened.redirect
             }
-            var deferAhead = canPrefetch && (cold || (allowed < .max && start < Self.initialRangeLength))
+            // A seek's sound waits on its first bytes, so no new request joins them unless the range is short
+            let landing = currentRead > 0 && (start..<end).contains(currentRead)
+            var deferAhead = canPrefetch
+                && (landing ? end - start > Self.aheadAfter : cold || (allowed < .max && start < Self.initialRangeLength))
             if !fillingGap {
-                ahead = canPrefetch && !deferAhead ? nextAhead(from: start, upTo: end, keeping: ahead, source: source) : nil
+                ahead = canPrefetch ? nextAhead(from: start, upTo: end, keeping: ahead, opening: !deferAhead, source: source) : nil
             }
             do {
                 defer { opening?.endOpening(reader) }
@@ -296,9 +301,10 @@ final class StreamLoader {
                 for try await data in bytes {
                     guard !Task.isCancelled else { return nil }
                     if at < end {
-                        // A pause while the first bytes were on their way can still stop at the smaller cushion
+                        // A pause while the first bytes were on their way can still stop at the smaller cushion, short of a seek past it
                         if !isFetch, allowed < .max, at <= Self.initialRangeLength, end > Self.initialRangeLength,
-                           Int64(data.count) >= Self.initialRangeLength - at, pace.shouldWait(for: Self.initialRangeLength) {
+                           Int64(data.count) >= Self.initialRangeLength - at,
+                           pace.shouldWait(for: max(Self.initialRangeLength, held.nextRange(readingAt: readPosition) ?? at)) {
                             end = Self.initialRangeLength
                             if at == end { break }
                         }
@@ -336,26 +342,22 @@ final class StreamLoader {
                         break
                     }
                     if at < end {
-                        // A pause stops a long pinned range where it is, rather than up to 8 MiB on
-                        if item.pinned != nil, pace.shouldWait(for: at) {
+                        // A pause stops a long pinned range once the reader's cushion is in, rather than up to 8 MiB on
+                        if item.pinned != nil, pace.shouldWait(for: held.nextRange(readingAt: readPosition) ?? at) {
                             end = at
                             break
                         }
-                        // A seek out of the range is fetched now, not once the range ends, the block keeps what it has.
-                        // A fetch's gap counts as a megabyte on from where it is
+                        // A seek out of the range is fetched now, not once the range ends, which keeps what it has.
+                        // A fetch or pinned range runs long, so counts as a megabyte on from where it is
                         if total > 0 {
-                            let sameBlock = !isFetch && Int(max(readPosition, 0) / HeldBlocks.length) == Int(start / HeldBlocks.length)
-                            if !sameBlock {
-                                // A seek over a megabyte ahead in a long range is fetched now, not read up to
-                                let range = !isFetch && item.pinned == nil ? start..<end : at..<(at + min(end - at, Self.rangeLength))
-                                if held.nextRange(readingAt: readPosition).map({ !range.contains($0) }) ?? true {
-                                    break
-                                }
+                            let range = at..<(isFetch || item.pinned != nil ? min(end, at + Self.rangeLength) : end)
+                            if held.nextRange(readingAt: readPosition).map({ !range.contains($0) }) ?? true {
+                                break
                             }
                         }
                         if deferAhead, at - start >= Self.aheadAfter {
                             deferAhead = false
-                            ahead = nextAhead(from: at, upTo: end, keeping: nil, source: source)
+                            ahead = nextAhead(from: at, upTo: end, keeping: ahead, source: source)
                         }
                     }
                 }
@@ -513,25 +515,32 @@ final class StreamLoader {
 
     private struct Pending {
         let start: Int64
+        let end: Int64
         let bytes: AsyncThrowingStream<Data, any Error>
         let redirect: RedirectBox?
     }
 
-    private func nextAhead(from at: Int64, upTo end: Int64, keeping pending: Pending?, source: any ByteSource) -> Pending? {
+    /// `opening` false only keeps `pending` where it's still the range to follow
+    private func nextAhead(
+        from at: Int64, upTo end: Int64, keeping pending: Pending?, opening: Bool = true, source: any ByteSource
+    ) -> Pending? {
         guard !Task.isCancelled, let next = held.nextRange(readingAt: readPosition, afterFilling: at..<end) else { return nil }
         let (allowed, wait) = pace.decision(for: next)
         guard !wait, end < allowed else { return nil }
         // On a short reply we're just filling the gap before this request, it can carry on
         if let pending, pending.start == next { return pending }
-        let limit = Self.rangeEnd(from: next, total: total, allowed: allowed)
+        guard opening else { return nil }
+        var limit = min(held.gapEnd(from: next), Self.rangeEnd(from: next, total: total, allowed: allowed))
+        // Back at a gap before the range on its way, which isn't held yet
+        if next < at { limit = min(limit, at) }
         let opened = request(next..<limit, from: source)
-        return Pending(start: next, bytes: opened.bytes, redirect: opened.redirect)
+        return Pending(start: next, end: limit, bytes: opened.bytes, redirect: opened.redirect)
     }
 
-    /// A pinned range runs on to the next bytes held, the pace's ceiling or `pinnedRangeLength`
+    /// A pinned range runs on to the pace's ceiling or `pinnedRangeLength`
     private func pinnedEnd(_ end: Int64, from start: Int64, allowed: Int64) -> Int64 {
         guard item.pinned != nil, total > 0 else { return end }
-        return min(held.gapEnd(from: start), max(end, min(allowed, start + Self.pinnedRangeLength)))
+        return max(end, min(allowed, start + Self.pinnedRangeLength))
     }
 
     /// Per-request slot so a failed warm-up or abandoned prefetch never poisons `url`

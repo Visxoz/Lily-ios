@@ -124,14 +124,16 @@ struct StreamLoaderTests {
         let source = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
         // Past this suite's cap, which must not evict the file it has just finished.
         let loader = try StreamLoader(item: item, cache: cache)
-        loader.readPosition = 3 * megabyte + 10
+        let seek = 3 * megabyte + 10
+        loader.readPosition = seek
         var received = Data()
         var elsewhere = 0
         let failure = await loader.run(source: source) { received.append($0) } onElsewhere: {
             elsewhere += 1
         }
-        let ranges = [3, 4, 5, 0, 1, 2].map { $0 * megabyte..<min(($0 + 1) * megabyte, Int64(file.count)) }
-        #expect(failure == nil && source.noted == ranges, "the read position's block on to the end, then the gap")
+        let ranges = [seek..<4 * megabyte] + [4, 5, 0, 1, 2].map { $0 * megabyte..<min(($0 + 1) * megabyte, Int64(file.count)) }
+            + [3 * megabyte..<seek]
+        #expect(failure == nil && source.noted == ranges, "the read position on to the end, then the gap up to it")
         #expect(received == file && elsewhere > 0, "the bytes past the gap wait for it")
         let cached = try #require(cache.completeFile(for: item.cacheKey, length: Int64(file.count)))
         #expect(try Data(contentsOf: cached) == file)
@@ -149,9 +151,9 @@ struct StreamLoaderTests {
             received.append(piece)
         }
         let piece = Int64(MemoryByteSource(files: [:]).piece)
-        let ranges = [0..<megabyte, 2 * megabyte..<3 * megabyte, 3 * megabyte..<3 * megabyte + 100,
-                      piece..<megabyte, megabyte..<2 * megabyte]
-        #expect(failure == nil && source.noted == ranges, "the seek's block after one piece, then the rest of the first")
+        let ranges = [0..<megabyte, 2 * megabyte + 10..<3 * megabyte, 3 * megabyte..<3 * megabyte + 100,
+                      piece..<megabyte, megabyte..<2 * megabyte, 2 * megabyte..<2 * megabyte + 10]
+        #expect(failure == nil && source.noted == ranges, "on from the seek after one piece, then the rest of the first")
         #expect(received == file)
     }
 
@@ -214,7 +216,8 @@ struct StreamLoaderTests {
         let thresholdPieces = Int(StreamLoader.aheadAfter / piece)
         let source = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
         let loader = try StreamLoader(item: item, cache: cache)
-        loader.readPosition = 2 * megabyte + 10
+        let seek = 2 * megabyte + 10
+        loader.readPosition = seek
         var received = Data()
         var elsewhere = 0
         var rangesAtThreshold: [Range<Int64>] = []
@@ -232,8 +235,8 @@ struct StreamLoaderTests {
             }
         }
         #expect(failure == nil && received == file && loader.isComplete)
-        #expect(rangesAtThreshold == [2 * megabyte..<3 * megabyte], "non-zero cold start still waits for aheadAfter")
-        #expect(rangesJustPastThreshold == [2 * megabyte..<3 * megabyte, 3 * megabyte..<4 * megabyte])
+        #expect(rangesAtThreshold == [seek..<3 * megabyte], "non-zero cold start still waits for aheadAfter")
+        #expect(rangesJustPastThreshold == [seek..<3 * megabyte, 3 * megabyte..<4 * megabyte])
         #expect(
             rangesAtFirstGapByte.contains(megabyte..<2 * megabyte),
             "gap fill from 0 starts its next range right away once the connection is warm"
@@ -538,10 +541,11 @@ struct StreamLoaderTests {
         let total = 4 * megabyte
         let (_, source, driver) = try pacedFixture(megabytes: 4)
         await driver.setPaused(true)
-        await driver.setReadPosition(3 * megabyte + 50_000)
+        let seek = 3 * megabyte + 50_000
+        await driver.setReadPosition(seek)
         await driver.start(source: source)
-        try await waitSettled { await driver.runEnd(from: 3 * megabyte) >= total }
-        #expect(source.noted == [3 * megabyte..<total], "paused seek downloads its block without backfilling prefix")
+        try await waitSettled { await driver.runEnd(from: seek) >= total }
+        #expect(source.noted == [seek..<total], "paused seek downloads on from its byte without backfilling prefix")
         #expect(await driver.available() == 0)
 
         await driver.setPaused(false)

@@ -1,6 +1,5 @@
-/// Bytes on disk, each range filled from the start of a 1 MiB block
+/// Bytes on disk, in one run from the file's start and one from each separate seek
 struct HeldBlocks {
-    static let length = StreamLoader.rangeLength
     /// Long files sought past their start may play out on the seek run before the prefix, fetched last, arrives
     static let skipPrefixOver: Int64 = 12 << 20
     static let skipPrefixAfter: Int64 = 2 << 20
@@ -38,12 +37,12 @@ struct HeldBlocks {
         return runs[i].upperBound
     }
 
-    /// Fill from the reader's block, wrapping to the first gap once the tail is whole
+    /// Fill from the reader's own byte, wrapping to the first gap once the tail is whole
     func nextRange(readingAt position: Int64) -> Int64? {
         guard total > 0 else { return prefix }
         guard prefix < total else { return nil }
         let byte = min(max(position, 0), total - 1)
-        let next = runEnd(from: byte / Self.length * Self.length)
+        let next = runEnd(from: byte)
         return next < total ? next : prefix
     }
 
@@ -56,21 +55,18 @@ struct HeldBlocks {
         return range.lowerBound <= prefix ? nil : prefix
     }
 
-    /// Where the gap at position ends, the next block holding anything, else the file's end
+    /// Where the gap at a missing byte ends, the next one held, else the file's end or `.max` while that's unknown
     func gapEnd(from position: Int64) -> Int64 {
-        let start = position / Self.length * Self.length
-        guard total - start > Self.length else { return total }
-        let next = start + Self.length
-        if next < prefix { return next }
-        let i = firstRun(reaching: next + 1)
-        guard i < runs.count else { return total }
-        return min(total, max(next, runs[i].lowerBound))
+        let i = firstRun(reaching: position + 1)
+        if i < runs.count { return runs[i].lowerBound }
+        return total > 0 ? total : .max
     }
 
-    /// A write continues its block and never crosses into bytes already held
+    /// A write starts at a missing byte and never crosses into bytes already held
     mutating func put(at offset: Int64, count: Int64) {
         guard count > 0 else { return }
         var end = offset + count
+        assert(runEnd(from: offset) == offset && end <= gapEnd(from: offset), "a write overlaps held bytes")
         if offset == prefix {
             prefix = end
             if runs.first?.lowerBound == end { prefix = runs.removeFirst().upperBound }

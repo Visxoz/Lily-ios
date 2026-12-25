@@ -183,14 +183,14 @@ enum AudioBench {
             var sum: Int64 = 0
             // Fill leading contiguous blocks plus interleaved blocks to exercise both write coalescing and O(1) runEnd(from: 0)
             for block in 0..<16 {
-                let base = Int64(block) * HeldBlocks.length
+                let base = Int64(block) * StreamLoader.rangeLength
                 for part in 0..<16 {
                     held.put(at: base + Int64(part) * chunk, count: chunk)
                     sum &+= held.runEnd(from: 0)
                 }
             }
             for block in stride(from: 16, to: 64, by: 2) {
-                let base = Int64(block) * HeldBlocks.length
+                let base = Int64(block) * StreamLoader.rangeLength
                 for part in 0..<16 {
                     held.put(at: base + Int64(part) * chunk, count: chunk)
                 }
@@ -205,13 +205,13 @@ enum AudioBench {
         // Six hours at 256 kbps, starting 90 minutes in with a 64 KiB delivery size
         let total: Int64 = 691_200_000
         let seek: Int64 = 172_800_000
-        let block = HeldBlocks.length
+        let block = StreamLoader.rangeLength
         var complete: Int64 = 0
         AudioBench.run("loader_long_stream_seek", warmup: 3, samples: 21, batch: 3, realtimeBlock: false) {
             var held = HeldBlocks(total: total)
             var sum: Int64 = 0
             while let start = held.nextRange(readingAt: seek) {
-                let end = min(total, (start / block + 1) * block)
+                let end = min(held.gapEnd(from: start), (start / block + 1) * block)
                 if end < total {
                     sum &+= held.nextRange(readingAt: seek, afterFilling: start..<end) ?? 0
                 }
@@ -223,7 +223,7 @@ enum AudioBench {
                     sum &+= held.runEnd(from: 0)
                     if start > 0 {
                         sum &+= held.runEnd(from: seek)
-                        if seek / block != start / block, at < end {
+                        if at < end {
                             sum &+= held.nextRange(readingAt: seek) ?? 0
                         }
                     }

@@ -53,7 +53,7 @@ extension StreamLoader {
                 guard paced else { return (.max, false) }
                 let limit = allowedEnd()
                 // A paused seek near the end skips backfilling the prefix until playback resumes
-                let beforeSeek = paused && start < (readPosition / HeldBlocks.length) * HeldBlocks.length
+                let beforeSeek = paused && start < readPosition
                 return (limit, beforeSeek || start >= limit)
             }
 

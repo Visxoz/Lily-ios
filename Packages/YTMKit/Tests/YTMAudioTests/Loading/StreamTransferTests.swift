@@ -161,6 +161,39 @@ struct StreamTransferTests {
         #expect(source.noted == [0..<long, long..<2 * long, 2 * long..<17 * block])
     }
 
+    /// A seek on in the range under way, then a pause, leaves the range to reach it rather than asking again from there
+    @Test(arguments: [false, true]) func aPausedSeekWithinTheRangeUnderWayKeepsIt(pinned: Bool) async throws {
+        let song = StreamLoaderTests.patternData(count: Int(4 * block))
+        let plain = try AudioItem.fixture("song", length: song.count)
+        let item = AudioItem(
+            id: plain.id, url: plain.url, headers: [:], contentLength: plain.contentLength, cacheKey: plain.cacheKey,
+            loudnessDB: 0, refresh: plain.refresh,
+            pinned: pinned
+                ? AudioItem.Pinned(admits: { _ in true }, head: Data("fLaC".utf8), total: plain.contentLength, reachable: { true }, admitsAddress: nil)
+                : nil
+        )
+        let (heldAtPause, seek): (Int64, Int64) = pinned ? (1_126_400, 1_572_864) : (102_400, 270_000)
+        let source = RecordingByteSource(Pinnable(files: ["song": song])) { $2 }
+        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: directory.url, limit: .max)), paced: true, baseRetryDelay: .zero)
+        var received = Data()
+        let failure = await loader.run(source: source) { piece in
+            received.append(piece)
+            if Int64(received.count) == heldAtPause {
+                loader.setPaused(true)
+                loader.readPosition = seek
+            } else if Int64(received.count) > seek + 100_000 {
+                loader.setPaused(false)
+                loader.setPlaybackByte(4 * block)
+            }
+        } onElsewhere: {
+            // Only a second request starting at the seek gets here, let on so the check below fails rather than hangs
+            loader.setPaused(false)
+            loader.setPlaybackByte(4 * block)
+        }
+        #expect(failure == nil && received == song)
+        #expect(source.noted.count { $0.contains(seek) } == 1)
+    }
+
     @Test func impossibleSizesCannotOverflowARefillOrStartADownload() async throws {
         let pace = StreamLoader.Pace(paced: true, total: .max)
         pace.setReadPosition(.max)

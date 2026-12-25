@@ -108,7 +108,7 @@ struct StreamLoaderFetchTests {
         }
         #expect(failure == nil && received == file && loader.isComplete)
         let piece = Fetches.piece
-        #expect(fetches.asked == [0..<total, 2 * megabyte..<total, piece..<2 * megabyte], "the seek's block, then the gap")
+        #expect(fetches.asked == [0..<total, 2 * megabyte + 10..<total, piece..<2 * megabyte + 10], "on from the seek, then the gap")
         #expect(fetches.reached.first == piece, "the first fetch left after one piece")
         let cached = try #require(cache.completeFile(for: item.cacheKey, length: total))
         #expect(try Data(contentsOf: cached) == file)
@@ -128,7 +128,7 @@ struct StreamLoaderFetchTests {
             if Int64(received.count) == megabyte { loader.readPosition = tail + 10 }
         }
         #expect(failure == nil && received == file && loader.isComplete)
-        #expect(fetches.asked == [0..<total, tail..<total, megabyte..<tail], "the gap alone, not the held tail")
+        #expect(fetches.asked == [0..<total, tail + 10..<total, megabyte..<tail + 10], "the gap alone, not the held tail")
         #expect(fetches.reached.first == megabyte, "the first fetch left at the seek")
         let cached = try #require(cache.completeFile(for: item.cacheKey, length: total))
         #expect(try Data(contentsOf: cached) == file)
