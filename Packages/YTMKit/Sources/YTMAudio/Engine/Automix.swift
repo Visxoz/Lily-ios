@@ -479,28 +479,25 @@ enum Automix {
             maxSeconds * rate, Double(room), half(Double(tail.frames), shortTailSeconds, rate),
             half(Double(intro.frames), shortIntroSeconds, rate)
         ), 0)
-        let (frames, start, decks, style): (Int, Int, Decks?, Style)
-        if !voices.pickup, let synced = synced(
+        guard !voices.pickup, let synced = synced(
             tail: tail, intro: intro, rate: rate, room: room, voices: voices, heard: heard, gainRatio: gainRatio
-        ) {
-            (frames, start, decks) = (synced.frames, synced.start, synced.stretched?.decks)
-            // A short sync can start deep into a long fade, so check a plain handover before committing both decks.
-            let natural = min(longest, tail.outro)
-            if natural > Double(tail.frames - start) + rate, (tail.relativeDB(at: Double(start)) ?? 0) < -15,
-               let sung = voices.longest(rate: rate), sung >= natural, (voices.firstSung ?? 0) >= natural / 2 {
-                let count = Int(natural)
-                let late = energyCost(tail: tail, intro: intro, start: start, frames: frames, decks: decks)
-                let early = energyCost(tail: tail, intro: intro, start: tail.frames - count, frames: count, decks: nil)
-                if late > early + 0.5 {
-                    return Mix(frames: count, start: tail.frames - count, decks: nil, style: .crossfade)
-                }
-            }
-            let trade = bassTrade(synced.trade, tail: tail, intro: intro, start: start, frames: frames, rate: rate, decks: decks)
-            style = .blend(trade: trade)
-        } else {
+        ) else {
             return handover(tail: tail, intro: intro, rate: rate, voices: voices, heard: heard, longest: longest, gainRatio: gainRatio)
         }
-        return Mix(frames: frames, start: start, decks: decks, style: style)
+        let (frames, start, decks) = (synced.frames, synced.start, synced.stretched?.decks)
+        // A short sync can start deep into a long fade, so check a plain handover before committing both decks.
+        let natural = min(longest, tail.outro)
+        if natural > Double(tail.frames - start) + rate, (tail.relativeDB(at: Double(start)) ?? 0) < -15,
+           let sung = voices.longest(rate: rate), sung >= natural, (voices.firstSung ?? 0) >= natural / 2 {
+            let count = Int(natural)
+            let late = energyCost(tail: tail, intro: intro, start: start, frames: frames, decks: decks)
+            let early = energyCost(tail: tail, intro: intro, start: tail.frames - count, frames: count, decks: nil)
+            if late > early + 0.5 {
+                return Mix(frames: count, start: tail.frames - count, decks: nil, style: .crossfade)
+            }
+        }
+        let trade = bassTrade(synced.trade, tail: tail, intro: intro, start: start, frames: frames, rate: rate, decks: decks)
+        return Mix(frames: frames, start: start, decks: decks, style: .blend(trade: trade))
     }
 
     /// Keep the bar and tempo rules, then listen for the best place to change songs.
@@ -539,6 +536,9 @@ enum Automix {
             let skipped = end - ending
             return skipped > po && skipped > accentEdge
         }
+        // Where a window has no cues, the outgoing counts as sung up to its last word and the incoming from its first.
+        let sungOut = voices.singing?.out ?? voices.last.map { [0..<max(end - $0, 0)] } ?? []
+        let sungIn = voices.singing?.into ?? voices.first.map { [min($0, Double(intro.frames))..<Double(intro.frames)] } ?? []
         enum Attempt { case normal, asIsOnly, marked }
         func fit(o0: Double, step: Double, d: Double, barred: Bool, trying list: some Sequence<Layout>) -> (plan: Synced?, score: Double) {
             var best: Synced?
@@ -607,11 +607,11 @@ enum Automix {
                       let cost = voices.cost(tail: end, start: s, frames: Double(frames), decks: decks, rate: rate)
                 else { return }
                 // An equal-power fade holds a deck over half gain for two thirds of it. No voice sung there may smear.
-                if let clock = stretched?.clock, let decks, let singing = voices.singing {
+                if let clock = stretched?.clock, let decks {
                     let (third, twoThirds) = (Double(frames) / 3, 2 * Double(frames) / 3)
-                    let ending = singing.out.last { decks.outgoing.playedFrames($0.lowerBound - s) < twoThirds }
+                    let ending = sungOut.last { decks.outgoing.playedFrames($0.lowerBound - s) < twoThirds }
                         .map { min(decks.outgoing.playedFrames($0.upperBound - s), twoThirds) } ?? 0
-                    let opening = singing.into.first { decks.incoming.playedFrames($0.upperBound) > third }
+                    let opening = sungIn.first { decks.incoming.playedFrames($0.upperBound) > third }
                         .map { max(decks.incoming.playedFrames($0.lowerBound), third) } ?? Double(frames)
                     // The outgoing strays most at its last audible word, the incoming at its first.
                     if abs(po / clock.period(at: ending) - 1) >= sungStretch || abs(pi / clock.period(at: opening) - 1) >= sungStretch { return }
@@ -718,9 +718,10 @@ enum Automix {
             return beat.score > bar.score + earlierCost + margin ? beat.plan : bar.plan
         }
         func blend(within most: Int) -> Synced? {
+            // Keys apart never take the longer phrase a wide tempo gap falls back to
             let candidates = layouts(
                 gap: gap, most: most, detuned: heard == .detuned, outroBars: min(tail.outro, maxSeconds * rate) / (barBeats * po)
-            )
+            ).filter { heard != .apart || $0.lead + $0.ramp + $0.settle <= most }
             // The steepest ramp comes last in the list, and is tried only where nothing gentler fits on the bar or the beat.
             let gentle = candidates.prefix { gap <= steepSlope * Double($0.ramp) }
             let steepest = candidates[gentle.endIndex...]

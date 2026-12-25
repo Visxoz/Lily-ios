@@ -4,7 +4,7 @@ import Testing
 
 extension AutomixLandingTests {
     private func plan(_ tail: Automix.Analysis, _ intro: Automix.Analysis, room: Double = 30) -> (mix: Automix.Mix, voices: Automix.Voices) {
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: Double(tail.frames) / rate, introStart: 0, rate: rate)
+        let voices = heardVoices(tail, intro)
         return (Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(room * rate), voices: voices), voices)
     }
 
@@ -39,8 +39,7 @@ extension AutomixLandingTests {
         let (tail, intro) = (try window(bpm: bpm, bar: 30 - bars * 240 / bpm), try window(bpm: nil))
         let washes = try [rate, 44_100].map { other in
             let (out, next) = (tail.scaled(by: other / rate), intro.scaled(by: other / rate))
-            let voices = Automix.Voices(Sung(), tail: out, intro: next, tailEnd: 30, introStart: 0, rate: other)
-            let mix = Automix.plan(tail: out, intro: next, rate: other, room: out.frames, voices: voices)
+            let mix = Automix.plan(tail: out, intro: next, rate: other, room: out.frames, voices: heardVoices(out, next, rate: other))
             return Double(out.frames - (try #require(landing(mix), "\(mix)")).frame) / other
         }
         #expect(abs(washes[0] - 240 / bpm) < 0.001 && abs(washes[1] - washes[0]) < 0.001, "\(washes)")

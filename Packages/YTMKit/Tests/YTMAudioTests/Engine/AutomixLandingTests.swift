@@ -23,13 +23,26 @@ struct AutomixLandingTests {
         return window
     }
 
+    /// Both windows' voices as their cues heard them, with no lyrics
+    func heardVoices(_ tail: Automix.Analysis, _ intro: Automix.Analysis, rate: Double = Fixtures.rate) -> Automix.Voices {
+        Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: Double(tail.frames) / rate, introStart: 0, rate: rate)
+    }
+
+    /// The blend on one clock within `room` seconds, nil where none fits
+    func blend(
+        _ tail: Automix.Analysis, _ intro: Automix.Analysis, room: Double = 30, gain: Float = 1, heard: Automix.Harmony = .unknown,
+        rate: Double = Fixtures.rate
+    ) -> Automix.Synced? {
+        Automix.synced(
+            tail: tail, intro: intro, rate: rate, room: Int(room * rate), voices: heardVoices(tail, intro, rate: rate), heard: heard,
+            gainRatio: gain
+        )
+    }
+
     private func choose(
         _ tail: Automix.Analysis, _ intro: Automix.Analysis, room: Double = 30, gain: Float = 1, heard: Automix.Harmony = .unknown
     ) throws -> Automix.Synced {
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
-        return try #require(Automix.synced(
-            tail: tail, intro: intro, rate: rate, room: Int(room * rate), voices: voices, heard: heard, gainRatio: gain
-        ))
+        try #require(blend(tail, intro, room: room, gain: gain, heard: heard))
     }
 
     @Test func followsTwoMeasuredPhraseEdgesWithoutAddingStretch() throws {
@@ -109,11 +122,8 @@ struct AutomixLandingTests {
     }
 
     @Test func acceptsExactTempoLimitsButRejectsWiderGaps() throws {
-        func fits(_ out: Double, _ next: Double, room: Int) throws -> Bool {
-            let tail = try window(bpm: out)
-            let intro = try window(bpm: next)
-            let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
-            return Automix.synced(tail: tail, intro: intro, rate: rate, room: room * Int(rate), voices: voices, heard: .unknown) != nil
+        func fits(_ out: Double, _ next: Double, room: Double) throws -> Bool {
+            try blend(window(bpm: out), window(bpm: next), room: room) != nil
         }
         // 2 bars up to 10 BPM apart and 4 up to 30
         #expect(try fits(117, 127, room: 5))
@@ -168,9 +178,7 @@ struct AutomixLandingTests {
 
     @Test func keepsASungVoiceWithinAFifthOfItsOwnSpeed() throws {
         func layout(_ out: Double, _ last: [Range<Double>], _ next: Double, _ first: [Range<Double>]) throws -> [Int]? {
-            let (tail, intro) = (try window(bpm: out, words: last), try window(bpm: next, words: first))
-            let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
-            return Automix.synced(tail: tail, intro: intro, rate: rate, room: tail.frames, voices: voices, heard: .unknown).map { sizes($0.layout) }
+            try blend(window(bpm: out, words: last), window(bpm: next, words: first)).map { sizes($0.layout) }
         }
         // 100 into 130 BPM has the outgoing a fifth fast two thirds through 8 bars, so its last word must be over by then
         #expect(try layout(100, [], 130, []) == [1, 6, 1])
@@ -179,6 +187,13 @@ struct AutomixLandingTests {
         // And 130 into 100 the incoming a fifth fast a third through them, so its first word waits, or meets 4 bars' ramp later on
         #expect(try layout(130, [], 100, [8..<12]) == [1, 6, 1])
         #expect(try layout(130, [], 100, [5..<9]) == [0, 3, 1])
+        // A voice under half gain may stray further, the outgoing's in the last third and the incoming's in the first
+        #expect(try layout(100, [26..<28], 130, []) == [1, 6, 1])
+        #expect(try layout(130, [], 100, [2..<4]) == [1, 6, 1])
+        // With no cues to place the words, the incoming counts as sung from its first
+        var unheard = try window(bpm: 100)
+        (unheard.cues, unheard.voice) = (nil, .sung(first: 5 * rate, last: 9 * rate))
+        #expect(try blend(window(bpm: 130), unheard).map { sizes($0.layout) } == [0, 3, 1])
     }
 
     @Test func runsKeysApartPastFourBarsOnlyOverABassTradeThatHolds() throws {
@@ -186,19 +201,23 @@ struct AutomixLandingTests {
         var intro = try window(bpm: 124, bass: true)
         tail.tone = keyTone(0)
         intro.tone = keyTone(1)
-        func blend() -> (bars: Int, traded: Bool) {
-            let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
-            let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: tail.frames, voices: voices)
+        func planned() -> (bars: Int, traded: Bool) {
+            let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: tail.frames, voices: heardVoices(tail, intro))
             guard mix.decks != nil, case .blend(let trade) = mix.style else { return (0, false) }
             // Bars of about 2 s
             return (Int((Double(mix.frames) / (2 * rate)).rounded()), trade != nil)
         }
         let bass = { (tail: Range<Double>) in MusicCues(seconds: 30, vocals: [], bass: [tail], drums: [], phrases: []) }
         (tail.cues, intro.cues) = (bass(0..<30), bass(0..<30))
-        #expect(blend() == (8, true))
+        #expect(planned() == (8, true))
         // The outgoing's bass gone before the trade leaves both keys the whole low end, so 4 bars as with none to trade
         tail.cues = bass(0..<16)
-        #expect(blend() == (4, false))
+        #expect(planned() == (4, false))
+        // Nor do they fall back to 8 bars 20 BPM apart, where 4 only fit straight in over a steeper ramp
+        intro.beats = Automix.Beats(period: 60 * rate / 140, first: 0, downbeat: 0)
+        #expect(blend(tail, intro, heard: .apart).map { sizes($0.layout) } == [0, 3, 1])
+        tail.cues = bass(0..<30)
+        #expect(blend(tail, intro, heard: .apart).map { sizes($0.layout) } == [1, 6, 1])
     }
 
     @Test func bringsAQuietOpeningWordForwardOnAMarkedBar() throws {
@@ -308,7 +327,7 @@ struct AutomixLandingTests {
         tail.beats = nil
         tail.energy = Data(repeating: 200, count: 96) + Data((0..<24).map { UInt8(198 - 4 * $0) })
         intro.energy = Data(repeating: 196, count: 120)
-        let voice = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        let voice = heardVoices(tail, intro)
         func mix(_ gain: Float = 1) -> Automix.Mix {
             Automix.plan(tail: tail, intro: intro, rate: rate, room: tail.frames, voices: voice, gainRatio: gain)
         }
@@ -399,6 +418,11 @@ struct AutomixLandingTests {
         tail.energy = Data(repeating: 200, count: 56) + Data(repeating: 160, count: 64)
         let held = try choose(tail, intro)
         #expect(held.start + held.frames == tail.frames)
+        // Nor a fade that may still be sung, its singing never heard
+        tail = try window(fade: 16)
+        (tail.cues, tail.voice, tail.energy) = (nil, nil, fading)
+        let unknown = try choose(tail, intro)
+        #expect(unknown.start + unknown.frames == tail.frames)
     }
 
     @Test func givesUpNoMoreOfAFadeWhereEarlierLandingsTieAtAnySampleRate() throws {
@@ -412,11 +436,7 @@ struct AutomixLandingTests {
         #expect(sizes(mix.layout) == [0, 3, 1] && abs(Double(mix.start) / rate - top) < 0.001)
         // The same seconds at 44.1 kHz, where every landing rounds another way
         let slow = 44_100.0
-        let (scaledTail, scaledIntro) = (tail.scaled(by: slow / rate), intro.scaled(by: slow / rate))
-        let voices = Automix.Voices(Sung(), tail: scaledTail, intro: scaledIntro, tailEnd: 30, introStart: 0, rate: slow)
-        let scaled = try #require(Automix.synced(
-            tail: scaledTail, intro: scaledIntro, rate: slow, room: scaledTail.frames, voices: voices, heard: .apart
-        ))
+        let scaled = try #require(blend(tail.scaled(by: slow / rate), intro.scaled(by: slow / rate), heard: .apart, rate: slow))
         #expect(abs(Double(scaled.start) / slow - top) < 0.001 && abs(Double(scaled.frames) / slow - Double(mix.frames) / rate) < 0.001)
     }
 
@@ -428,9 +448,7 @@ struct AutomixLandingTests {
         intro.energy = Data(repeating: 200, count: 120)
         let onBar = 0.2 + 12 * 60 / 63 - 0.1 * 68.04 / 63
         for other in [rate, 44_100] {
-            let (out, next) = (tail.scaled(by: other / rate), intro.scaled(by: other / rate))
-            let voices = Automix.Voices(Sung(), tail: out, intro: next, tailEnd: 30, introStart: 0, rate: other)
-            let mix = try #require(Automix.synced(tail: out, intro: next, rate: other, room: out.frames, voices: voices, heard: .unknown))
+            let mix = try #require(blend(tail.scaled(by: other / rate), intro.scaled(by: other / rate), rate: other))
             #expect(mix.landing == .phrase && abs(Double(mix.start) / other - onBar) < 0.001, "\(other)")
         }
     }
@@ -453,9 +471,7 @@ struct AutomixLandingTests {
             #expect(clock.period(at: clock.frames) == clock.inPeriod)
         }
         // Past 30 BPM only 8 bars hold the ramp, and they don't fit
-        let intro = try window(bpm: 151)
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
-        #expect(Automix.synced(tail: tail, intro: intro, rate: rate, room: Int(9 * rate), voices: voices, heard: .unknown) == nil)
+        #expect(try blend(tail, window(bpm: 151), room: 9) == nil)
     }
 
     @Test func extendsAcrossADeepDipOnlyWithTwoClearVocalEdges() throws {
@@ -496,7 +512,7 @@ struct AutomixLandingTests {
         let intro = try window(words: [first..<2])
         var tail = try window(fade: 8)
         tail.energy = Data(repeating: 200, count: 80) + Data(repeating: 130, count: 40)
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        let voices = heardVoices(tail, intro)
         func choose(room: Double = 30) -> Automix.Mix {
             Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(room * rate), voices: voices)
         }
@@ -521,7 +537,7 @@ struct AutomixLandingTests {
         let intro = try window(words: [0..<2])
         var tail = try window(fade: 1)
         tail.beats = nil
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        let voices = heardVoices(tail, intro)
         tail.energy = Data(repeating: 200, count: 117) + Data([136, 120, 104])
         let mix = plan(tail, intro, voices: voices)
         #expect(mix.start + mix.frames == tail.frames - Int(0.75 * rate))
@@ -534,7 +550,7 @@ struct AutomixLandingTests {
         var tail = try window(fade: 6, words: [24..<28])
         tail.energy = Data(repeating: 200, count: 96) + Data(repeating: 130, count: 24)
         let intro = try window(words: [0..<2])
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        let voices = heardVoices(tail, intro)
         // Dropped whole on the downbeat the last line ends on, the rest of the fade washed under it
         let drop = plan(tail, intro, voices: voices)
         if case .drop(at: 0, rise: 0) = drop.style {} else { Issue.record("The opening must land whole, \(drop)") }
@@ -549,7 +565,7 @@ struct AutomixLandingTests {
         var provisional = intro
         provisional.cues?.detail = .provisional
         for uncertain in [provisional, try window(words: [0..<0.3])] {
-            let partial = Automix.Voices(Sung(), tail: instrumental, intro: uncertain, tailEnd: 30, introStart: 0, rate: rate)
+            let partial = heardVoices(instrumental, uncertain)
             #expect(plan(instrumental, uncertain, voices: partial).frames >= Int(rate))
         }
     }
@@ -573,7 +589,7 @@ struct AutomixLandingTests {
         var tail = try window(fade: 1)
         tail.energy = Data(repeating: 200, count: 80) + Data(repeating: 130, count: 40)
         let intro = try window(words: [0..<2])
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        let voices = heardVoices(tail, intro)
         let mix = plan(tail, intro, voices: voices)
         #expect(tail.frames - mix.start - mix.frames <= Int(1.5 * rate))
     }
@@ -602,7 +618,7 @@ struct AutomixLandingTests {
         tail.energy = Data(repeating: 200, count: 76) + Data(repeating: 130, count: 44)
         var intro = try window(bpm: 127)
         intro.energy = Data(repeating: 200, count: 120)
-        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        let voices = heardVoices(tail, intro)
         let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(12 * rate), voices: voices)
         // Two bars back the blend opens on the last loud second, and only the unsung fade is given up
         #expect(mix.decks != nil && mix.start == Int(18 * rate))
