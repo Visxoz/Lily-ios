@@ -618,6 +618,19 @@ struct DownloadsTests {
         #expect(syncCalls == ["stamp PLbad", "playlist PLbad"], "broken playlist retries alone without forcing healthy ones")
     }
 
+    @Test func aSyncDatedAheadOfAClockPutBackIsDueAgain() async throws {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let mix = Route.playlist("RDmix")
+        downloads.index.collections = [DownloadedCollection(route: mix, title: "", subtitle: "", thumbnail: nil, tracks: songs("a"))]
+        downloads.collectionSynced[mix] = .now + 3 * 24 * 60 * 60
+        rig.music.set { $0.radios["RDmix"] = songs("a", "b") }
+        downloads.refreshIfDue()
+        await downloads.refreshing?.value
+        #expect(rig.music.calls.contains("playlist RDmix"))
+        #expect(try #require(downloads.collectionSynced[mix]) <= .now)
+    }
+
     @Test func onlyAPlaylistChangedOnYouTubeLoadsWholeAsTheAppReturns() async {
         let rig = await started()
         let downloads = rig.player.downloads

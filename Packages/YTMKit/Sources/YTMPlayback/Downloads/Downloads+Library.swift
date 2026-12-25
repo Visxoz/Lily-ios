@@ -535,7 +535,8 @@ extension Downloads {
         return online == true ? String(localized: "Waiting for Wi-Fi") : String(localized: "Waiting for a connection")
     }
 
+    /// A date ahead of the clock is due too, as the clock was put back since
     private static func isDue(_ last: Date?) -> Bool {
-        last.map { -$0.timeIntervalSinceNow >= refreshEvery } ?? true
+        last.map { !(0..<refreshEvery).contains(-$0.timeIntervalSinceNow) } ?? true
     }
 }
