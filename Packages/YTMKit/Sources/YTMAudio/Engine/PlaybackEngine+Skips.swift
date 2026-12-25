@@ -14,7 +14,9 @@ extension PlaybackEngine {
     /// Within jumps in the item heard, keeping the next and announcing nothing, `echoing` rings the outgoing out as an echo
     func blend(into item: AudioItem, from seconds: Double, within: Bool = false, echoing: Bool = false) -> Bool {
         guard !paused, graph.speed == 1, playerRunning, skippedFrom == nil, let from = heard, producing === from,
-              from.deck == nil, fade == nil, !scheduled.isEmpty else { return false }
+              from.deck == nil, fade?.from.finished != false, !scheduled.isEmpty else { return false }
+        // An echo still ringing on after its item isn't worth a cut
+        fade = nil
         // A planned fade was from the old copy
         if within { plan = nil } else { dropNext(keeping: item) }
         guard let track = open(item, at: seconds, announcingStart: !within) else {
@@ -77,9 +79,11 @@ extension PlaybackEngine {
                 let beat = Self.echoBeat(of: from, rate: resume.rate)
                 // The echo takes a beat and its seam into the first repeat, then rings on with the outgoing ended
                 let sent = Int64(beat + Int(Automix.edgeSeconds * resume.rate))
-                if sent <= decoded {
+                // No longer than the incoming lasts, and nothing heard for less, as skipping on and on would echo every song passed
+                let ring = min(Double(Self.skipEchoBeats * beat), (track.duration ?? .infinity) * resume.rate - Double(track.position))
+                if sent <= decoded, Double(sent) < ring, Double(resume.frame) - from.startAt * resume.rate >= ring {
                     from.stopAt = resume.frame + sent
-                    (frames, style) = (Int64(Self.skipEchoBeats * beat), .echo(beat: beat))
+                    (frames, style) = (Int64(ring), .skip(beat: beat))
                 }
             }
             fade = Fade(from: from, length: frames, mixer: Automix.Mixer(frames: Int(frames), style: style, rate: resume.rate))

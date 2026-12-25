@@ -291,8 +291,8 @@ func voices(_ last: Double, _ first: Double) -> Automix.Voices {
 }
 
 private let styles: [Automix.Style] = [
-    .crossfade, .blend(trade: nil), .blend(trade: (2_000, 500)), .sweep(skew: false), .sweep(skew: true), .echo(beat: 1_100), .fade(.linear),
-    .fade(.smooth), .drop(at: 1_200, rise: 600), .drop(at: 0, rise: 0),
+    .crossfade, .blend(trade: nil), .blend(trade: (2_000, 500)), .sweep(skew: false), .sweep(skew: true), .echo(beat: 1_100), .skip(beat: 1_100),
+    .fade(.linear), .fade(.smooth), .drop(at: 1_200, rise: 600), .drop(at: 0, rise: 0),
 ]
 
 struct AutomixTests {
@@ -624,6 +624,22 @@ struct AutomixTests {
         let afterOpen = envelope(incoming, hz: 60, at: beat * 2) { _ in 1 }
         #expect(duringBeat < 0.25, "bass ducked during beat 1 at \(duringBeat)")
         #expect(afterOpen > 0.99, "bass open after beat 1.5 at \(afterOpen)")
+    }
+
+    @Test(arguments: [16_971, 24_000, 33_941])
+    func crossesASkipOverAsFastAsACrossfadeThenEchoes(beat: Int) {
+        let frames = 4 * beat
+        let silence = [Float](repeating: 0, count: frames)
+        // Its bass comes in with the rest, whole by a crossfade's end or the beat's
+        let across = min(beat, Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate))
+        let incoming = mixedLeft(tone(60, frames: frames), silence, style: .skip(beat: beat))
+        #expect(envelope(incoming, hz: 60, at: across / 2) { Automix.equalPower(Float($0) / Float(across)).rise } > 0.99)
+        #expect(envelope(incoming, hz: 60, at: across + 800) { _ in 1 } > 0.99, "whole from there on")
+        // The outgoing falls away as fast, though its first echo is of the whole beat
+        let outgoing = mixedLeft(silence, tone(440, frames: frames), style: .skip(beat: beat))
+        #expect(envelope(outgoing, hz: 440, at: across / 2) { Automix.equalPower(Float($0) / Float(across)).fall } > 0.99)
+        #expect(outgoing[across..<beat].allSatisfy { $0.magnitude < 1e-6 }, "gone until it echoes")
+        #expect(outgoing[(2 * beat - 2_000)..<(2 * beat)].map(abs).max() ?? 0 > 0.3, "the beat's end echoed though it was never heard")
     }
 
     @Test func echoesTheFirstBeatAndRingsOutByTheEnd() {

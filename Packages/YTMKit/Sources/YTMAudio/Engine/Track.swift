@@ -39,7 +39,7 @@ final class Track {
     var deferredMusic: AutomixAnalyses.Window?
     /// Crossfade's sound end, found once
     var foundEnd: Int64?
-    private var startAt: Double
+    private(set) var startAt: Double
     /// The file's first bytes, until there are enough to tell its container
     private var head = Data()
     private var parsed: Int64 = 0

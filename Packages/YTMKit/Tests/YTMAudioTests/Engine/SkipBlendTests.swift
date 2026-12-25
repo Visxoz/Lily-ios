@@ -11,7 +11,7 @@ struct SkipBlendTests {
     }
 
     /// Plays one for a second then blends to `name`, `first` and `also` sent in the same turn, `echoing` as a skip
-    /// with Automix on, `analyses` what Automix has kept of one
+    /// with Automix on once one's been heard for longer than its echo, `analyses` what Automix has kept of one
     private func skipping(
         to name: String, _ files: [String: Data], source: (any ByteSource)? = nil, echoing: Bool = false, analyses: AutomixAnalyses? = nil,
         also: @escaping @Sendable (isolated PlaybackEngine) -> Void = { _ in },
@@ -22,7 +22,7 @@ struct SkipBlendTests {
         let (one, next) = (try PlaybackEngineTests.fixture("one", in: files, analyses: analyses), try AudioItem.fixture(name, in: files))
         playback.engine.send(setUp)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
-        let before = await playback.render(seconds: 1)
+        let before = await playback.render(seconds: echoing ? 2.5 : 1)
         playback.engine.send { engine in
             first(engine)
             engine.play(next, from: 0, paused: false, blending: true, echoing: echoing, session: 2)
@@ -67,7 +67,7 @@ struct SkipBlendTests {
     private func echoed(_ outgoing: [Float], under incoming: [Float], beat: Int) -> [Float] {
         let frames = PlaybackEngine.skipEchoBeats * beat
         let sent = beat + Int(Automix.edgeSeconds * Fixtures.rate)
-        let mixer = Automix.Mixer(frames: frames, style: .echo(beat: beat), rate: Fixtures.rate)
+        let mixer = Automix.Mixer(frames: frames, style: .skip(beat: beat), rate: Fixtures.rate)
         return mixer.mixed(StereoBuffer(Array(incoming[..<sent])), StereoBuffer(Array(outgoing[..<sent]))).left
             + mixer.mixed(StereoBuffer(Array(incoming[sent..<frames])), nil, at: sent).left
     }
@@ -113,7 +113,7 @@ struct SkipBlendTests {
         let output = await playback.heard(seconds: 2.5)
         // Each beat past its seam, where the one before still fades under it
         let levels = (0..<PlaybackEngine.skipEchoBeats).map { peak(output[($0 * beat + 960)..<(($0 + 1) * beat)]) }
-        #expect(levels[0] > 0.45, "the beat it was skipped on plays on whole, at \(levels[0])")
+        #expect(levels[0] > 0.45, "the beat it was skipped on heard as it falls away, at \(levels[0])")
         #expect(levels[1] > 0.1 && levels[1] < 0.3, "its first echo a feedback down, at \(levels[1])")
         #expect(levels[2] < levels[1] * 0.6 && levels[3] < levels[2] * 0.6, "each echo quieter, \(levels)")
         let last = peak(output[(end - 48)..<(end + 10_000)])
@@ -131,7 +131,7 @@ struct SkipBlendTests {
         playback.engine.send { $0.play(two, from: 0, paused: false, session: 1) }
         await downloaded(playback)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 2) }
-        let before = await playback.render(seconds: 1)
+        let before = await playback.render(seconds: 2.5)
         let outgoing = await playback.state { Kept($0.heard) }
         let ahead = await playback.state { _ in outgoing.value?.position ?? 0 }
         playback.engine.send { $0.play(two, from: 0, paused: false, blending: true, echoing: true, session: 3) }
@@ -149,7 +149,7 @@ struct SkipBlendTests {
         let files = try self.files()
         // The outgoing's download stops about a quarter of a second past where it's heard, short of a beat
         let packets = try DecodableFile("one", in: files).source.packets
-        let last = try #require(packets.packet(holding: 62_000)).index
+        let last = try #require(packets.packet(holding: 134_000)).index
         let source = StallingByteSource(files: files, stalling: "one", after: Int(packets[last].offset) + Int(packets[last].size))
         let (playback, _) = try await skipping(to: "two", files, source: source, echoing: true)
         await downloaded(playback)
@@ -157,6 +157,44 @@ struct SkipBlendTests {
         let incoming = try DecodableFile("two", in: files).decode()
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
         expectClose(output[length..<length + 10_000], incoming[length...], "the incoming alone past a crossfade, nothing echoed or waited for")
+    }
+
+    @Test func aSkipSoonAfterAnEchoedOneCrossfadesTheSongPassedOver() async throws {
+        let files = try self.files()
+        let (playback, _) = try await skipping(to: "two", files, echoing: true)
+        await downloaded(playback)
+        _ = await playback.heard(seconds: 0.5)
+        let one = try AudioItem.fixture("one", in: files)
+        playback.engine.send { $0.play(one, from: 0, paused: false, blending: true, echoing: true, session: 3) }
+        await downloaded(playback)
+        let output = await playback.heard(seconds: 1)
+        let incoming = try DecodableFile("one", in: files).decode()
+        let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
+        expectClose(output[length..<length + 10_000], incoming[length...], "the third song alone past a crossfade, with no echo of the second")
+    }
+
+    @Test func aSkipOverAnEchoStillWaitingOnItsDownloadBlendsOn() async throws {
+        let files = try self.files()
+        // The second song's download stops with its echo half mixed
+        let packets = try DecodableFile("two", in: files).source.packets
+        let last = try #require(packets.packet(holding: 60_000)).index
+        let source = StallingByteSource(files: files, stalling: "two", after: Int(packets[last].offset) + Int(packets[last].size))
+        let (playback, _) = try await skipping(to: "two", files, source: source, echoing: true)
+        _ = await playback.heard(seconds: 0.5)
+        #expect(await playback.state { $0.fade != nil && !$0.scheduled.isEmpty }, "still ringing, with sound queued")
+        let one = try AudioItem.fixture("one", in: files)
+        let blending = await playback.state { engine in
+            engine.play(one, from: 0, paused: false, blending: true, echoing: true, session: 3)
+            return engine.skippedFrom != nil && !engine.scheduled.isEmpty
+        }
+        #expect(blending, "what's queued plays on while the third opens")
+    }
+
+    @Test func anEchoRingsNoLongerThanTheSongSkippedTo() async throws {
+        let files = try self.files(two: Fixtures.opusWebM(Fixtures.signal(frames: 48_000)))
+        let (playback, _) = try await skipping(to: "two", files, echoing: true)
+        await downloaded(playback)
+        #expect(await playback.state { $0.scheduled.reduce(0) { $0 + $1.frames } } == 48_000, "a second, not the echo's two")
     }
 
     @Test func aBlendedSeekBlendsWithinTheItemKeepingTheNext() async throws {

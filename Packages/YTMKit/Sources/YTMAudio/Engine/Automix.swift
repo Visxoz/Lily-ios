@@ -431,6 +431,8 @@ enum Automix {
         case sweep(skew: Bool)
         /// The outgoing item's last beats replaced by echoes of the first, `beat` frames apart, under the incoming
         case echo(beat: Int)
+        /// A skip's echo, the two items crossfaded over at most a beat and the outgoing's beat only heard again as echoes
+        case skip(beat: Int)
         /// The incoming item rises over its first `rise` frames with its bass held back, lands whole on frame `at`
         /// and takes the bass there, the outgoing low-passed away from it
         case drop(at: Int, rise: Int)

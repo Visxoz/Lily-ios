@@ -226,7 +226,10 @@ extension Automix {
         private var state: State
 
         init(frames: Int, style: Style, rate: Double) {
-            let beat = if case .echo(let beat) = style { max(beat, 1) } else { 0 }
+            let beat = switch style {
+            case .echo(let beat), .skip(let beat): max(beat, 1)
+            default: 0
+            }
             state = State(frames: frames, style: style, rate: rate, beat: beat)
         }
 
@@ -265,6 +268,8 @@ extension Automix {
                 state.mixSweep(slice, skewed: skewed)
             case .echo:
                 state.mixEcho(slice)
+            case .skip:
+                state.mixEcho(slice, crossing: min(state.beat, Int(PlaybackEngine.skipBlendSeconds * state.rate)))
             case .drop(let at, let rise):
                 state.mixDrop(slice, at: at, rise: rise)
             case .fade(let curve):
@@ -717,14 +722,16 @@ extension Automix {
             }
 
             /// The outgoing's first beat plays whole as the incoming comes in with ducked bass, then repeats a beat
-            /// apart, each echo quieter, darker and thinner, rung out by the end
-            mutating func mixEcho(_ slice: MixSlice) {
+            /// apart, each echo quieter, darker and thinner, rung out by the end. `crossing` crossfades the two over that
+            /// many frames instead, bass and all
+            mutating func mixEcho(_ slice: MixSlice, crossing: Int? = nil) {
                 guard let linePtr = line.baseAddress else { return }
                 let invBeat = 1 / Float(beat)
                 let invEdge = 1 / edge
-                let openStart = max(beat - Int(edge), 0)
+                let invCross = crossing.map { 1 / Float(max($0, 1)) }
+                let openStart = crossing == nil ? max(beat - Int(edge), 0) : 0
                 let openLength = max(min(beat / 4, Int(0.15 * rate)), 1)
-                let openEnd = min(openStart + openLength, frames)
+                let openEnd = crossing == nil ? min(openStart + openLength, frames) : 0
                 let invOpen = 1 / Float(max(openEnd - openStart, 1))
                 let lineCount = 2 * beat
                 var cursor = (slice.position % beat) * 2
@@ -742,6 +749,7 @@ extension Automix {
                             dry = ease(1 - Float(frame - beat) * invEdge)
                             send = dry * feedback
                         }
+                        if let invCross { (fadeIn, dry) = Automix.equalPower(Float(frame) * invCross) }
                         var new = Self.sample(slice.incoming, i)
                         if frame < openStart {
                             new = incomingBass.high(new)
