@@ -7,7 +7,7 @@ extension Automix {
     /// How much of each echo feeds the next
     private static let feedback: Float = 0.45
     /// How long the beat sent to the echo crossfades into its own start, in seconds, shorter ticks
-    private static let edgeSeconds = 0.01
+    static let edgeSeconds = 0.01
     /// The echo's damping, each repeat darker and thinner, in Hz
     private static let echoLowHz = 4_000.0
     private static let echoHighHz = 150.0

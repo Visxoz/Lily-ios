@@ -220,13 +220,14 @@ import AVFoundation
         engine.send { $0.prepare() }
     }
 
-    /// `blending` blends from the sounding item if this is ready soon at its rate
-    public func play(_ item: AudioItem, from seconds: Double = 0, paused: Bool = false, blending: Bool = false) {
+    /// `blending` blends from the sounding item if this is ready soon at its rate, `echoing` echoes it out under
+    /// this one as Automix does, where a plain blend crossfades
+    public func play(_ item: AudioItem, from seconds: Double = 0, paused: Bool = false, blending: Bool = false, echoing: Bool = false) {
         session += 1
         currentID = item.id
         isPlaying = !paused
         let session = session
-        engine.send { $0.play(item, from: seconds, paused: paused, blending: blending, session: session) }
+        engine.send { $0.play(item, from: seconds, paused: paused, blending: blending, echoing: echoing, session: session) }
     }
 
     /// Replaces any item queued before; nil clears it. Its download starts now.

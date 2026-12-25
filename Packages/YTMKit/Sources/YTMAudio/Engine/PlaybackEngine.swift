@@ -89,6 +89,8 @@ actor PlaybackEngine {
     }
     /// Still sounding while the item skipped to opens
     var skippedFrom: Track?
+    /// The skip under way echoes the outgoing item out, as Automix would a hard ending
+    var skipEchoes = false
     /// Bumped on every blended skip/seek so stale timers cannot cut a newer skip
     var skipToken: UInt64 = 0
     /// The item heard has ended, and the next is still opening.
@@ -197,11 +199,11 @@ actor PlaybackEngine {
         stopOutputWhenIdle(after: prepareIdleAfter)
     }
 
-    func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool = false, session: UInt64) {
+    func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool = false, echoing: Bool = false, session: UInt64) {
         self.session = session
         // Before the blend, which skips `clear`
         loop = nil
-        if blending, !paused, blend(into: item, from: seconds) { return }
+        if blending, !paused, blend(into: item, from: seconds, echoing: echoing) { return }
         observeOutputChanges()
         clear(keeping: item)
         self.paused = paused

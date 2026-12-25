@@ -373,8 +373,9 @@ final class FakeMusic: MusicService {
     private(set) var seeks: [Double] = []
     private(set) var loops: [ClosedRange<Double>?] = []
     private(set) var log: [String] = []
-    /// Items that blended out of the one before
+    /// Items that blended out of the one before, and those of them that echoed it out
     private(set) var blended: [String] = []
+    private(set) var echoed: [String] = []
     /// Records of whole files in the play cache, by cache key
     private nonisolated let cachedState = Mutex<[String: Data]>([:])
     var cached: [String: Data] {
@@ -404,9 +405,10 @@ final class FakeMusic: MusicService {
 
     func playingFormat(of _: String) async -> PlayingFormat? { nil }
 
-    func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool) {
+    func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool, echoing: Bool) {
         played.append((item, seconds, paused))
         if blending { blended.append(item.id) }
+        if echoing { echoed.append(item.id) }
         currentTime = seconds
         next = nil
         log.append("play \(item.id)")

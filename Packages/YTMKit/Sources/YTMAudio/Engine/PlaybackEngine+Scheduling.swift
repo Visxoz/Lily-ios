@@ -149,7 +149,8 @@ extension PlaybackEngine {
 
     /// Counts as the incoming item's buffer: the switch is heard as the fade starts.
     private func mixedBuffer(_ track: Track, under fade: Fade) -> (AVAudioPCMBuffer, Scheduled)? {
-        let count = min(frames(Self.bufferSeconds), Int(fade.remaining))
+        // A skip joins on its first buffer, so an echo's is no longer than a crossfade's and joins as soon
+        let count = min(frames(skippedFrom == nil ? Self.bufferSeconds : Self.skipBlendSeconds), Int(fade.remaining))
         guard track.supply() != .waiting, let (buffer, out) = acquireBuffer(track, frames: count) else { return nil }
         let first = track.position
         let gains = (incoming: gainRamp(track, frames: count), outgoing: gainRamp(fade.from, frames: count))

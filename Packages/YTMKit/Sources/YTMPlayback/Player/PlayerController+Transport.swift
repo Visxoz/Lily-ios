@@ -444,7 +444,8 @@ extension PlayerController {
     /// A load drops the engine's loop, so one kept through a reload of the same song goes again
     private func play(_ item: AudioItem, blending: Bool) {
         playback.itemID = item.id
-        audio.play(item, from: resumePosition(), paused: !isPlaying, blending: blending)
+        // With Automix on a skip echoes the old song out, as a DJ would, rather than crossfade it
+        audio.play(item, from: resumePosition(), paused: !isPlaying, blending: blending, echoing: blending && settings.value.automix)
         if let loop { audio.setLoop(loop) }
     }
 

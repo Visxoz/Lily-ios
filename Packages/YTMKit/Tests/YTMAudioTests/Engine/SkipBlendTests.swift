@@ -10,21 +10,22 @@ struct SkipBlendTests {
         ["one": try Fixtures.opusWebM(long), "two": try two ?? Fixtures.opusWebM(long.map { -$0 })]
     }
 
-    /// Plays one for a second then blends to `name`, `first` and `also` sent in the same turn
+    /// Plays one for a second then blends to `name`, `first` and `also` sent in the same turn, `echoing` as a skip
+    /// with Automix on, `analyses` what Automix has kept of one
     private func skipping(
-        to name: String, _ files: [String: Data], source: (any ByteSource)? = nil,
+        to name: String, _ files: [String: Data], source: (any ByteSource)? = nil, echoing: Bool = false, analyses: AutomixAnalyses? = nil,
         also: @escaping @Sendable (isolated PlaybackEngine) -> Void = { _ in },
         setUp: @escaping @Sendable (isolated PlaybackEngine) -> Void = { _ in },
         first: @escaping @Sendable (isolated PlaybackEngine) -> Void = { _ in }
     ) async throws -> (playback: OfflinePlayback, before: [Float]) {
         let playback = OfflinePlayback(source: source ?? MemoryByteSource(files: files))
-        let (one, next) = (try AudioItem.fixture("one", in: files), try AudioItem.fixture(name, in: files))
+        let (one, next) = (try PlaybackEngineTests.fixture("one", in: files, analyses: analyses), try AudioItem.fixture(name, in: files))
         playback.engine.send(setUp)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         let before = await playback.render(seconds: 1)
         playback.engine.send { engine in
             first(engine)
-            engine.play(next, from: 0, paused: false, blending: true, session: 2)
+            engine.play(next, from: 0, paused: false, blending: true, echoing: echoing, session: 2)
             also(engine)
         }
         return (playback, before)
@@ -60,6 +61,102 @@ struct SkipBlendTests {
         expectClose(output[length..<length + 10_000], incoming[length...], "the incoming alone after, from its start")
         #expect(await playback.state { $0.heard?.item.id == "two" && $0.heard?.hasSounded == true })
         #expect(!playback.events.contains(.advanced(id: "two")) && !playback.events.contains(.finished), "a play, not a crossing")
+    }
+
+    /// A skip's echo of `beat` frames as the mixer makes it, the outgoing ended past its beat and seam
+    private func echoed(_ outgoing: [Float], under incoming: [Float], beat: Int) -> [Float] {
+        let frames = PlaybackEngine.skipEchoBeats * beat
+        let sent = beat + Int(Automix.edgeSeconds * Fixtures.rate)
+        let mixer = Automix.Mixer(frames: frames, style: .echo(beat: beat), rate: Fixtures.rate)
+        return mixer.mixed(StereoBuffer(Array(incoming[..<sent])), StereoBuffer(Array(outgoing[..<sent]))).left
+            + mixer.mixed(StereoBuffer(Array(incoming[sent..<frames])), nil, at: sent).left
+    }
+
+    @Test(arguments: [nil, 200.0] as [Double?])
+    func anEchoedSkipRingsTheOutgoingsBeatOutUnderTheIncomingFromItsStart(bpm: Double?) async throws {
+        // At half level, so the outgoing's beat over the incoming stays clear of the limiter
+        let quiet = long.map { $0 / 2 }
+        let files = ["one": try Fixtures.opusWebM(quiet), "two": try Fixtures.opusWebM(quiet.map { -$0 })]
+        var analyses: AutomixAnalyses?
+        if let bpm {
+            var intro = Automix.Analysis.empty
+            intro.beats = Automix.Beats(period: 60 * Fixtures.rate / bpm, first: 0, downbeat: nil)
+            analyses = AutomixAnalyses()
+            analyses?.intro = intro
+        }
+        // Half a second with no beat known, and 200 BPM is taken an octave down, nearer that
+        let beat = bpm == nil ? 24_000 : 28_800
+        let frames = PlaybackEngine.skipEchoBeats * beat
+        let (playback, before) = try await skipping(to: "two", files, echoing: true, analyses: analyses)
+        await downloaded(playback)
+        let output = await playback.heard(seconds: Double(frames) / Fixtures.rate + 0.5)
+        let outgoing = try DecodableFile("one", in: files).decode(from: Int64(before.count), limit: frames)
+        let incoming = try DecodableFile("two", in: files).decode()
+        let join = Int(PlaybackEngine.joinFadeInSeconds * Fixtures.rate)
+        expectClose(
+            output[join..<frames], echoed(outgoing, under: incoming, beat: beat)[join...], within: 1e-5,
+            "one beat on from the last frame rendered, then its echoes, under the incoming from its first frame"
+        )
+        expectClose(output[frames..<frames + 10_000], incoming[frames...], "the incoming alone and whole once the echo has rung out")
+        #expect(await playback.state { $0.heard?.item.id == "two" && $0.fade == nil })
+        #expect(!playback.events.contains(.advanced(id: "two")) && !playback.events.contains(.finished), "a play, not a crossing")
+    }
+
+    @Test func anEchoedSkipDecaysToSilenceWithoutAClick() async throws {
+        // A steady tone, which a cut would step by up to its level, into an incoming still silent
+        let tone = Fixtures.wave(240_000) { Float(0.5 * sin(Double($0) * 2 * .pi * 440 / Fixtures.rate)) }
+        let files = ["one": try Fixtures.opusWebM(tone), "two": try Fixtures.opusWebM(Fixtures.signal(frames: 240_000, silence: 168_000))]
+        let (playback, _) = try await skipping(to: "two", files, echoing: true)
+        await downloaded(playback)
+        let beat = 24_000
+        let end = PlaybackEngine.skipEchoBeats * beat
+        let output = await playback.heard(seconds: 2.5)
+        // Each beat past its seam, where the one before still fades under it
+        let levels = (0..<PlaybackEngine.skipEchoBeats).map { peak(output[($0 * beat + 960)..<(($0 + 1) * beat)]) }
+        #expect(levels[0] > 0.45, "the beat it was skipped on plays on whole, at \(levels[0])")
+        #expect(levels[1] > 0.1 && levels[1] < 0.3, "its first echo a feedback down, at \(levels[1])")
+        #expect(levels[2] < levels[1] * 0.6 && levels[3] < levels[2] * 0.6, "each echo quieter, \(levels)")
+        let last = peak(output[(end - 48)..<(end + 10_000)])
+        #expect(last < 0.01, "rung out by the blend's end and silent after, at \(last)")
+        // Past the join's own fade-in, through every seam and the end
+        let worst = maxStep(output[48..<(end + 10_000)])
+        #expect(worst < 0.05, "stepped by \(worst)")
+    }
+
+    @Test func anEchoedSkipJoinsAsSoonAndDecodesNoMoreOfTheOutgoingThanItsBeat() async throws {
+        let files = try self.files()
+        let playback = OfflinePlayback(files: files)
+        let (one, two) = (try AudioItem.fixture("one", in: files), try AudioItem.fixture("two", in: files))
+        // Whole in the play cache first, so the incoming opens with more at hand than the join takes
+        playback.engine.send { $0.play(two, from: 0, paused: false, session: 1) }
+        await downloaded(playback)
+        playback.engine.send { $0.play(one, from: 0, paused: false, session: 2) }
+        let before = await playback.render(seconds: 1)
+        let outgoing = await playback.state { Kept($0.heard) }
+        let ahead = await playback.state { _ in outgoing.value?.position ?? 0 }
+        playback.engine.send { $0.play(two, from: 0, paused: false, blending: true, echoing: true, session: 3) }
+        await downloaded(playback)
+        let (joined, decoded, downloading) = await playback.state { engine in
+            (engine.scheduled.first?.frames, outgoing.value?.position ?? 0, outgoing.value?.download != nil)
+        }
+        #expect(joined == Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate), "the buffer it joins on no longer than a crossfade's")
+        let sent = Int64(24_000 + Automix.edgeSeconds * Fixtures.rate)
+        #expect(decoded == Int64(before.count) + sent && decoded <= ahead, "a beat and its seam of what was decoded, \(decoded) of \(ahead)")
+        #expect(!downloading, "its download left stopped")
+    }
+
+    @Test func anEchoedSkipCrossfadesWhatIsDecodedWhereThatIsNoWholeBeat() async throws {
+        let files = try self.files()
+        // The outgoing's download stops about a quarter of a second past where it's heard, short of a beat
+        let packets = try DecodableFile("one", in: files).source.packets
+        let last = try #require(packets.packet(holding: 62_000)).index
+        let source = StallingByteSource(files: files, stalling: "one", after: Int(packets[last].offset) + Int(packets[last].size))
+        let (playback, _) = try await skipping(to: "two", files, source: source, echoing: true)
+        await downloaded(playback)
+        let output = await playback.heard(seconds: 1)
+        let incoming = try DecodableFile("two", in: files).decode()
+        let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
+        expectClose(output[length..<length + 10_000], incoming[length...], "the incoming alone past a crossfade, nothing echoed or waited for")
     }
 
     @Test func aBlendedSeekBlendsWithinTheItemKeepingTheNext() async throws {
