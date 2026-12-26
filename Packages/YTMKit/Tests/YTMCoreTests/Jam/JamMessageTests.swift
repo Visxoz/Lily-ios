@@ -8,14 +8,16 @@ import Testing
 
     @Test func roundTripAndTruncation() throws {
         let state = JamState(queueRev: .max, entryID: .max, positionMs: 86_400_000, atRelayMs: .max, playing: true)
-        let actions: [JamAction] = [.play, .pause, .seek(ms: 86_400_000), .next, .previous, .jump(entryID: .max), .add(videoID: id, next: true), .resync]
+        let actions: [JamAction] = [.play, .pause, .seek(ms: 86_400_000), .next, .previous, .jump(entryID: .max), .add(videoID: id, next: true), .resync,
+                                    .move(entryID: .max, afterEntryID: 0), .remove(entryID: .max)]
         let entries = (0..<21).map { index in
-            JamEntry(entryID: UInt32(index), videoID: index == 0 ? "" : id, title: String(repeating: "🎻", count: 60),
+            JamEntry(entryID: UInt32(index), videoID: index < 2 ? "" : id, remoteID: index == 1 ? id : "", title: String(repeating: "🎻", count: 60),
                      artist: String(repeating: "a", count: 100), durationS: 86_400, isVideo: true, addedBySlot: .max)
         }
         let members = (0..<8).map { JamMember(slot: UInt8($0), name: "Guest") }
         var messages: [JamMessage] = [
             .state(state), .queue(rev: .max, entries: entries), .roster(members: members, permissions: [.add, .control], recipient: 7),
+            .roster(members: members, permissions: [.add, .control, .edit, .hostOnly], recipient: 7),
             .knock(name: "Guest"), .refused(.duplicate)
         ]
         messages += actions.map { .request(entryID: .max, action: $0) }
@@ -58,11 +60,11 @@ import Testing
 
     private func queue(
         videoID: String = "", duration: Int64 = 0, entry: Int64 = 0, slot: Int64 = 0,
-        rev: Int64 = 0, isVideo: Int64 = 0, count: Int = 1
+        rev: Int64 = 0, isVideo: Int64 = 0, count: Int = 1, extra: Data = Data()
     ) -> Data {
         var item = Wire.field(1, entry) + Wire.field(2, Data(videoID.utf8))
         item += Wire.field(3, Data()) + Wire.field(4, Data())
-        item += Wire.field(5, duration) + Wire.field(6, isVideo) + Wire.field(7, slot)
+        item += Wire.field(5, duration) + Wire.field(6, isVideo) + Wire.field(7, slot) + extra
         var body = Wire.field(1, rev)
         for _ in 0..<count { body += Wire.field(2, item) }
         return Wire.field(2, body)
@@ -85,6 +87,45 @@ import Testing
         }
     }
 
+    @Test func anEntryNeverCarriesBothIDsOrABadRemoteOne() throws {
+        let remote = Wire.field(8, Data(id.utf8))
+        let entry = JamEntry(entryID: 0, videoID: "", remoteID: id, title: "", artist: "", durationS: 0, isVideo: false, addedBySlot: 0)
+        #expect(try JamMessage.decode(queue(extra: remote)) == .queue(rev: 0, entries: [entry]))
+        let bad = ["", "abcdefghij", "abcdefghijkl", "abcd.efghij", "youtube.com"].map { Wire.field(8, Data($0.utf8)) }
+        for extra in bad + [Wire.field(8, 1), remote + remote] {
+            #expect(throws: (any Error).self) { try JamMessage.decode(queue(extra: extra)) }
+        }
+        #expect(throws: (any Error).self) { try JamMessage.decode(queue(videoID: id, extra: remote)) }
+        for (videoID, remoteID) in [(id, id), ("", "youtube.com")] {
+            let entry = JamEntry(entryID: 0, videoID: videoID, remoteID: remoteID, title: "", artist: "", durationS: 0, isVideo: false, addedBySlot: 0)
+            #expect(throws: (any Error).self) { try JamMessage.queue(rev: 0, entries: [entry]).encoded() }
+        }
+    }
+
+    @Test func newPermissionsStayOutOfTheFieldOlderGuestsCheck() throws {
+        let members = [JamMember(slot: 7, name: "Guest")]
+        for raw: UInt8 in 0...15 {
+            let data = try JamMessage.roster(members: members, permissions: JamPermissions(rawValue: raw), recipient: 7).encoded()
+            let envelope = try #require(Wire.fields(of: ArraySlice(data)))
+            let body = try #require(Wire.bytes(1, in: envelope))
+            let fields = try #require(Wire.fields(of: body))
+            #expect(Wire.varint(2, in: fields) == UInt64(raw & 3))
+            #expect(Wire.varint(4, in: fields) == (raw > 3 ? UInt64(raw >> 2) : nil))
+        }
+        #expect(throws: (any Error).self) {
+            try JamMessage.roster(members: members, permissions: JamPermissions(rawValue: 16), recipient: 7).encoded()
+        }
+    }
+
+    @Test func anOlderHostAllowsNeitherEditingNorHostOnly() throws {
+        guard case .roster(_, let permissions, _) = try JamMessage.decode(roster(permissions: 3)) else {
+            Issue.record("Not a roster")
+            return
+        }
+        #expect(permissions == [.add, .control])
+        #expect(throws: (any Error).self) { try JamMessage.decode(roster(recipient: Wire.field(3, 7) + Wire.field(4, Data()))) }
+    }
+
     private func state(_ number: UInt64, _ value: Int64) -> Data {
         var body = Data()
         for field in UInt64(1)...5 { body += Wire.field(field, field == number ? value : 0) }
@@ -95,6 +136,7 @@ import Testing
         let largest = Int64(UInt32.max)
         let tests: [(Int64, (Int64) -> Data)] = [
             (255, { roster(slot: $0) }), (3, { roster(permissions: $0) }),
+            (3, { roster(recipient: Wire.field(3, 7) + Wire.field(4, $0)) }),
             (255, { queue(slot: $0) }), (86_400, { queue(duration: $0) }), (1, { queue(isVideo: $0) }),
             (largest, { queue(entry: $0) }), (largest, { queue(rev: $0) }),
             (largest, { state(1, $0) }), (largest, { state(2, $0) }),
@@ -102,6 +144,9 @@ import Testing
             (86_400_000, { Wire.field(11, Wire.field(1, 0) + Wire.field(4, $0)) }),
             (largest, { Wire.field(11, Wire.field(1, $0) + Wire.field(7, 0)) }),
             (largest, { Wire.field(11, Wire.field(1, 0) + Wire.field(7, $0)) }),
+            (largest, { Wire.field(11, Wire.field(1, 0) + Wire.field(10, Wire.field(1, $0) + Wire.field(2, 0))) }),
+            (largest, { Wire.field(11, Wire.field(1, 0) + Wire.field(10, Wire.field(1, 0) + Wire.field(2, $0))) }),
+            (largest, { Wire.field(11, Wire.field(1, 0) + Wire.field(11, $0)) }),
             (1, { next in
                 let add = Wire.field(1, Data(id.utf8)) + Wire.field(2, next)
                 return Wire.field(11, Wire.field(1, 0) + Wire.field(8, add))
@@ -140,6 +185,8 @@ import Testing
             Wire.field(10, Wire.field(1, Data([0xFF]))), Wire.field(10, Wire.field(1, Data(count: 8_000))),
             knock + knock, knock + Data([0]), knock + overflow,
             Wire.field(11, Wire.field(1, 0) + Wire.field(2, 1) + Wire.field(3, 1)),
+            Wire.field(11, Wire.field(1, 0) + Wire.field(10, Wire.field(1, 1))),
+            Wire.field(11, Wire.field(1, 0) + Wire.field(10, Wire.field(1, 1) + Wire.field(2, 2)) + Wire.field(11, 1)),
             Wire.field(10, Wire.field(1, Data()) + Data([0x0D, 1, 2, 3, 4])),
         ]
         for data in invalid { #expect(throws: (any Error).self) { try JamMessage.decode(data) } }

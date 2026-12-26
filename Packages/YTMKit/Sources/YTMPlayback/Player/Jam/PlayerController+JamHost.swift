@@ -147,6 +147,7 @@ extension PlayerController {
             guard !pending.contains(where: { $0.id == id }) else { return sendJam(.refused(.duplicate), to: slot) }
             link.additions[slot, default: []].append((id, next))
             if pending.isEmpty { lookUpAddition(from: slot, link: link) }
+        case .move, .remove: sendJam(.refused(.unavailable), to: slot)
         }
     }
 

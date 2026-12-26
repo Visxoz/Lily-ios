@@ -18,6 +18,7 @@ struct JamRoom {
 
     private let id = UInt32.random(in: .min ... .max)
     private var guests: [UInt8: Guest] = [:]
+    private var songChanges = JamMinute(20)
     private(set) var window: [JamEntry] = []
     private(set) var revision: UInt32 = 0
     private var last: JamState?
@@ -64,9 +65,20 @@ struct JamRoom {
         case .jump(let target):
             guard permissions.contains(.control) else { return .permission }
             guard window.contains(where: { $0.entryID == target }) else { return .stale }
+            guard songChanges.accept(at: now) else { return .limit }
+        case .remove(let target), .move(let target, _):
+            guard permissions.contains(.edit) else { return .permission }
+            let left = window.drop { $0.entryID != current }
+            guard left.dropFirst().contains(where: { $0.entryID == target }) else { return .stale }
+            if case .move(_, let anchor) = action {
+                guard anchor != target, left.contains(where: { $0.entryID == anchor }) else { return .stale }
+            }
         default:
             guard permissions.contains(.control) else { return .permission }
             guard current == entry else { return .stale }
+            if action == .next || action == .previous {
+                guard songChanges.accept(at: now) else { return .limit }
+            }
         }
         return nil
     }

@@ -67,6 +67,64 @@ struct JamRoomTests {
         #expect(add(at: 60_000) == nil)
     }
 
+    /// Songs 1 to 4 with the second playing
+    private func editing(
+        _ action: JamAction, from slot: UInt8 = 1, current: UInt32? = 2, permissions: JamPermissions = .edit
+    ) -> JamRefusal? {
+        var room = JamRoom()
+        _ = room.approve(1)
+        _ = room.connected(1, true)
+        _ = room.update((1...4).map(entry))
+        return room.check(action, from: slot, against: 2, current: current, permissions: permissions, at: 0)
+    }
+
+    @Test func onlyApprovedGuestsWithPermissionEditTheQueue() {
+        for action in [JamAction.move(entryID: 4, afterEntryID: 2), .remove(entryID: 4)] {
+            #expect(editing(action) == nil)
+            #expect(editing(action, permissions: [.add, .control, .hostOnly]) == .permission)
+            #expect(editing(action, from: 2) == .permission)
+        }
+    }
+
+    @Test func guestsOnlyMoveOrRemoveSongsStillToCome() {
+        for target: UInt32 in [1, 2, 5] {
+            #expect(editing(.remove(entryID: target)) == .stale)
+            #expect(editing(.move(entryID: target, afterEntryID: 3)) == .stale)
+        }
+        for current: UInt32? in [nil, 5] {
+            #expect(editing(.remove(entryID: 4), current: current) == .stale)
+        }
+    }
+
+    @Test func guestsOnlyMoveSongsAfterTheCurrentOneOrLater() {
+        #expect(editing(.move(entryID: 3, afterEntryID: 4)) == nil)
+        for anchor: UInt32 in [1, 3, 5] {
+            #expect(editing(.move(entryID: 3, afterEntryID: anchor)) == .stale)
+        }
+    }
+
+    @Test func guestsShareTwentySongChangesAMinute() {
+        var room = JamRoom()
+        for slot: UInt8 in 1...2 {
+            #expect(room.approve(slot) == true)
+            #expect(room.connected(slot, true) == true)
+        }
+        #expect(room.update([entry(1), entry(2)]) == true)
+        func check(_ action: JamAction, from slot: UInt8 = 1, against id: UInt32 = 1, permissions: JamPermissions = .control, at now: Int64 = 0) -> JamRefusal? {
+            room.check(action, from: slot, against: id, current: 1, permissions: permissions, at: now)
+        }
+        let changes = [JamAction.next, .previous, .jump(entryID: 2)]
+        for index in 0..<20 {
+            #expect(check(changes[index % 3], permissions: .add) == .permission)
+            #expect(check(.next, against: 2) == .stale)
+            #expect(check(.jump(entryID: 3)) == .stale)
+            #expect(check(changes[index % 3], from: UInt8(index % 2 + 1)) == nil)
+        }
+        for action in changes { #expect(check(action, from: 2, at: 59_999) == .limit) }
+        #expect(check(.pause, at: 59_999) == nil)
+        #expect(check(.next, at: 60_000) == nil)
+    }
+
     @Test func windowSlidesOnlyWhenNeededAndDoesNotExposePastSongsOnJoin() {
         var room = JamRoom()
         let list = (0..<42).map { entry(UInt32($0)) }

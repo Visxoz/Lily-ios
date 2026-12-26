@@ -8,12 +8,13 @@ extension JamMessage {
         let body = try envelope.bytes(tag)
         switch tag {
         case 1:
-            let fields = try Fields(body, through: 3, repeating: 1)
+            let fields = try Fields(body, through: 4, repeating: 1)
             let members = try fields.list(1, limit: 8).map { item in
                 let member = try Fields(item, through: 2)
                 return try JamMember(slot: member.integer(1), name: member.string(2))
             }
-            let permissions = try JamPermissions(rawValue: fields.integer(2, max: 3))
+            let extra: UInt8 = try fields.has(4) ? fields.integer(4, max: 3) : 0
+            let permissions = try JamPermissions(rawValue: fields.integer(2, max: 3) | extra << 2)
             guard Set(members.map(\.slot)).count == members.count else { throw YTMError.unreadable }
             let recipient: UInt8 = try fields.integer(3)
             try RosterData.check(recipient, in: members)
@@ -21,11 +22,13 @@ extension JamMessage {
         case 2:
             let fields = try Fields(body, through: 2, repeating: 2)
             let entries = try fields.list(2, limit: Self.queueLimit).map { item in
-                let entry = try Fields(item, through: 7)
+                let entry = try Fields(item, through: 8)
                 let id = try entry.string(2)
                 if !id.isEmpty { _ = try YTMusic.videoId(id) }
+                let remoteID = try entry.has(8) ? YTMusic.videoId(entry.string(8)) : ""
+                guard id.isEmpty || remoteID.isEmpty else { throw YTMError.unreadable }
                 return try JamEntry(
-                    entryID: entry.integer(1), videoID: id, title: entry.string(3), artist: entry.string(4),
+                    entryID: entry.integer(1), videoID: id, remoteID: remoteID, title: entry.string(3), artist: entry.string(4),
                     durationS: entry.integer(5, max: 86_400), isVideo: entry.boolean(6), addedBySlot: entry.integer(7)
                 )
             }
@@ -45,7 +48,7 @@ extension JamMessage {
             let fields = try Fields(body, through: 1)
             return try .knock(name: JamMember(slot: 0, name: fields.string(1)).name)
         case 11:
-            let fields = try Fields(body, through: 9)
+            let fields = try Fields(body, through: 11)
             return try .request(entryID: fields.integer(1), action: fields.action())
         default: throw YTMError.unreadable
         }
@@ -74,6 +77,10 @@ extension JamMessage {
             }
             guard let selected else { throw YTMError.unreadable }
             return selected
+        }
+
+        func has(_ number: UInt64) -> Bool {
+            values.contains { $0.number == number }
         }
 
         func bytes(_ number: UInt64) throws -> ArraySlice<UInt8> {
@@ -107,13 +114,17 @@ extension JamMessage {
         }
 
         func action() throws -> JamAction {
-            let tag = try choice([2, 3, 4, 5, 6, 7, 8, 9])
+            let tag = try choice([2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
             switch tag {
             case 4: return try .seek(ms: integer(4, max: 86_400_000))
             case 7: return try .jump(entryID: integer(7))
             case 8:
                 let add = try Fields(bytes(8), through: 2)
                 return try .add(videoID: YTMusic.videoId(add.string(1)), next: add.boolean(2))
+            case 10:
+                let move = try Fields(bytes(10), through: 2)
+                return try .move(entryID: move.integer(1), afterEntryID: move.integer(2))
+            case 11: return try .remove(entryID: integer(11))
             default:
                 guard try boolean(tag) else { throw YTMError.unreadable }
                 switch tag {

@@ -15,15 +15,21 @@ public struct JamMember: Equatable, Sendable {
 public struct JamEntry: Equatable, Sendable {
     public let entryID: UInt32
     public let videoID: String
+    /// Only for artwork and saving, a guest never plays it
+    public let remoteID: String
     public let title: String
     public let artist: String
     public let durationS: UInt32
     public let isVideo: Bool
     public let addedBySlot: UInt8
 
-    public init(entryID: UInt32, videoID: String, title: String, artist: String, durationS: UInt32, isVideo: Bool, addedBySlot: UInt8) {
+    public init(
+        entryID: UInt32, videoID: String, remoteID: String = "", title: String, artist: String, durationS: UInt32,
+        isVideo: Bool, addedBySlot: UInt8
+    ) {
         self.entryID = entryID
         self.videoID = videoID
+        self.remoteID = remoteID
         self.title = JamMessage.plain(title, limit: 120)
         self.artist = JamMessage.plain(artist, limit: 80)
         self.durationS = durationS
@@ -57,6 +63,8 @@ public struct JamPermissions: OptionSet, Sendable {
 
     public static let add = Self(rawValue: 1)
     public static let control = Self(rawValue: 2)
+    public static let edit = Self(rawValue: 4)
+    public static let hostOnly = Self(rawValue: 8)
 }
 
 public enum JamAction: Equatable, Sendable {
@@ -68,6 +76,8 @@ public enum JamAction: Equatable, Sendable {
     case jump(entryID: UInt32)
     case add(videoID: String, next: Bool)
     case resync
+    case move(entryID: UInt32, afterEntryID: UInt32)
+    case remove(entryID: UInt32)
 }
 
 public enum JamRefusal: UInt8, Sendable {
@@ -133,13 +143,15 @@ public enum JamMessage: Equatable, Sendable {
         private let body: Data
 
         init(_ members: [JamMember], permissions: JamPermissions) throws {
-            guard members.count <= 8, permissions.rawValue <= 3 else { throw YTMError.unreadable }
+            guard members.count <= 8, permissions.rawValue <= 15 else { throw YTMError.unreadable }
             self.members = members
             var body = Data()
             for member in members {
                 body += Protobuf.field(1, Protobuf.field(1, Int64(member.slot)) + Protobuf.field(2, Data(member.name.utf8)))
             }
-            body += Protobuf.field(2, Int64(permissions.rawValue))
+            // 1.1.0 refuses the whole roster if field 2 is over 3
+            body += Protobuf.field(2, Int64(permissions.rawValue & 3))
+            if permissions.rawValue > 3 { body += Protobuf.field(4, Int64(permissions.rawValue >> 2)) }
             self.body = body
         }
 
@@ -163,7 +175,8 @@ public enum JamMessage: Equatable, Sendable {
             guard entries.count <= Self.queueLimit else { throw YTMError.unreadable }
             var body = Protobuf.field(1, Int64(rev))
             for entry in entries {
-                guard entry.durationS <= 86_400, entry.videoID.isEmpty || (try? YTMusic.videoId(entry.videoID)) != nil else {
+                let ids = [entry.videoID, entry.remoteID].filter { !$0.isEmpty }
+                guard entry.durationS <= 86_400, ids.count <= 1, ids.allSatisfy(\.isYouTubeVideoID) else {
                     throw YTMError.unreadable
                 }
                 var item = Protobuf.field(1, Int64(entry.entryID))
@@ -173,6 +186,7 @@ public enum JamMessage: Equatable, Sendable {
                 item += Protobuf.field(5, Int64(entry.durationS))
                 item += Protobuf.field(6, entry.isVideo ? 1 : 0)
                 item += Protobuf.field(7, Int64(entry.addedBySlot))
+                if !entry.remoteID.isEmpty { item += Protobuf.field(8, Data(entry.remoteID.utf8)) }
                 body += Protobuf.field(2, item)
             }
             result = Protobuf.field(2, body)
@@ -209,6 +223,9 @@ public enum JamMessage: Equatable, Sendable {
             let text = try YTMusic.videoId(id)
             return Protobuf.field(8, Protobuf.field(1, Data(text.utf8)) + Protobuf.field(2, next ? 1 : 0))
         case .resync: return Protobuf.field(9, 1)
+        case .move(let entryID, let afterEntryID):
+            return Protobuf.field(10, Protobuf.field(1, Int64(entryID)) + Protobuf.field(2, Int64(afterEntryID)))
+        case .remove(let entryID): return Protobuf.field(11, Int64(entryID))
         }
     }
 }
