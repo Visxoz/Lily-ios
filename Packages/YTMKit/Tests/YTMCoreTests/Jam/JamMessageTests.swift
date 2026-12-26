@@ -117,6 +117,17 @@ import Testing
         }
     }
 
+    @Test func aLaterVersionsPermissionsGrantNothingAndRefuseNothing() throws {
+        for extra: Int64 in [7, .max, -1] {
+            let data = roster(recipient: Wire.field(3, 7) + Wire.field(4, extra))
+            guard case .roster(_, let permissions, _) = try JamMessage.decode(data) else {
+                Issue.record("Not a roster")
+                return
+            }
+            #expect(permissions == [.edit, .hostOnly])
+        }
+    }
+
     @Test func anOlderHostAllowsNeitherEditingNorHostOnly() throws {
         guard case .roster(_, let permissions, _) = try JamMessage.decode(roster(permissions: 3)) else {
             Issue.record("Not a roster")
@@ -136,7 +147,6 @@ import Testing
         let largest = Int64(UInt32.max)
         let tests: [(Int64, (Int64) -> Data)] = [
             (255, { roster(slot: $0) }), (3, { roster(permissions: $0) }),
-            (3, { roster(recipient: Wire.field(3, 7) + Wire.field(4, $0)) }),
             (255, { queue(slot: $0) }), (86_400, { queue(duration: $0) }), (1, { queue(isVideo: $0) }),
             (largest, { queue(entry: $0) }), (largest, { queue(rev: $0) }),
             (largest, { state(1, $0) }), (largest, { state(2, $0) }),

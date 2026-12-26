@@ -54,13 +54,8 @@ extension PlayerController {
             if jam?.permissions != permissions { jam?.permissions = permissions }
             guard playsOnHost != wasOnHost else { return }
             jam?.hostState = wasOnHost ? nil : guest.state
-            if !wasOnHost {
-                // Left paused when it ends too, so no phone starts playing by surprise
-                jam?.pausedHere = true
-                guest.forgetPause()
-                forgetInterruptionResume()
-                dropJamSong(guest)
-            }
+            jam?.sittingOut = wasOnHost && guest.entry?.songID.isEmpty == true
+            if !wasOnHost { leaveJamToHost(guest) }
         case .queue(let revision, let entries):
             guest.revision = revision
             if jam?.queue != entries { jam?.updateQueue(entries) }
@@ -76,8 +71,12 @@ extension PlayerController {
                 if current != nil { clearJamSong() }
                 return
             }
-            // The music may have moved to the host alone, whose roster can come after this
-            if entries.allSatisfy(\.videoID.isEmpty) { dropJamSong(guest) }
+            // The host may be playing alone, whose roster can come after this, or never if it's quickly turned off
+            if entries.contains(where: { !$0.remoteID.isEmpty }) {
+                leaveJamToHost(guest)
+            } else if entries.allSatisfy(\.videoID.isEmpty) {
+                dropJamSong(guest)
+            }
             if let waiting = guest.waiting, waiting.queueRev == revision { followJam(waiting, guest) }
         case .state(let state):
             followJam(state, guest)
@@ -152,7 +151,7 @@ extension PlayerController {
         if jam?.entryID != entry.entryID { jam?.entryID = entry.entryID }
         if jam?.sittingOut == true { jam?.sittingOut = false }
         if current != nil { clearJamSong() }
-        if entry.videoID.isEmpty { return sitOutJamSong() }
+        if entry.songID.isEmpty, !playsOnHost { return sitOutJamSong() }
         startJamSong(guest)
     }
 
@@ -266,6 +265,14 @@ extension PlayerController {
         guard let guest = jamGuest else { return }
         dropJamSong(guest)
         if jam?.sittingOut == false { jam?.sittingOut = true }
+    }
+
+    /// Left paused when the host stops playing alone too, so no phone starts playing by surprise
+    private func leaveJamToHost(_ guest: JamGuest) {
+        if jam?.pausedHere == false { jam?.pausedHere = true }
+        guest.forgetPause()
+        forgetInterruptionResume()
+        dropJamSong(guest)
     }
 
     private func dropJamSong(_ guest: JamGuest) {

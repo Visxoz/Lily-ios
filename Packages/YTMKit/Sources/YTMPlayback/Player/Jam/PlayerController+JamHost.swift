@@ -129,17 +129,23 @@ extension PlayerController {
             guard queue.nextIndex(user: true, repeat: repeatMode) != nil else {
                 return sendJam(.refused(.unavailable), to: slot)
             }
-            guard link.room.songChanges.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
             next()
         case .previous:
-            guard link.room.songChanges.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
             previous()
-        case .seek(let ms): seek(to: Double(ms) / 1_000)
+        case .seek(let ms):
+            let target = Double(ms) / 1_000
+            // The song would end there and the next begin. With no length yet, anywhere could be its end.
+            if target > playback.duration - 3 {
+                guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
+            }
+            seek(to: target)
         case .jump(let target):
             guard let index = queue.entries.firstIndex(where: { UInt32(exactly: $0.id) == target }) else {
                 return sendJam(.refused(.stale), to: slot)
             }
-            guard link.room.songChanges.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
             jump(to: index)
         case .resync:
             sendRoster(to: slot)
@@ -156,13 +162,15 @@ extension PlayerController {
         case .move(let target, let anchor):
             guard let from = remainingIndex(of: target), let after = remainingIndex(of: anchor),
                   from != queue.currentIndex, from != after else { return sendJam(.refused(.stale), to: slot) }
-            guard link.room.edits.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            // Already there
+            guard from != after + 1 else { return }
+            guard link.room.take(\.edits, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
             moveQueue(fromOffsets: [from], toOffset: after + 1)
         case .remove(let target):
             guard let index = remainingIndex(of: target), index != queue.currentIndex else {
                 return sendJam(.refused(.stale), to: slot)
             }
-            guard link.room.edits.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard link.room.take(\.edits, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
             removeEntries { UInt32(exactly: $0.id) == target }
         }
     }

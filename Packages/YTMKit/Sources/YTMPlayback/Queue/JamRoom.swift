@@ -6,8 +6,15 @@ struct JamOrigin: Equatable, Sendable {
 }
 
 struct JamRoom {
+    struct Changes {
+        var songs: JamMinute
+        var edits: JamMinute
+    }
+
     private struct Guest {
         var connected = false
+        // Half of what everyone shares, so no one guest can use it all up
+        var changes = Changes(songs: JamMinute(10), edits: JamMinute(4))
         var lookups = JamMinute(10)
         // Each one costs the host three messages from the budget everyone shares
         var resyncs = JamBucket(burst: 3, everyMs: 5_000)
@@ -18,9 +25,8 @@ struct JamRoom {
 
     private let id = UInt32.random(in: .min ... .max)
     private var guests: [UInt8: Guest] = [:]
-    // For all guests together, and only what goes through counts
-    var songChanges = JamMinute(20)
-    var edits = JamMinute(20)
+    // An edit sends seven guests two messages each, more would hold up play and pause behind them
+    private var changes = Changes(songs: JamMinute(20), edits: JamMinute(8))
     private(set) var window: [JamEntry] = []
     private(set) var revision: UInt32 = 0
     private var last: JamState?
@@ -79,6 +85,14 @@ struct JamRoom {
             guard current == entry else { return .stale }
         }
         return nil
+    }
+
+    /// Only once a request is sure to apply. The guest's own limit is read first, so neither is used when the other refuses.
+    mutating func take(_ kind: WritableKeyPath<Changes, JamMinute>, from slot: UInt8, at now: Int64) -> Bool {
+        guard var own = guests[slot]?.changes, now >= own[keyPath: kind].nextMs,
+              changes[keyPath: kind].accept(at: now), own[keyPath: kind].accept(at: now) else { return false }
+        guests[slot]?.changes = own
+        return true
     }
 
     func refusal(for id: String, from slot: UInt8, queue: Queue<Track>) -> JamRefusal? {

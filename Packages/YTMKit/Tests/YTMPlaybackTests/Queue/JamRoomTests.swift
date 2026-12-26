@@ -103,6 +103,21 @@ struct JamRoomTests {
         }
     }
 
+    @Test(arguments: [(\JamRoom.Changes.songs, 10), (\.edits, 4)])
+    func eachGuestGetsHalfTheRoomsChangesAndARefusalUsesNeither(kind: WritableKeyPath<JamRoom.Changes, JamMinute> & Sendable, share: Int) {
+        var room = JamRoom()
+        for slot: UInt8 in 1...3 { #expect(room.approve(slot) == true) }
+        func taken(by slot: UInt8, at now: Int64, room: inout JamRoom) -> Int {
+            (0..<share * 3).count { _ in room.take(kind, from: slot, at: now) }
+        }
+        #expect(taken(by: 1, at: 0, room: &room) == share)
+        #expect(taken(by: 2, at: 0, room: &room) == share)
+        #expect(taken(by: 3, at: 59_999, room: &room) == 0)
+        #expect(taken(by: 3, at: 60_000, room: &room) == share)
+        #expect(taken(by: 4, at: 60_000, room: &room) == 0)
+        #expect(taken(by: 1, at: 60_000, room: &room) == share)
+    }
+
     @Test func windowSlidesOnlyWhenNeededAndDoesNotExposePastSongsOnJoin() {
         var room = JamRoom()
         let list = (0..<42).map { entry(UInt32($0)) }

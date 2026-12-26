@@ -36,6 +36,7 @@ extension JamGuestTests {
         #expect(rig.audio.played.isEmpty && rig.audio.prepares == 0 && rig.audio.warmed.isEmpty)
         #expect(!rig.music.calls.contains { $0.hasPrefix("stream") || $0.hasPrefix("premium") || $0.hasPrefix("jam") })
         #expect(rig.history.history.tracks.isEmpty && connection.received.isEmpty)
+        #expect(player.jam?.sittingOut == false)
         expectSilent(rig)
     }
 
@@ -90,6 +91,55 @@ extension JamGuestTests {
         await rig.settle()
         #expect(player.isPlaying && rig.audio.played.count == 2)
         #expect(connection.received.isEmpty)
+    }
+
+    /// As when a newer roster took the place of the one that said so
+    @Test func aHostOnlyQueueAloneKeepsThePhonePausedButAPrivateOneDoesNot() async {
+        for remote in [first, ""] {
+            let rig = await started()
+            _ = await join(rig)
+            await follow(rig, state())
+            rig.player.receiveJamGuest(.queue(rev: 3, entries: [shown(4, remote)]))
+            #expect(rig.player.jam?.pausedHere == !remote.isEmpty)
+            await follow(rig, state(rev: 3))
+            #expect(rig.player.jam?.sittingOut == remote.isEmpty)
+            expectSilent(rig)
+            rig.player.jamGuest?.starts = JamStarts()
+            rig.player.receiveJamGuest(.queue(rev: 4, entries: [entry(4, first)]))
+            await follow(rig, state(rev: 4))
+            #expect(rig.audio.played.count == (remote.isEmpty ? 2 : 1))
+        }
+    }
+
+    @Test func aPrivateSongStillSitsOutOnceHostOnlyEnds() async {
+        let rig = await started()
+        _ = await join(rig, permissions: [.hostOnly], entries: [shown(4, "")])
+        await follow(rig, state())
+        #expect(rig.player.jam?.sittingOut == false)
+        rig.player.receiveJamGuest(roster([]))
+        #expect(rig.player.jam?.sittingOut == true && !rig.player.isLoadingJamSong)
+    }
+
+    @Test func reconnectingToAHostOnlyJamStaysSilentThenPaused() async {
+        let rig = await started()
+        let connection = await join(rig)
+        await follow(rig, state())
+        func snapshot(_ permissions: JamPermissions, _ rev: UInt32, _ entries: [JamEntry]) async {
+            connection.emit(.message(roster(permissions), from: 0))
+            connection.emit(.message(.queue(rev: rev, entries: entries), from: 0))
+            connection.emit(.message(state(rev: rev), from: 0))
+            await rig.settle()
+        }
+        await snapshot([.hostOnly], 3, [shown(4, first)])
+        connection.emit(.reconnecting)
+        connection.emit(.connected)
+        await snapshot([.hostOnly], 3, [shown(4, first)])
+        #expect(rig.player.playsOnHost && rig.player.hostPosition == 0 && rig.audio.played.count == 1)
+        expectSilent(rig)
+        rig.player.jamGuest?.starts = JamStarts()
+        await snapshot([], 4, [entry(4, first)])
+        #expect(rig.player.jam?.pausedHere == true && rig.audio.played.count == 1)
+        expectSilent(rig)
     }
 
     @Test func listeningCannotBringTheMusicBackAfterHostOnly() async throws {

@@ -110,6 +110,35 @@ import Testing
         #expect(try !passes(at: 2_000))
     }
 
+    @Test func aQueueWithNothingToPlayReplacesAWaitingPlayableOne() throws {
+        var host = JamHost()
+        let own = Curve25519.KeyAgreement.PrivateKey()
+        var guest = try JamCipher(invite: host.invite, own: own)
+        let key = own.publicKey.rawRepresentation
+        var sequence = JamSequence()
+        try sequence.reconnect()
+        _ = host.knock(slot: 1, guestKey: key, sealed: try guest.seal(JamMessage.knock(name: "Listener").encoded(), sequence: &sequence))
+        _ = host.approve(1)
+        _ = host.joined(1, guestKey: key)
+        func queue(_ rev: UInt32, videoID: String, remoteID: String) -> JamMessage {
+            .queue(rev: rev, entries: [JamEntry(
+                entryID: 1, videoID: videoID, remoteID: remoteID, title: "", artist: "", durationS: 0, isVideo: false, addedBySlot: 0
+            )])
+        }
+        let blank = queue(2, videoID: "", remoteID: "abcdefghijk")
+        var outbox = JamOutbox()
+        try outbox.publish(queue(1, videoID: "abcdefghijk", remoteID: ""), to: [1])
+        try outbox.publish(blank, to: [1])
+        guard case .send(let frame) = try outbox.next(host: host, sequence: &sequence, at: 0) else {
+            Issue.record("Nothing sent")
+            return
+        }
+        // Past the frame's type and slot
+        let sent = try guest.open(Data(frame.dropFirst(2)))
+        #expect(try JamMessage.decode(sent) == blank)
+        #expect(try outbox.next(host: host, sequence: &sequence, at: 0) == nil)
+    }
+
     @Test func sevenGuestsAndBackpressure() throws {
         var host = JamHost()
         var sequence = JamSequence()

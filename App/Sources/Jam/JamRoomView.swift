@@ -26,7 +26,7 @@ struct JamRoomView: View {
                         .padding(.vertical, 14)
                     }
                     JamNowPlaying(jam: jam) { page = .queue }
-                    if jam.sittingOut, !app.player.playsOnHost {
+                    if jam.sittingOut {
                         Text("This song can’t play here. Waiting for the next one.")
                             .foregroundStyle(theme.textSecondary)
                             .padding(.top, 12)

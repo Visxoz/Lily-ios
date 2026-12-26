@@ -108,7 +108,12 @@ extension JamHostingTests {
         #expect(refusals(link) == [.permission] && rig.player.queue.count == 4)
     }
 
-    @Test func guestsShareTwentySongChangesAMinuteAndRefusedOnesAreFree() async {
+    /// Ten song changes and four edits are one guest's share
+    private func times(_ count: Int, _ action: JamAction, via link: FakeJam, rig: Rig, against entry: UInt32 = 0) async {
+        for _ in 0..<count { await request(action, via: link, rig: rig, against: entry) }
+    }
+
+    @Test func skipsAtTheLimitAreRefusedForThatGuestOnlyAndRefusedOnesAreFree() async {
         let rig = await started().play(songs(first))
         let link = await hosting(rig)
         let other = JamMember(slot: 2, name: "Bo")
@@ -118,38 +123,66 @@ extension JamHostingTests {
         link.emit(.joined(other))
         rig.player.setJamPermission(.control, allowed: true)
         await rig.settle()
-        for _ in 0..<21 {
-            await request(.next, via: link, rig: rig)
-            await request(.next, via: link, rig: rig, against: 9)
-        }
-        #expect(!refusals(link).contains(.limit) && refusals(link).count == 42)
-        for index in 0..<20 {
-            link.emit(.message(.request(entryID: 0, action: .previous), from: UInt8(index % 2 + 1)))
-            await rig.settle()
-        }
-        #expect(refusals(link).count == 42)
-        await request(.previous, via: link, rig: rig)
-        await request(.jump(entryID: 0), via: link, rig: rig)
-        #expect(refusals(link).suffix(2) == [.limit, .limit])
-        rig.player.previous()
-        await request(.pause, via: link, rig: rig)
-        #expect(refusals(link).count == 44 && !rig.player.isPlaying)
+        await times(11, .next, via: link, rig: rig)
+        await times(11, .next, via: link, rig: rig, against: 9)
+        #expect(refusals(link) == Array(repeating: .unavailable, count: 11) + Array(repeating: .stale, count: 11))
+        await times(10, .previous, via: link, rig: rig)
+        #expect(refusals(link).count == 22)
+        rig.player.addToQueue([song(second)])
+        for action in [JamAction.next, .previous, .jump(entryID: 0)] { await request(action, via: link, rig: rig) }
+        #expect(refusals(link).suffix(3) == [.limit, .limit, .limit] && rig.player.current?.id == first)
+        link.emit(.message(.request(entryID: 0, action: .next), from: 2))
+        await rig.settle()
+        #expect(refusals(link).count == 25 && rig.player.current?.id == second)
     }
 
-    @Test func guestsShareTwentyEditsAMinuteApartFromSkips() async {
+    @Test func onlyASeekToTheEndCountsAsASongChange() async {
+        let rig = await started().play(songs(first))
+        let link = await hosting(rig)
+        rig.player.setJamPermission(.control, allowed: true)
+        await times(15, .seek(ms: 197_000), via: link, rig: rig)
+        await times(9, .seek(ms: 197_001), via: link, rig: rig)
+        await request(.seek(ms: 86_400_000), via: link, rig: rig)
+        #expect(refusals(link).isEmpty && rig.audio.seeks.count == 25)
+        await request(.seek(ms: 199_000), via: link, rig: rig)
+        await request(.previous, via: link, rig: rig)
+        #expect(refusals(link) == [.limit, .limit] && rig.audio.seeks.count == 25)
+        await request(.seek(ms: 30_000), via: link, rig: rig)
+        #expect(refusals(link).count == 2 && rig.audio.seeks.last == 30)
+    }
+
+    @Test func editsAreLimitedApartFromSkipsAndOnlyRealOnesCount() async {
         let (rig, link) = await editing()
         rig.player.setJamPermission(.control, allowed: true)
-        for index in 0..<20 {
+        await times(5, .move(entryID: 1, afterEntryID: 0), via: link, rig: rig)
+        #expect(refusals(link).isEmpty)
+        // Gone from the queue but still in the window, so only the second look refuses it
+        rig.player.queue.removeMany([3])
+        await times(5, .remove(entryID: 3), via: link, rig: rig)
+        #expect(refusals(link) == Array(repeating: .stale, count: 5))
+        for index in 0..<4 {
             await request(.move(entryID: index % 2 == 0 ? 2 : 1, afterEntryID: 0), via: link, rig: rig)
-            await request(.remove(entryID: 9), via: link, rig: rig)
         }
-        #expect(refusals(link) == Array(repeating: .stale, count: 20))
-        let before = rig.player.queue.entries.map(\.id)
-        await request(.move(entryID: 3, afterEntryID: 0), via: link, rig: rig)
-        await request(.remove(entryID: 3), via: link, rig: rig)
+        #expect(refusals(link).count == 5)
+        await request(.move(entryID: 2, afterEntryID: 0), via: link, rig: rig)
+        await request(.remove(entryID: 2), via: link, rig: rig)
         #expect(refusals(link).suffix(2) == [.limit, .limit])
-        #expect(rig.player.queue.entries.map(\.id) == before)
+        #expect(rig.player.queue.entries.map(\.id) == [0, 1, 2])
         await request(.next, via: link, rig: rig)
-        #expect(refusals(link).count == 22 && rig.player.queue.currentIndex == 1)
+        #expect(refusals(link).count == 7 && rig.player.queue.currentIndex == 1)
+    }
+
+    @Test func aPublishWaitingWhenHostOnlyStartsSendsNoPlayableID() async throws {
+        let rig = await started().play(songs(first, second))
+        let link = await hosting(rig)
+        rig.player.addToQueue([song("xxxxxxxxxxx")])
+        #expect(rig.player.jamLink?.publishing.isPending == true)
+        let before = queues(link).count
+        rig.player.setJamPermission(.hostOnly, allowed: true)
+        await until { rig.player.jamLink?.publishing.isPending == false }
+        await rig.settle()
+        let sent = queues(link).dropFirst(before)
+        #expect(sent.last?.map(\.remoteID) == [first, "xxxxxxxxxxx", second])
+        #expect(sent.joined().allSatisfy { $0.videoID.isEmpty })
     }
 }

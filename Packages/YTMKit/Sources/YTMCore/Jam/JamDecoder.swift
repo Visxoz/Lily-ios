@@ -13,8 +13,9 @@ extension JamMessage {
                 let member = try Fields(item, through: 2)
                 return try JamMember(slot: member.integer(1), name: member.string(2))
             }
-            let extra: UInt8 = try fields.has(4) ? fields.integer(4, max: 3) : 0
-            let permissions = try JamPermissions(rawValue: fields.integer(2, max: 3) | extra << 2)
+            // A later version's bits grant nothing here, refusing them would lock its hosts out
+            let extra: UInt64 = try fields.has(4) ? fields.integer(4) : 0
+            let permissions = try JamPermissions(rawValue: fields.integer(2, max: 3) | UInt8(extra & 3) << 2)
             guard Set(members.map(\.slot)).count == members.count else { throw YTMError.unreadable }
             let recipient: UInt8 = try fields.integer(3)
             try RosterData.check(recipient, in: members)
