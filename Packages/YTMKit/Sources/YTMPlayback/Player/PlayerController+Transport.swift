@@ -15,7 +15,7 @@ extension PlayerController {
     public static let episodeSkips = (back: 15.0, forward: 30.0)
 
     public func togglePlayPause() {
-        setPaused(isPlaying)
+        setPaused(playsOnHost ? jam?.hostState?.playing == true : isPlaying)
     }
 
     /// At the queue's end with autoplay on, plays on into a radio of the last. The song is chosen, so earlier
@@ -135,20 +135,20 @@ extension PlayerController {
 
     /// Back when negative, from where it plays or will start
     public func skip(by seconds: Double) {
-        seek(to: currentTime + seconds)
+        seek(to: (hostPosition ?? currentTime) + seconds)
     }
 
     /// The device playing went away: pauses rather than carrying on through another, keeping the queue and
     /// position, so Play carries on through whatever plays now.
     func outputUnplugged() {
         // The Cast device plays on whatever the phone's own output does
-        guard settings.value.pauseOnUnplug, isPlaying || resumesAfterListening || jam != nil, castLink == nil else { return }
+        guard settings.value.pauseOnUnplug, isPlaying || resumesAfterListening || jam != nil, castLink == nil, !playsOnHost else { return }
         setPaused(true, user: jam == nil)
         say(String(localized: "Paused, as the device playing was unplugged"))
     }
 
     func volumeTurnedDown() {
-        guard settings.value.pauseAtZeroVolume, isPlaying || resumesAfterListening || jam != nil, castLink == nil else { return }
+        guard settings.value.pauseAtZeroVolume, isPlaying || resumesAfterListening || jam != nil, castLink == nil, !playsOnHost else { return }
         setPaused(true, user: jam == nil)
         say(String(localized: "Paused, as the volume was turned all the way down"))
     }

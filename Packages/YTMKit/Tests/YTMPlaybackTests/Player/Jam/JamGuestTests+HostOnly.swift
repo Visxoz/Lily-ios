@@ -1,0 +1,195 @@
+import Testing
+@testable import YTMCore
+@testable import YTMPlayback
+
+extension JamGuestTests {
+    private func roster(_ permissions: JamPermissions) -> JamMessage {
+        .roster(members: [JamMember(slot: 0, name: "Host")], permissions: permissions)
+    }
+
+    private func shown(_ id: UInt32, _ remote: String) -> JamEntry {
+        JamEntry(entryID: id, videoID: "", remoteID: remote, title: "Title", artist: "Artist", durationS: 200, isVideo: false, addedBySlot: 0)
+    }
+
+    private func expectSilent(_ rig: Rig, at location: SourceLocation = #_sourceLocation) {
+        #expect(!rig.player.isPlaying && rig.player.current == nil && rig.player.queue.isEmpty, sourceLocation: location)
+        #expect(rig.audio.log.last != "resume" && rig.audio.log.last?.hasPrefix("play") != true, sourceLocation: location)
+    }
+
+    @Test(arguments: [true, false])
+    func hostOnlyNeverReachesTheEngineWhateverTheHostSends(playable: Bool) async throws {
+        let rig = await started()
+        let connection = await join(rig, permissions: [.hostOnly], entries: playable ? nil : [shown(4, first), shown(5, second)])
+        let player = rig.player
+        let guest = try #require(player.jamGuest)
+        await follow(rig, state())
+        player.setPaused(false)
+        player.setPaused(false, user: false)
+        player.setJamPausedHere(false)
+        #expect(player.jam?.pausedHere == true)
+        // The roster has to be enough by itself
+        player.jam?.pausedHere = false
+        player.jam?.sittingOut = false
+        player.startJamSong(guest)
+        await follow(rig, state(5))
+        await follow(rig, state(4))
+        #expect(rig.audio.played.isEmpty && rig.audio.prepares == 0 && rig.audio.warmed.isEmpty)
+        #expect(!rig.music.calls.contains { $0.hasPrefix("stream") || $0.hasPrefix("premium") || $0.hasPrefix("jam") })
+        #expect(rig.history.history.tracks.isEmpty && connection.received.isEmpty)
+        expectSilent(rig)
+    }
+
+    @Test(arguments: [true, false])
+    func soundStopsOnTheRosterOrTheQueueWhicheverIsFirst(rosterFirst: Bool) async {
+        let rig = await started()
+        _ = await join(rig)
+        await follow(rig, state())
+        #expect(rig.player.isPlaying)
+        rig.player.receiveJamGuest(rosterFirst ? roster([.hostOnly]) : .queue(rev: 3, entries: [shown(4, first), shown(5, second)]))
+        #expect(rig.audio.log.last == "stop")
+        expectSilent(rig)
+    }
+
+    @Test func aLookupUnderWayWhenHostOnlyStartsPlaysNothing() async {
+        let rig = await started()
+        let key = "jam \(first)"
+        rig.music.set { $0.held.insert(key) }
+        _ = await join(rig)
+        rig.player.receiveJamGuest(state())
+        await rig.settle()
+        let lookup = rig.player.jamGuest?.lookup
+        #expect(lookup != nil)
+        rig.player.receiveJamGuest(roster([.hostOnly]))
+        rig.music.release(key)
+        await lookup?.value
+        await rig.settle()
+        #expect(rig.audio.played.isEmpty)
+        expectSilent(rig)
+    }
+
+    /// `quick` when the host turns it off again before its new queue gets out
+    @Test(arguments: [true, false])
+    func theEndOfHostOnlyWaitsForTheUserToPressPlay(quick: Bool) async {
+        let rig = await started()
+        let connection = await join(rig, permissions: [.control])
+        await follow(rig, state())
+        let player = rig.player
+        player.receiveJamGuest(roster([.control, .hostOnly]))
+        if !quick {
+            player.receiveJamGuest(.queue(rev: 3, entries: [shown(4, first), shown(5, second)]))
+            await follow(rig, state(rev: 3))
+        }
+        player.receiveJamGuest(roster([.control]))
+        player.receiveJamGuest(.queue(rev: 4, entries: [entry(4, first), entry(5, second)]))
+        await follow(rig, state(rev: 4))
+        #expect(player.jam?.pausedHere == true && player.jam?.hostState == nil && rig.audio.played.count == 1)
+        expectSilent(rig)
+        player.jamGuest?.starts = JamStarts()
+        player.setPaused(false)
+        await player.jamGuest?.lookup?.value
+        await rig.settle()
+        #expect(player.isPlaying && rig.audio.played.count == 2)
+        #expect(connection.received.isEmpty)
+    }
+
+    @Test func listeningCannotBringTheMusicBackAfterHostOnly() async throws {
+        let rig = await started()
+        _ = await join(rig)
+        await follow(rig, state())
+        let player = rig.player
+        player.listeningSession = FakeListeningSession()
+        try await player.whileListening(lost: {}) { @MainActor in
+            player.receiveJamGuest(roster([.hostOnly]))
+            player.receiveJamGuest(roster([]))
+            player.receiveJamGuest(state())
+        }
+        await rig.settle()
+        #expect(player.jam?.pausedHere == true && rig.audio.played.count == 1)
+        expectSilent(rig)
+    }
+
+    @Test func automaticPausesInHostOnlySendAndSayNothing() async {
+        let rig = await started()
+        rig.settings.value.pauseAtZeroVolume = true
+        let connection = await join(rig, permissions: [.control, .hostOnly], entries: [shown(4, first)])
+        await follow(rig, state())
+        let player = rig.player
+        var toasts = player.toasts.makeAsyncIterator()
+        player.outputUnplugged()
+        player.volumeTurnedDown()
+        #expect(!player.pauseForInterruption())
+        player.setSleepTimer(.at(.now))
+        await player.sleepWait?.value
+        await rig.settle()
+        #expect(connection.received.isEmpty)
+        player.say("first")
+        #expect(await toasts.next() == "first")
+    }
+
+    @Test func playAndPauseControlTheHostOnlyWithPermission() async {
+        let rig = await started()
+        let connection = await join(rig, permissions: [.hostOnly], entries: [shown(4, first)])
+        await follow(rig, state())
+        let player = rig.player
+        player.togglePlayPause()
+        await rig.settle()
+        #expect(connection.received.isEmpty)
+        player.receiveJamGuest(roster([.control, .hostOnly]))
+        player.togglePlayPause()
+        player.receiveJamGuest(state(playing: false))
+        player.togglePlayPause()
+        await rig.settle()
+        #expect(connection.received == [.pause, .play].map { .request(entryID: 4, action: $0) })
+        expectSilent(rig)
+    }
+
+    @Test func theHostsPlayheadIsFollowedAndSkippedFrom() async {
+        let rig = await started()
+        let connection = await join(rig, permissions: [.control, .hostOnly], entries: [shown(4, first)])
+        #expect(rig.player.playsOnHost && rig.player.hostPosition == nil)
+        await follow(rig, state(ms: 12_000))
+        connection.now += 3_000
+        #expect(rig.player.hostPosition == 15 && rig.player.jam?.entry?.title == "Title")
+        rig.player.skip(by: 10)
+        await rig.settle()
+        #expect(connection.received == [.request(entryID: 4, action: .seek(ms: 25_000))])
+        connection.now += 1_000_000
+        #expect(rig.player.hostPosition == 200)
+        connection.emit(.hostAway)
+        await rig.settle()
+        #expect(rig.player.hostPosition == nil)
+    }
+
+    @Test func hostOnlySongsStillHaveArtworkAndCanBeSaved() async {
+        let rig = await started()
+        let a = first, image = "https://i.ytimg.com/vi/\(first)/mqdefault.jpg"
+        rig.music.set { $0.jamTracks[a] = Track(id: a, title: "Song", thumbnail: image) }
+        let rows = [shown(4, first), shown(5, ""), shown(6, second)]
+        _ = await join(rig, permissions: [.hostOnly], entries: rows)
+        await follow(rig, state())
+        await rig.player.loadJamArtwork()
+        #expect(rig.player.jam?.thumbnail(for: rows[0]) == image && rig.player.jam?.thumbnail(for: rows[1]) == nil)
+        guard case .jam(let ids) = rig.player.queuePlaylist else {
+            Issue.record("Nothing to save")
+            return
+        }
+        #expect(ids == [first, second])
+        expectSilent(rig)
+    }
+
+    @Test func editsAreSentOnlyToAHostThatAllowsThem() async {
+        let rig = await started()
+        let connection = await join(rig, permissions: [.add, .control, .hostOnly])
+        await follow(rig, state())
+        rig.player.moveJamSong(5, after: 4)
+        rig.player.removeJamSong(5)
+        await rig.settle()
+        #expect(connection.received.isEmpty)
+        rig.player.receiveJamGuest(roster([.edit]))
+        rig.player.moveJamSong(5, after: 4)
+        rig.player.removeJamSong(5)
+        await rig.settle()
+        let actions: [JamAction] = [.move(entryID: 5, afterEntryID: 4), .remove(entryID: 5)]
+        #expect(connection.received == actions.map { .request(entryID: 4, action: $0) })
+    }
+}

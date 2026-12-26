@@ -20,6 +20,8 @@ public struct Jam: Equatable, Sendable {
     public internal(set) var sittingOut = false
     public internal(set) var queue: [JamEntry] = []
     public internal(set) var entryID: UInt32?
+    /// Whether the host plays and from where, only for a guest while the music plays on the host alone
+    public internal(set) var hostState: JamState?
 
     // Only this phone's lookups, kept for as long as the songs are in the shared queue
     var tracks: [String: Track] = [:]
@@ -30,14 +32,19 @@ public struct Jam: Equatable, Sendable {
     }
 
     public func thumbnail(for entry: JamEntry) -> String? {
-        tracks[entry.videoID]?.thumbnail
+        tracks[entry.songID]?.thumbnail
     }
 
     mutating func updateQueue(_ entries: [JamEntry]) {
-        let ids = Set(entries.map(\.videoID))
+        let ids = Set(entries.map(\.songID))
         tracks = tracks.filter { ids.contains($0.key) }
         queue = entries
     }
+}
+
+extension JamEntry {
+    /// For artwork and saving, never for playing
+    public var songID: String { videoID.isEmpty ? remoteID : videoID }
 }
 
 protocol JamConnection: Sendable {

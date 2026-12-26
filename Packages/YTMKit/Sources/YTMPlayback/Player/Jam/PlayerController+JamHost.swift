@@ -52,6 +52,7 @@ extension PlayerController {
             }
         }
         sendRoster()
+        if permission == .hostOnly, let link = jamLink, (jam?.members.count ?? 0) > 1 { publishNow(link) }
     }
 
     func handleJamHost(_ event: JamEvent, link: JamLink) {
@@ -114,7 +115,8 @@ extension PlayerController {
         let current = queue.currentIndex.flatMap { UInt32(exactly: queue.entries[$0].id) }
         var allowed = jam.permissions
         if link.requiresLocalResume { allowed.remove(.control) }
-        if let reason = link.room.check(action, from: slot, against: entry, current: current, permissions: allowed, at: JamClock.ticks) {
+        let now = JamClock.ticks
+        if let reason = link.room.check(action, from: slot, against: entry, current: current, permissions: allowed, at: now) {
             return sendJam(.refused(reason), to: slot)
         }
         link.applyingGuestControl = true
@@ -127,13 +129,17 @@ extension PlayerController {
             guard queue.nextIndex(user: true, repeat: repeatMode) != nil else {
                 return sendJam(.refused(.unavailable), to: slot)
             }
+            guard link.room.songChanges.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
             next()
-        case .previous: previous()
+        case .previous:
+            guard link.room.songChanges.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            previous()
         case .seek(let ms): seek(to: Double(ms) / 1_000)
         case .jump(let target):
             guard let index = queue.entries.firstIndex(where: { UInt32(exactly: $0.id) == target }) else {
                 return sendJam(.refused(.stale), to: slot)
             }
+            guard link.room.songChanges.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
             jump(to: index)
         case .resync:
             sendRoster(to: slot)
@@ -147,8 +153,24 @@ extension PlayerController {
             guard !pending.contains(where: { $0.id == id }) else { return sendJam(.refused(.duplicate), to: slot) }
             link.additions[slot, default: []].append((id, next))
             if pending.isEmpty { lookUpAddition(from: slot, link: link) }
-        case .move, .remove: sendJam(.refused(.unavailable), to: slot)
+        case .move(let target, let anchor):
+            guard let from = remainingIndex(of: target), let after = remainingIndex(of: anchor),
+                  from != queue.currentIndex, from != after else { return sendJam(.refused(.stale), to: slot) }
+            guard link.room.edits.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            moveQueue(fromOffsets: [from], toOffset: after + 1)
+        case .remove(let target):
+            guard let index = remainingIndex(of: target), index != queue.currentIndex else {
+                return sendJam(.refused(.stale), to: slot)
+            }
+            guard link.room.edits.accept(at: now) else { return sendJam(.refused(.limit), to: slot) }
+            removeEntries { UInt32(exactly: $0.id) == target }
         }
+    }
+
+    /// From the current song on, as the queue can have changed since the window a guest saw
+    private func remainingIndex(of id: UInt32) -> Int? {
+        guard let current = queue.currentIndex else { return nil }
+        return queue.entries[current...].firstIndex { UInt32(exactly: $0.id) == id }
     }
 
     /// One lookup per guest at a time so a slow answer can't reorder their songs
@@ -196,13 +218,15 @@ extension PlayerController {
         let start = queue.currentIndex ?? queue.count
         // Guests move on to the next entry by themselves, so leave it out when this phone won't
         let staying = repeatMode == .one || sleepTimer == .endOfSong
+        let hostOnly = jam?.permissions.contains(.hostOnly) == true
         let entries = queue.entries[start...].prefix(staying ? 1 : JamMessage.queueLimit).compactMap { entry -> JamEntry? in
             guard let key = UInt32(exactly: entry.id) else { return nil }
             let track = entry.item
             let privateFile = entry.jamOrigin == nil && files.has(track.id)
             let shared = track.seedsRadio && !privateFile && track.id.isYouTubeVideoID
             return JamEntry(
-                entryID: key, videoID: shared ? track.id : "", title: shared ? track.title : "",
+                entryID: key, videoID: shared && !hostOnly ? track.id : "", remoteID: shared && hostOnly ? track.id : "",
+                title: shared ? track.title : "",
                 artist: shared ? track.artistNames : "", durationS: shared ? UInt32(clamping: min(86_400, track.duration ?? 0)) : 0,
                 isVideo: shared && track.isVideo, addedBySlot: link.room.credit(entry)
             )

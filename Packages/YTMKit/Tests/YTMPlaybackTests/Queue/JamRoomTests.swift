@@ -103,28 +103,6 @@ struct JamRoomTests {
         }
     }
 
-    @Test func guestsShareTwentySongChangesAMinute() {
-        var room = JamRoom()
-        for slot: UInt8 in 1...2 {
-            #expect(room.approve(slot) == true)
-            #expect(room.connected(slot, true) == true)
-        }
-        #expect(room.update([entry(1), entry(2)]) == true)
-        func check(_ action: JamAction, from slot: UInt8 = 1, against id: UInt32 = 1, permissions: JamPermissions = .control, at now: Int64 = 0) -> JamRefusal? {
-            room.check(action, from: slot, against: id, current: 1, permissions: permissions, at: now)
-        }
-        let changes = [JamAction.next, .previous, .jump(entryID: 2)]
-        for index in 0..<20 {
-            #expect(check(changes[index % 3], permissions: .add) == .permission)
-            #expect(check(.next, against: 2) == .stale)
-            #expect(check(.jump(entryID: 3)) == .stale)
-            #expect(check(changes[index % 3], from: UInt8(index % 2 + 1)) == nil)
-        }
-        for action in changes { #expect(check(action, from: 2, at: 59_999) == .limit) }
-        #expect(check(.pause, at: 59_999) == nil)
-        #expect(check(.next, at: 60_000) == nil)
-    }
-
     @Test func windowSlidesOnlyWhenNeededAndDoesNotExposePastSongsOnJoin() {
         var room = JamRoom()
         let list = (0..<42).map { entry(UInt32($0)) }

@@ -19,6 +19,18 @@ extension PlayerController {
         }
     }
 
+    /// A guest whose host keeps the music to its own phone, this one only shows and controls it
+    public var playsOnHost: Bool {
+        guard let jam, !jam.isHost else { return false }
+        return jam.permissions.contains(.hostOnly)
+    }
+
+    /// Nil unless `playsOnHost`. Not observed, so pull it as `currentTime` is.
+    public var hostPosition: Double? {
+        guard let jam, let state = jam.hostState, let now = jamLink?.session.relayNowMs else { return nil }
+        return state.target(at: now, duration: Double(jam.entry?.durationS ?? 0))
+    }
+
     var canReplaceQueue: Bool {
         guard jamGuest != nil else { return true }
         say(String(localized: "Leave the Jam to play something else"))
@@ -61,6 +73,24 @@ extension PlayerController {
         sendJam(.request(entryID: id, action: action))
     }
 
+    /// Right after another song, either the current one or one still to come
+    public func moveJamSong(_ entryID: UInt32, after anchor: UInt32) {
+        requestJamEdit(.move(entryID: entryID, afterEntryID: anchor))
+    }
+
+    public func removeJamSong(_ entryID: UInt32) {
+        requestJamEdit(.remove(entryID: entryID))
+    }
+
+    /// A host too old for these never allows editing, and would drop a guest who sent them
+    private func requestJamEdit(_ action: JamAction) {
+        guard jamGuest != nil, let jam, let id = jam.entryID, jam.status == .connected else { return }
+        guard jam.permissions.contains(.edit) else {
+            return say(String(localized: "The host controls the queue"))
+        }
+        sendJam(.request(entryID: id, action: action))
+    }
+
     func requestJamJump(to index: Int) {
         guard let entries = jam?.queue, entries.indices.contains(index) else { return }
         requestJamControl(.jump(entryID: entries[index].entryID))
@@ -92,6 +122,10 @@ extension PlayerController {
     /// A local pause survives host changes, including a new song during a call
     func pauseJamGuest(_ guest: JamGuest, paused: Bool, user: Bool, localOnly: Bool = false) {
         guard let jam else { return }
+        if playsOnHost {
+            if user, !localOnly { requestJamControl(paused ? .pause : .play) }
+            return
+        }
         if !paused { guest.forgetPause() }
         let asksHost = user && !localOnly && jam.permissions.contains(.control) && jam.status == .connected
         if asksHost, !jam.pausedHere {

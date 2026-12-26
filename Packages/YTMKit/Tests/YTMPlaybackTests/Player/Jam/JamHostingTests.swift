@@ -6,11 +6,11 @@ import Testing
 @MainActor
 struct JamHostingTests {
     private let invite = JamInvite(hostKey: Data(repeating: 44, count: 32))
-    private let guest = JamMember(slot: 1, name: "Ada")
-    private let first = "ABCDEFGHIJK"
-    private let second = "LMNOPQRSTUV"
+    let guest = JamMember(slot: 1, name: "Ada")
+    let first = "ABCDEFGHIJK"
+    let second = "LMNOPQRSTUV"
 
-    private func hosting(_ rig: Rig) async -> FakeJam {
+    func hosting(_ rig: Rig) async -> FakeJam {
         let link = FakeJam()
         rig.player.connectJam(link, hosting: "Host")
         link.emit(.hosting(invite))
@@ -26,7 +26,7 @@ struct JamHostingTests {
         return link
     }
 
-    private func request(_ action: JamAction, via link: FakeJam, rig: Rig, against entry: UInt32 = 0) async {
+    func request(_ action: JamAction, via link: FakeJam, rig: Rig, against entry: UInt32 = 0) async {
         link.emit(.message(.request(entryID: entry, action: action), from: 1))
         await rig.settle()
     }

@@ -40,6 +40,7 @@ extension PlayerController {
         guest.state = nil
         guest.waiting = nil
         guest.revision = nil
+        if jam?.hostState != nil { jam?.hostState = nil }
         if current != nil, !playback.started { clearJamSong() }
     }
 
@@ -49,7 +50,17 @@ extension PlayerController {
         case .roster(let members, let permissions, let recipient):
             if jam?.localSlot != recipient { jam?.localSlot = recipient }
             if jam?.members != members { jam?.members = members }
+            let wasOnHost = playsOnHost
             if jam?.permissions != permissions { jam?.permissions = permissions }
+            guard playsOnHost != wasOnHost else { return }
+            jam?.hostState = wasOnHost ? nil : guest.state
+            if !wasOnHost {
+                // Left paused when it ends too, so no phone starts playing by surprise
+                jam?.pausedHere = true
+                guest.forgetPause()
+                forgetInterruptionResume()
+                dropJamSong(guest)
+            }
         case .queue(let revision, let entries):
             guest.revision = revision
             if jam?.queue != entries { jam?.updateQueue(entries) }
@@ -60,11 +71,14 @@ extension PlayerController {
                 guest.waiting = nil
                 guest.entry = nil
                 jam?.entryID = nil
+                if jam?.hostState != nil { jam?.hostState = nil }
                 jam?.sittingOut = false
                 if current != nil { clearJamSong() }
-            } else if let waiting = guest.waiting, waiting.queueRev == revision {
-                followJam(waiting, guest)
+                return
             }
+            // The music may have moved to the host alone, whose roster can come after this
+            if entries.allSatisfy(\.videoID.isEmpty) { dropJamSong(guest) }
+            if let waiting = guest.waiting, waiting.queueRev == revision { followJam(waiting, guest) }
         case .state(let state):
             followJam(state, guest)
         case .refused:
@@ -82,7 +96,7 @@ extension PlayerController {
         var seen = Set<String>()
         let now = JamClock.ticks
         let ids = jam.queue.compactMap { entry -> String? in
-            let id = entry.videoID
+            let id = entry.songID
             guard !id.isEmpty, jam.tracks[id] == nil, seen.insert(id).inserted,
                   id != guest.aheadID, guest.lookup == nil || id != guest.entry?.videoID,
                   guest.artworkBudget.accept(at: now) else { return nil }
@@ -90,7 +104,7 @@ extension PlayerController {
         }
         guard !ids.isEmpty, let tracks = try? await music.jamTracks(videoIds: ids),
               !Task.isCancelled, jamGuest === guest, var latest = self.jam, latest.status == .connected else { return }
-        let wanted = Set(ids).intersection(latest.queue.map(\.videoID))
+        let wanted = Set(ids).intersection(latest.queue.map(\.songID))
         let blocked = settings.blocked
         for track in tracks where wanted.contains(track.id) && track.seedsRadio && !blocked.has(track) {
             latest.tracks[track.id] = track
@@ -113,6 +127,7 @@ extension PlayerController {
         guest.waiting = nil
         guest.state = state
         guest.predicted = predicted
+        if playsOnHost, jam?.hostState != state { jam?.hostState = state }
         if guest.entry?.entryID == entry.entryID, guest.entry?.videoID == entry.videoID, !guest.ended {
             if current == nil { return startJamSong(guest) }
             alignJamPlayback(guest)
@@ -143,7 +158,7 @@ extension PlayerController {
 
     /// Only a locally checked Track goes into the player, artwork, history and scrobbles
     func startJamSong(_ guest: JamGuest) {
-        guard let id = guest.entry?.videoID, !id.isEmpty, guest.state != nil, guest.waiting == nil, !guest.ended, jam?.sittingOut == false,
+        guard !playsOnHost, let id = guest.entry?.videoID, !id.isEmpty, guest.state != nil, guest.waiting == nil, !guest.ended, jam?.sittingOut == false,
               guest.lookup == nil, guest.retry == nil, jam?.status == .connected, jam?.pausedHere == false else { return }
         let wait = guest.starts.wait(at: JamClock.ticks)
         if wait > 0 {
@@ -174,7 +189,7 @@ extension PlayerController {
     private func finishJamLookup(_ found: Track?, id: String, guest: JamGuest) {
         guest.lookup = nil
         guest.cancelAhead()
-        guard let entry = guest.entry, entry.videoID == id,
+        guard !playsOnHost, let entry = guest.entry, entry.videoID == id,
               jam?.queue.contains(where: { $0.entryID == entry.entryID && $0.videoID == id }) == true else { return }
         guard let track = found, Self.canPlayJamTrack(track, id: id, settings: settings) else { return sitOutJamSong() }
         if jam?.tracks[id] != track { jam?.tracks[id] = track }
@@ -249,10 +264,14 @@ extension PlayerController {
 
     func sitOutJamSong() {
         guard let guest = jamGuest else { return }
+        dropJamSong(guest)
+        if jam?.sittingOut == false { jam?.sittingOut = true }
+    }
+
+    private func dropJamSong(_ guest: JamGuest) {
         cancelJamAhead(guest)
         guest.cancelWork()
         if current != nil { clearJamSong() }
-        if jam?.sittingOut == false { jam?.sittingOut = true }
     }
 
     /// A song lost with the connection starts again from the playhead that follows

@@ -76,7 +76,7 @@ extension PlayerController {
     public var queuePlaylist: QueuePlaylist? {
         if let jam, !jam.isHost {
             guard !jam.awaitingApproval, jamGuest != nil else { return nil }
-            let ids = jam.queue.compactMap { $0.videoID.isEmpty ? nil : $0.videoID }
+            let ids = jam.queue.map(\.songID).filter { !$0.isEmpty }
             return ids.isEmpty ? nil : .jam(ids)
         }
         return queue.isEmpty ? nil : .local(queue)
