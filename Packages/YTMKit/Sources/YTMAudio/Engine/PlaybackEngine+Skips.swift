@@ -40,7 +40,9 @@ extension PlaybackEngine {
         let session = session
         queue.asyncAfter(deadline: .now() + Self.skipWait) { [weak self] in
             self?.assumeIsolated { engine in
-                if engine.session == session, engine.skipToken == token { engine.cutSkip() }
+                guard engine.session == session, engine.skipToken == token else { return }
+                engine.cutSkip()
+                engine.reportAutomix()
             }
         }
         return true
@@ -98,8 +100,7 @@ extension PlaybackEngine {
     /// lies near half a second, else that
     private static func echoBeat(of track: Track, rate: Double) -> Int {
         let half = 0.5 * rate
-        guard let native = track.nativeRate, let period = (track.analyses.tail?.analysis.beats ?? track.analyses.intro?.beats)?.period,
-              Automix.sanePeriod(rate: native).contains(period) else { return Int(half) }
+        guard let native = track.nativeRate, let period = track.beatPeriod(.tail) else { return Int(half) }
         return Int(Automix.fold(period * rate / native, to: half).rounded())
     }
 

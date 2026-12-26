@@ -52,6 +52,7 @@ extension PlaybackEngine {
         if track === heard {
             describeHeard()
         }
+        reportAutomix()
     }
 
     func describeHeard() {

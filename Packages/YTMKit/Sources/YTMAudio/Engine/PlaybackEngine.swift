@@ -67,6 +67,12 @@ actor PlaybackEngine {
     var nextTransition = Transition.gapless
     /// Where the item heard and `next` are sung, for Automix.
     var nextSung = Sung()
+    /// Set while a view shows Automix at work, so nothing's sent without one
+    var reportsAutomix = false {
+        didSet { reportedAutomix = nil }
+    }
+    /// With its session, as the player drops what an older one sent
+    var reportedAutomix: (session: UInt64, state: AutomixState?)?
     /// The optional Beat This! download takes first pick of the beat grid.
     var beatTracker: (any BeatTracking)?
     var modelWorkAllowed: @Sendable () -> Bool = { MusicReading.allowsPrediction }
@@ -170,7 +176,12 @@ actor PlaybackEngine {
 
     /// Runs `operation` on the engine's queue, in the order sent.
     nonisolated func send(_ operation: @escaping @Sendable (isolated PlaybackEngine) -> Void) {
-        queue.async { self.assumeIsolated(operation) }
+        queue.async {
+            self.assumeIsolated { engine in
+                operation(engine)
+                engine.reportAutomix()
+            }
+        }
     }
 
     /// Cancels a track once no active slot holds it, so a parked paced loader never leaks

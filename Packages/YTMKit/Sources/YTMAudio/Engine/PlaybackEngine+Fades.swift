@@ -117,9 +117,9 @@ extension PlaybackEngine {
             let found = track.outputFrames(nativeEnd)
             let tail = outRate == rate ? nativeTail : nativeTail.scaled(by: rate / outRate)
             let intro = nextRate == rate ? opening : opening.scaled(by: rate / nextRate)
-            let introRate = next.sampleRate ?? nextRate
+            let introStart = Double(next.position) / (next.sampleRate ?? nextRate)
             let voices = Automix.Voices(
-                nextSung, tail: tail, intro: intro, tailEnd: Double(found) / rate, introStart: Double(next.position) / introRate, rate: rate
+                nextSung, tail: tail, intro: intro, tailEnd: Double(found) / rate, introStart: introStart, rate: rate
             )
             // Within what is yet to be scheduled, so the beats still land together
             let outgoing = Self.normalised(track.loudnessGain, by: normalise)
@@ -132,7 +132,12 @@ extension PlaybackEngine {
             (start, length, style, decks) = (found - Int64(tail.frames) + Int64(mix.start), Int64(mix.frames), mix.style, mix.decks)
             // The planner blends two grids on one clock, stretched or as they are, and hands every other pair over
             let synced = if case .blend = style { tail.beats != nil && intro.beats != nil } else { false }
-            made = (style, synced, tail.beats?.source, intro.beats?.source, Double(found - track.position) / rate)
+            let blend = AutomixState.Blend(
+                start: Double(start) / rate, entry: introStart, frames: mix.frames, rate: rate, synced: synced, decks: decks,
+                outgoing: AutomixState.Beat(tail.beats, from: Double(found - Int64(tail.frames)) / rate, frames: tail.frames, rate: rate),
+                incoming: AutomixState.Beat(intro.beats, from: introStart, frames: intro.frames, rate: rate)
+            )
+            made = (style, tail.beats?.source, intro.beats?.source, Double(found - track.position) / rate, blend)
         }
         plan = FadePlan(
             from: track, start: start, length: length, mixer: Automix.Mixer(frames: Int(length), style: style, rate: rate),
@@ -289,6 +294,44 @@ extension PlaybackEngine {
             _ = replan(waitForModels: retry)
         }
         fill()
+        reportAutomix()
+    }
+
+    /// Emits what Automix is doing if it changed, run after whatever could have changed it
+    func reportAutomix() {
+        guard reportsAutomix else { return }
+        let state = automixState
+        guard reportedAutomix?.session != session || reportedAutomix?.state != state else { return }
+        reportedAutomix = (session, state)
+        emit(.automix(state))
+    }
+
+    /// By what is heard, as the schedule runs seconds ahead of it, nil with nothing playing
+    var automixState: AutomixState? {
+        guard let heard else { return nil }
+        if let blend = heard.mixedIn {
+            return AutomixState(id: heard.item.id, bpm: blend.incoming?.bpm ?? heard.bpm(.intro), nextBPM: next?.bpm(.intro), stage: .blending(blend))
+        }
+        let switched = producing === heard ? nil : producing
+        let following = switched ?? next
+        let planned = switched?.mixedIn ?? plan.flatMap { $0.length > 0 ? $0.made?.blend : nil }
+        let stage: AutomixState.Stage = if let planned {
+            .planned(planned)
+        } else if let following, switched != nil || plan != nil || nextTransition != .automix || !canBlend(heard, into: following) {
+            .unmixed
+        } else {
+            .waiting
+        }
+        return AutomixState(
+            id: heard.item.id, bpm: planned?.outgoing?.bpm ?? heard.bpm(.tail),
+            nextBPM: planned?.incoming?.bpm ?? following?.bpm(.intro), stage: stage
+        )
+    }
+
+    /// False only once both rates are known and the two can't share a player
+    private func canBlend(_ track: Track, into next: Track) -> Bool {
+        guard let rate = track.sampleRate, next.nativeRate != nil else { return true }
+        return next.canMatchRate(rate)
     }
 }
 

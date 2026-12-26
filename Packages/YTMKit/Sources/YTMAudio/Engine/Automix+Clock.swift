@@ -51,7 +51,7 @@ extension Automix {
     }
 
     /// A stretched blend's two decks from its first output frame, on one clock
-    struct Decks: Sendable {
+    struct Decks: Equatable, Sendable {
         let outgoing: Stretch
         let incoming: Stretch
     }

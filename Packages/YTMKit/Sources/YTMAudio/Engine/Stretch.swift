@@ -2,12 +2,12 @@ import Foundation
 
 /// Automix's stretch, its speed linear in frames played between points and held either side, so tempo follows the
 /// curve while pitch stays put
-struct Stretch {
+struct Stretch: Equatable {
     /// A frame played, counted from the stretch's start, and the song frames per frame played there
     typealias Point = (frame: Double, speed: Double)
     typealias Frames = (left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>)
 
-    private struct Segment {
+    private struct Segment: Equatable {
         let frame: Double
         let song: Double
         let speed: Double
@@ -57,6 +57,12 @@ struct Stretch {
         guard d > 0 else { return point.frame + d / point.speed }
         // The segment's quadratic solved in the form that stays exact when its slope is 0
         return point.frame + 2 * d / (point.speed + (point.speed * point.speed + 2 * point.slope * d).squareRoot())
+    }
+
+    /// Song frames per frame played, `t` frames in
+    func speed(at t: Double) -> Double {
+        let point = segment(at: t, bySong: false)
+        return point.speed + point.slope * max(t - point.frame, 0)
     }
 
     /// The last point at or before `x`, or the first.

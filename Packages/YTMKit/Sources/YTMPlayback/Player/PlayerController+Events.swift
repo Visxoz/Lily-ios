@@ -63,6 +63,10 @@ extension PlayerController {
             guard span == loop else { return }
             clearLoopState()
             armSegmentSkip(at: currentTime)
+        case .automix(let state):
+            // One sent just before it was turned off
+            guard audio.reportsAutomix else { return }
+            reportedAutomix = state
         }
     }
 

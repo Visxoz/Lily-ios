@@ -11,9 +11,11 @@ struct FadePlan {
     let mixer: Automix.Mixer
     /// Both decks, nil plays both as they are
     let decks: Automix.Decks?
-    /// Automix's style, whether it runs on one beat clock, each window's beat source and the song seconds left as it
-    /// was planned, for the log
-    typealias Made = (style: Automix.Style, synced: Bool, tail: Automix.Beats.Source?, intro: Automix.Beats.Source?, left: Double)
+    /// Automix's style, each window's beat source and the song seconds left as it was planned, for the log, and the
+    /// blend as a view shows it
+    typealias Made = (
+        style: Automix.Style, tail: Automix.Beats.Source?, intro: Automix.Beats.Source?, left: Double, blend: AutomixState.Blend
+    )
     let made: Made?
 }
 

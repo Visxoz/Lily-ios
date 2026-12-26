@@ -122,7 +122,7 @@ private extension AudioEvent {
     var ends: Bool {
         switch self {
         case .finished, .failed, .dropped, .outputFailed: true
-        case .started, .advanced, .buffering, .nextDropped, .loopDropped: false
+        case .started, .advanced, .buffering, .nextDropped, .loopDropped, .automix: false
         }
     }
 }
