@@ -161,15 +161,6 @@ import AVFoundation
         }
     }
 
-    /// Sends `automix` events, the state as it is first, for while a view shows them
-    public var reportsAutomix = false {
-        didSet {
-            guard reportsAutomix != oldValue else { return }
-            let on = reportsAutomix
-            engine.send { $0.reportsAutomix = on }
-        }
-    }
-
     /// iOS 27 can restrict the Neural Engine while the screen is locked.
     public func setAutomixInBackground(_ background: Bool) {
         engine.send { $0.setAutomixInBackground(background) }

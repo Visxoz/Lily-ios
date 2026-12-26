@@ -24,8 +24,6 @@ final class Track {
     var stopAt: Int64?
     /// Automix's deck, read in place of the decoder's frames from the blend's start until drained
     var deck: Stretch.Reader?
-    /// The blend bringing it in, until heard to its end or left by a seek
-    var mixedIn: AutomixState.Blend?
     /// Resamples decoded frames when sharing a player of another rate
     private var resampler: StereoResampler?
     /// A rate `matchRate` failed to open a converter for, so planning stops retrying it
@@ -244,7 +242,6 @@ final class Track {
     func seek(to seconds: Double) {
         finished = false
         deck = nil
-        mixedIn = nil
         if seconds != 0 { leadTrimmed = true }
         guard let decoder else {
             startAt = seconds

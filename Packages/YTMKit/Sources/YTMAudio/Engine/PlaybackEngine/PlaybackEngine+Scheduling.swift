@@ -107,7 +107,7 @@ extension PlaybackEngine {
                 let fallback = Automix.Mixer(frames: Int(short), style: .crossfade, rate: rate)
                 let deferred = plan.start + remaining - short
                 made?.style = .crossfade
-                made?.blend.crossfade(from: max(deferred, plan.from.position), frames: short)
+                made?.synced = false
                 if plan.from.position < deferred {
                     // Drop the pre-matched resampler so a seek or startAfresh before `deferred` keeps native rate
                     incoming.resetRate()
@@ -123,13 +123,12 @@ extension PlaybackEngine {
         next = nil
         if length > 0 {
             fade = Fade(from: plan.from, length: length, mixer: mixer)
-            incoming.mixedIn = made?.blend
         }
         guard let made else { return }
         let seconds = Double(length) / rate
         Logger.automix.debug(
             """
-            \(Self.caseName(made.style), privacy: .public), synced \(made.blend.synced), \(seconds, format: .fixed(precision: 1)) s, \
+            \(Self.caseName(made.style), privacy: .public), synced \(made.synced), \(seconds, format: .fixed(precision: 1)) s, \
             beats \(Self.caseName(made.tail), privacy: .public) into \(Self.caseName(made.intro), privacy: .public), \
             planned \(made.left, format: .fixed(precision: 1)) s before the end
             """
@@ -198,7 +197,6 @@ extension PlaybackEngine {
         let done = scheduled.removeFirst()
         recycleBuffer(done.buffer)
         aheadFrames -= done.frames
-        if done.track.mixedIn?.isOver(by: done.first + done.song) == true { done.track.mixedIn = nil }
         // Paused, the player still runs silently till its stop; reset only if the schedule ran dry.
         guard !paused else {
             if scheduled.isEmpty, playerRunning {

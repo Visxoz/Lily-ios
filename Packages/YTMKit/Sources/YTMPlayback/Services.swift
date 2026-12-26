@@ -61,7 +61,6 @@ extension YTMusic: MusicService {
     var pauseOnUnplug: Bool { get set }
     var skipSilence: Bool { get set }
     var automixModels: AudioPlayer.ModelFiles { get set }
-    var reportsAutomix: Bool { get set }
     var cacheLimitBytes: Int64 { get set }
     var isMuted: Bool { get set }
     var fade: Float { get set }

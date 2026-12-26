@@ -246,8 +246,6 @@ struct SheetContent: View {
                 VersionsSheet(track: track)
             case .sleepTimer:
                 SleepTimerSheet()
-            case .automix:
-                AutomixSheet()
             case .moveToFolder(let card):
                 FolderPickerSheet(card: card)
             case .fillFolder(let id):

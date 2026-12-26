@@ -86,19 +86,6 @@ extension Track {
         }
     }
 
-    /// A steady beat's length in native frames, by `window` before the other, nil off any real tempo
-    func beatPeriod(_ window: AutomixAnalyses.Window) -> Double? {
-        guard let rate = nativeRate,
-              let period = (analyses[window]?.beats ?? analyses[window == .tail ? .intro : .tail]?.beats)?.period,
-              Automix.sanePeriod(rate: rate).contains(period) else { return nil }
-        return period
-    }
-
-    func bpm(_ window: AutomixAnalyses.Window) -> Double? {
-        guard let rate = nativeRate, let period = beatPeriod(window) else { return nil }
-        return 60 * rate / period
-    }
-
     /// Ask once per window and only for the parts missing from the cache.
     func models(for window: AutomixAnalyses.Window, tracker: Bool, reader: MusicCues.Detail?) -> (beats: Bool, music: Bool) {
         if let ask = beatAsks[window] { return (ask.waitingForBeat, ask.waitingForMusic) }

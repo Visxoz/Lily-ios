@@ -127,6 +127,4 @@ public enum AudioEvent: Sendable, Equatable {
     case nextDropped
     /// The item ended before this loop's start, so the loop's gone
     case loopDropped(ClosedRange<Double>)
-    /// Only while `reportsAutomix` is on, nil once nothing plays
-    case automix(AutomixState?)
 }

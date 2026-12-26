@@ -368,7 +368,6 @@ extension PlayerController {
         // through a slow fetch.
         if !blends || prefetched == nil { audio.stop(output: .changingSong) }
         playback.itemID = nil
-        outgoing = nil
         resumeEpisode(track)
         present(track, at: resumePosition(), resolving: prefetched == nil, playing: playing && jamWantsSound, cancelPrefetch: false)
         updateBuffering()

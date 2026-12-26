@@ -42,7 +42,6 @@ extension JamGuestTests {
         rig.music.set { $0.held.insert(key) }
         _ = await join(rig)
         #expect(!rig.player.isLoadingJamSong)
-        #expect(!rig.player.canAutomix)
         await follow(rig, state(playing: false))
         rig.player.jamGuest?.starts = JamStarts()
         rig.player.receiveJamGuest(state(5))

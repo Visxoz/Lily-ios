@@ -136,7 +136,7 @@ extension PlayerController {
         guard let (nextID, transition) = plan.due, let next else { return }
         gapless.markTried(nextID)
         // Only resolved ahead, as `startCurrent` gives an episode or long track its place and a show its speed
-        if startsApart(next) { return resolveAhead(next) }
+        if next.isEpisode || episodes.position(of: next) != nil || queue.current?.isEpisode == true { return resolveAhead(next) }
         // Hand a ready stream straight to the engine, a skip on this turn can take it back
         let ready = localStream(nextID) ?? heldStream(nextID) ?? prefetcher.kept(nextID)
         let guessed = guessedStream(ready)
@@ -161,11 +161,6 @@ extension PlayerController {
             }
             queueNext(next, transition, result)
         }
-    }
-
-    /// Never queued in the engine, so never joined to the song before it
-    func startsApart(_ next: Track) -> Bool {
-        next.isEpisode || episodes.position(of: next) != nil || queue.current?.isEpisode == true
     }
 
     private func queueNext(_ next: Track, _ transition: Transition, _ result: Result<StreamPrefetcher.Prefetched, any Error>) {
@@ -216,7 +211,6 @@ extension PlayerController {
         playback.resume = nil
         playback.reopen = nil
         playback.itemID = queued.itemID
-        outgoing = current
         present(track, at: 0)
         recordPlay()
         show(queued.prefetched.stream)

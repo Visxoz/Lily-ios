@@ -14,7 +14,6 @@ enum AppSheet: Identifiable, Hashable {
     case credits(Track)
     case versions(Track)
     case sleepTimer
-    case automix
     case moveToFolder(Card)
     /// Files Library's playlists in the folder
     case fillFolder(UUID)
@@ -32,7 +31,7 @@ enum AppSheet: Identifiable, Hashable {
         switch self {
         case .nowPlaying, .recogniseSong, .settings, .signIn, .spotifySignIn, .fillFolder, .importPlaylist, .importHistory, .addFiles:
             true
-        case .jam, .joinJam, .addToPlaylist, .credits, .versions, .sleepTimer, .automix, .moveToFolder, .importFromService, .whatsNew:
+        case .jam, .joinJam, .addToPlaylist, .credits, .versions, .sleepTimer, .moveToFolder, .importFromService, .whatsNew:
             false
         }
     }

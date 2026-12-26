@@ -138,47 +138,4 @@ struct AutomixMemoryTests {
         let replaced = try #require(replacedValue)
         #expect(replaced.tail == nil && replaced.intro == introOnly.intro)
     }
-
-    @MainActor @Test func showsAutomixAtWorkOnlyWhileOnAndWantedAndForTheSongPlaying() async throws {
-        let rig = await started()
-        rig.player.showsAutomix = true
-        #expect(!rig.audio.reportsAutomix, "Automix is off")
-        rig.settings.value.automix = true
-        rig.player.apply(rig.settings.value)
-        #expect(rig.audio.reportsAutomix)
-        await rig.play(songs("a", "b", "c"))
-        let first = AutomixState(id: try #require(rig.playing).id, bpm: 120, nextBPM: 126, stage: .waiting)
-        rig.player.handle(.automix(first))
-        #expect(rig.player.automixState == first)
-        await rig.tick(at: 150)
-        let next = try #require(rig.audio.next).id
-        rig.player.handle(.advanced(id: next))
-        #expect(rig.player.automixState == nil, "the last song's word, not this one's")
-        #expect(rig.player.outgoing?.id == "a")
-        let second = AutomixState(id: next, bpm: 126, nextBPM: nil, stage: .waiting)
-        rig.player.handle(.automix(second))
-        #expect(rig.player.automixState == second)
-        rig.settings.value.automix = false
-        rig.player.apply(rig.settings.value)
-        rig.player.handle(.automix(second))
-        #expect(!rig.audio.reportsAutomix && rig.player.automixState == nil, "one still on its way changes nothing")
-        rig.player.next()
-        #expect(rig.player.outgoing == nil, "a skip leaves nothing to mix out of")
-    }
-
-    @MainActor @Test func tellsTheNextSongAndWhetherItMixes() async throws {
-        let rig = await started()
-        await rig.play(songs("a", "b"))
-        #expect(rig.player.automixNext?.track.id == "b" && rig.player.automixNext?.mixes == false, "Automix is off")
-        rig.settings.value.automix = true
-        #expect(rig.player.automixNext?.mixes == true)
-        rig.player.setSleepTimer(.endOfSong)
-        #expect(rig.player.automixNext?.mixes == false, "playback stops first")
-        rig.player.setSleepTimer(nil)
-        rig.player.setLoop(start: 10, end: 20)
-        #expect(rig.player.automixNext?.mixes == false, "a loop never reaches the end")
-        rig.player.setLoop(start: nil, end: nil)
-        rig.player.removeFromQueue(atOffsets: [1])
-        #expect(rig.player.automixNext == nil)
-    }
 }

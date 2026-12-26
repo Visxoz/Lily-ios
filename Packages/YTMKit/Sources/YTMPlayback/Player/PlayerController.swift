@@ -97,13 +97,6 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var lyricsPicksLoaded = false
     /// Coalesces rapid timing step taps into one `lyrics.json` write
     @ObservationIgnored let lyricsPicksSaving = Debounce()
-    /// Set while Now Playing is on screen, whose pill and sheet are all that show Automix's state
-    public var showsAutomix = false {
-        didSet { followAutomix() }
-    }
-    var reportedAutomix: AutomixState?
-    /// The song this one followed with no gap, which a blend under way still plays, nil for one started any other way
-    @ObservationIgnored public internal(set) var outgoing: Track?
     /// Nil until read with Automix on, and while their file is locked
     @ObservationIgnored var automix: AutomixMemory?
     @ObservationIgnored let automixLoader = LockedFileLoader()
