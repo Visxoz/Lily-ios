@@ -114,7 +114,8 @@ public actor AudioDownloader {
                 progress(now)
             }
         }
-        if !loader.isComplete, failure == nil || failure == .dropped, fraction() > 0 {
+        // Cancelled mid-range, a pinned file's address was never checked, so its bytes aren't trusted
+        if !loader.isComplete, failure == .dropped || (failure == nil && item.pinned == nil), fraction() > 0 {
             parts.removeAll { $0.item.id == item.id }
             parts.append(loader)
             if parts.count > Self.maxParts { parts.removeFirst() }

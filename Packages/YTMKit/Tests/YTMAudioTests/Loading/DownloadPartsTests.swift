@@ -39,11 +39,13 @@ private final class CutLink: PlainByteSource {
         AudioDownloader(directory: directory.url.appending(path: "kept"), playCache: directory.url.appending(path: "play"), source: source)
     }
 
-    private func item(_ query: String, id: String = "song", fetch: AudioItem.Fetch? = nil, lastModified: UInt64? = nil) throws -> AudioItem {
+    private func item(
+        _ query: String, id: String = "song", fetch: AudioItem.Fetch? = nil, lastModified: UInt64? = nil, pinned: AudioItem.Pinned? = nil
+    ) throws -> AudioItem {
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?\(query)"))
         var item = AudioItem(
             id: id, url: url, headers: [:], contentLength: Int64(song.count), cacheKey: "\(id)-251", loudnessDB: 0,
-            refresh: { _ in (url: url, headers: [:], fetch: nil) }, fetch: fetch
+            refresh: { _ in (url: url, headers: [:], fetch: nil) }, fetch: fetch, pinned: pinned
         )
         item.lastModified = lastModified
         return item
@@ -172,6 +174,15 @@ private final class CutLink: PlainByteSource {
         let full = try item("sabr=1", id: id, fetch: { _ in AsyncThrowingStream { $0.finish(throwing: AudioFailure.storage) } }, lastModified: 1)
         await #expect(throws: AudioFailure.storage) { try await downloader.download(full) { _ in } }
         #expect(await downloader.partIDs.isEmpty && partFiles == 0)
+    }
+
+    @Test func aCancelledPinnedDownloadLeavesNoPart() async throws {
+        let pinned = AudioItem.Pinned(
+            admits: { _ in true }, head: Data("fLaC".utf8), total: Int64(song.count), reachable: { true }, admitsAddress: { _ in true }
+        )
+        let downloader = downloader(CutLink(["lmt=1": song]))
+        await cutShort(try item(address("lmt=1"), pinned: pinned), in: downloader)
+        #expect(await downloader.partIDs.isEmpty)
     }
 
     @Test func aRefusedDownloadLeavesNoPart() async throws {
