@@ -64,6 +64,7 @@ extension YTMusic {
         var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].elements, language: locale.hl, seen: &seen)
         var token = Renderers.continuation(shelf)
         var followed = Set<String>()
+        var endedEmpty = false
         while let current = token, fetched < limit, followed.insert(current).inserted {
             let before = seen.count
             guard let batch = try await playlistBatch(
@@ -77,10 +78,13 @@ extension YTMusic {
             // A page all greyed out still leads on, counted as a full one so the cap soon ends the walk
             fetched += batch.fetched > 0 ? batch.fetched : 100
             token = batch.next
+            endedEmpty = batch.fetched == 0
         }
-        // Went round or reached the cap, so only YouTube's count tells whether that was every entry
-        if whole, token != nil, !Self.isMix(id), max(seen.count, tracks.count) < (try? await playlistStamp(id))?.count ?? .max {
-            throw PlaylistCutShort(tracks: tracks)
+        // Went round, reached the cap or got an empty batch, so only YouTube's count tells whether that was every entry
+        if whole, token != nil || endedEmpty, !Self.isMix(id) {
+            let count = (try? await playlistStamp(id))?.count ?? .max
+            try Task.checkCancellation()
+            if max(seen.count, tracks.count) < count { throw PlaylistCutShort(tracks: tracks) }
         }
         return tracks
     }

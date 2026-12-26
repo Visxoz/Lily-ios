@@ -434,7 +434,7 @@ import Testing
     }
 
     /// Songs 1 to 3 and an entry that doesn't parse, then going round by a token already read, or by a batch of only
-    /// repeats with a new token or none
+    /// repeats with a new token or none, or stopping at a reply with nothing in it
     private func goingRound(_ way: String, count: String) -> [StubLog.Reply] {
         func rows(_ songs: [Int]) -> String {
             songs.map { row($0).replacing(#""videoId":"v\#($0)""#, with: #""videoId":"v\#($0)","playlistSetVideoId":"S\#($0)""#) }
@@ -453,10 +453,11 @@ import Testing
         """#)
         let rest = rows([2, 3]) + #",{"musicResponsiveListItemRenderer":{"playlistItemData":{"playlistSetVideoId":"S4"}}}"#
         guard way != "token" else { return [first, batch(rest, "three"), batch(rows([5]), "two")] }
+        guard way != "nothing" else { return [first, batch(rest, "three"), reply("{}")] }
         return [first, batch(rest, "three"), batch(rows([1, 2]), way == "repeats" ? "four" : nil)]
     }
 
-    @Test(arguments: ["token", "repeats", "repeats with no token"], ["PL1", "RDCLAK5uy_a"])
+    @Test(arguments: ["token", "repeats", "repeats with no token", "nothing"], ["PL1", "RDCLAK5uy_a"])
     func aPlaylistGoingRoundIsWholeOnlyWithEveryEntryCounted(way: String, id: String) async throws {
         let ids = way == "token" ? ["v1", "v2", "v3", "v5"] : ["v1", "v2", "v3"]
         for (count, whole) in [("\(ids.count + 1) songs", true), ("9 songs", false), ("Playlist", false)] {
