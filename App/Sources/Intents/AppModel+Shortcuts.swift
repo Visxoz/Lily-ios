@@ -80,6 +80,12 @@ extension AppModel {
         await showInWidget()?.value
         // Each does nothing with nothing queued, which only needs saying
         guard player.current == nil else { return nil }
+        switch action {
+        // These reach a host playing for the whole Jam
+        case .play, .pause, .playPause, .next, .previous:
+            if player.jam?.hostState != nil { return nil }
+        default: break
+        }
         return "Nothing is queued in Lily."
     }
 

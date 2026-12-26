@@ -213,7 +213,7 @@ struct PlayingEqualizer: View {
     @Environment(\.isBackgrounded) private var isBackgrounded
 
     var body: some View {
-        Equalizer(active: !offPage && !isBackgrounded && app.player.isPlaying, colour: colour)
+        Equalizer(active: !offPage && !isBackgrounded && app.player.shownPlaying, colour: colour)
     }
 }
 

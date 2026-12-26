@@ -205,7 +205,9 @@ private struct JamNowPlaying: View {
 
     private var hostControls: some View {
         VStack(spacing: 6) {
-            Scrubber().disabled(!jam.permissions.contains(.control))
+            if app.player.shownLength > 0 {
+                Scrubber().disabled(!jam.permissions.contains(.control))
+            }
             HStack(spacing: 28) {
                 SkipButton(forward: false, size: 48, iconSize: 28, feedback: .skip)
                 PlayPauseButton(size: 56)
@@ -220,7 +222,7 @@ private struct JamNowPlaying: View {
         let playing = app.player.shownPlaying
         let label: LocalizedStringResource
         if app.player.playsOnHost {
-            label = loaded ? "Playing on the host’s phone" : "Loading"
+            label = !loaded ? "Loading" : playing ? "Playing on the host’s phone" : "Paused"
         } else if jam.pausedHere {
             label = "Paused on this phone"
         } else if jam.sittingOut {
@@ -234,7 +236,7 @@ private struct JamNowPlaying: View {
             if playing, loaded {
                 IconView(icon: .chart, size: 16, colour: theme.accent)
             }
-            Text(plain: label)
+            Text(plain: label).lineLimit(3)
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(theme.accent)

@@ -118,6 +118,17 @@ struct JamRoomTests {
         #expect(taken(by: 1, at: 60_000, room: &room) == share)
     }
 
+    @Test func reconnectingDoesNotRenewAGuestsShare() {
+        var room = JamRoom()
+        #expect(room.approve(1) == true)
+        #expect(room.connected(1, true) == true)
+        for _ in 0..<4 { #expect(room.take(\.edits, from: 1, at: 0) == true) }
+        #expect(room.connected(1, false) == true)
+        #expect(room.connected(1, true) == true)
+        #expect(room.take(\.edits, from: 1, at: 59_999) == false)
+        #expect(room.take(\.edits, from: 1, at: 60_000) == true)
+    }
+
     @Test func windowSlidesOnlyWhenNeededAndDoesNotExposePastSongsOnJoin() {
         var room = JamRoom()
         let list = (0..<42).map { entry(UInt32($0)) }

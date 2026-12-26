@@ -136,8 +136,9 @@ extension PlayerController {
             previous()
         case .seek(let ms):
             let target = Double(ms) / 1_000
-            // The song would end there and the next begin. With no length yet, anywhere could be its end.
-            if target > playback.duration - 3 {
+            // One this near the end is a way to skip songs. With no length yet, anywhere could be near it.
+            let skipped = segments.reduce(0) { $0 + max(0, $1.end - max($1.start, target)) }
+            if playback.duration - target - skipped < 6 {
                 guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
             }
             seek(to: target)

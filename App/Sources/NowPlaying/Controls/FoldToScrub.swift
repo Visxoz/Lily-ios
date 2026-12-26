@@ -42,7 +42,7 @@ struct FoldToScrub: ViewModifier {
             try? await Task.sleep(for: .seconds(FoldScrub.seekAfter))
             guard !Task.isCancelled, let seconds = scrub.settle(at: ProcessInfo.processInfo.systemUptime) else { return }
             // Seeking keeps itself within the song.
-            app.player.seek(to: app.player.currentTime + seconds)
+            app.player.skip(by: seconds)
             seeks += 1
         }
     }

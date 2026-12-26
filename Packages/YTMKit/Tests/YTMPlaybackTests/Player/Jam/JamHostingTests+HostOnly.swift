@@ -140,8 +140,8 @@ extension JamHostingTests {
         let rig = await started().play(songs(first))
         let link = await hosting(rig)
         rig.player.setJamPermission(.control, allowed: true)
-        await times(15, .seek(ms: 197_000), via: link, rig: rig)
-        await times(9, .seek(ms: 197_001), via: link, rig: rig)
+        await times(15, .seek(ms: 194_000), via: link, rig: rig)
+        await times(9, .seek(ms: 194_001), via: link, rig: rig)
         await request(.seek(ms: 86_400_000), via: link, rig: rig)
         #expect(refusals(link).isEmpty && rig.audio.seeks.count == 25)
         await request(.seek(ms: 199_000), via: link, rig: rig)
@@ -149,6 +149,45 @@ extension JamHostingTests {
         #expect(refusals(link) == [.limit, .limit] && rig.audio.seeks.count == 25)
         await request(.seek(ms: 30_000), via: link, rig: rig)
         #expect(refusals(link).count == 2 && rig.audio.seeks.last == 30)
+    }
+
+    @Test func anySeekCountsWhileTheLengthIsUnknown() async {
+        let rig = await started().play(songs(first))
+        let link = await hosting(rig)
+        rig.player.setJamPermission(.control, allowed: true)
+        rig.player.playback.duration = 0
+        await times(10, .seek(ms: 30_000), via: link, rig: rig)
+        #expect(refusals(link).isEmpty)
+        await request(.seek(ms: 30_000), via: link, rig: rig)
+        #expect(refusals(link) == [.limit])
+    }
+
+    @Test func aSeekIntoAnEndingTheHostSkipsCountsAsASongChange() async {
+        let rig = await started()
+        let id = first
+        rig.music.set { $0.segments[id] = [SkipSegment(category: .musicOfftopic, start: 180, end: 200, length: nil)] }
+        await rig.play([song(first, video: true)])
+        let link = await hosting(rig)
+        rig.player.setJamPermission(.control, allowed: true)
+        #expect(rig.player.segments.count == 1)
+        await times(11, .seek(ms: 174_000), via: link, rig: rig)
+        await times(10, .seek(ms: 175_000), via: link, rig: rig)
+        #expect(refusals(link).isEmpty)
+        await request(.seek(ms: 175_000), via: link, rig: rig)
+        await request(.seek(ms: 185_000), via: link, rig: rig)
+        #expect(refusals(link) == [.limit, .limit])
+    }
+
+    @Test func aPrivateSongPlayingHostOnlySharesNothingOfItself() async throws {
+        let rig = await started()
+        try await addFile(first, to: rig)
+        await rig.play([song(first), song(second)])
+        let link = await hosting(rig)
+        rig.player.setJamPermission(.hostOnly, allowed: true)
+        await rig.settle()
+        let window = queues(link).last
+        #expect(window?.map(\.videoID) == ["", ""] && window?.map(\.remoteID) == ["", second])
+        #expect(window?.first?.title.isEmpty == true && window?.first?.durationS == 0)
     }
 
     @Test func editsAreLimitedApartFromSkipsAndOnlyRealOnesCount() async {

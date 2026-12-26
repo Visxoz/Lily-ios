@@ -120,6 +120,31 @@ extension JamGuestTests {
         #expect(rig.player.jam?.sittingOut == true && !rig.player.isLoadingJamSong)
     }
 
+    @Test func aSongMadePrivateDuringHostOnlySitsOutOnceItEnds() async {
+        let rig = await started()
+        _ = await join(rig, permissions: [.hostOnly], entries: [shown(4, first)])
+        await follow(rig, state())
+        rig.player.receiveJamGuest(.queue(rev: 3, entries: [shown(4, "")]))
+        await follow(rig, state(rev: 3))
+        rig.player.receiveJamGuest(roster([]))
+        #expect(rig.player.jam?.sittingOut == true)
+        rig.player.setPaused(false)
+        #expect(!rig.player.isLoadingJamSong)
+    }
+
+    @Test func aPrivateSongAheadOfASharedOneStillPausesTheGuest() async {
+        let rig = await started()
+        _ = await join(rig, entries: [entry(4, first)])
+        await follow(rig, state())
+        let calls = rig.music.calls
+        rig.player.receiveJamGuest(.queue(rev: 3, entries: [shown(4, ""), shown(5, second)]))
+        await follow(rig, state(rev: 3))
+        await follow(rig, state(5, rev: 3))
+        #expect(rig.player.jam?.pausedHere == true && rig.audio.played.count == 1)
+        #expect(rig.music.calls == calls)
+        expectSilent(rig)
+    }
+
     @Test func reconnectingToAHostOnlyJamStaysSilentThenPaused() async {
         let rig = await started()
         let connection = await join(rig)

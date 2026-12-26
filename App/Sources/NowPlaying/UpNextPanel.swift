@@ -98,9 +98,12 @@ struct UpNextPanel: View, Equatable {
 
     /// Asks for the song to go after the row above where it was dropped, never above the one playing
     private func move(in jam: Jam, from offsets: IndexSet, to destination: Int) {
-        guard let from = offsets.first, let current = jam.queue.firstIndex(where: { $0.entryID == jam.entryID }) else { return }
+        let places = jam.queue.indices
+        // The host can move on or change the queue during a drag
+        guard let from = offsets.first, let current = jam.queue.firstIndex(where: { $0.entryID == jam.entryID }),
+              from > current, places.contains(from) else { return }
         let above = max(destination - 1, current)
-        guard above != from, above != from - 1 else { return }
+        guard places.contains(above), above != from, above != from - 1 else { return }
         app.player.moveJamSong(jam.queue[from].entryID, after: jam.queue[above].entryID)
     }
 

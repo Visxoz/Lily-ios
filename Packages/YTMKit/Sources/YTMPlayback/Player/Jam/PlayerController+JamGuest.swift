@@ -127,7 +127,7 @@ extension PlayerController {
         guest.state = state
         guest.predicted = predicted
         if playsOnHost, jam?.hostState != state { jam?.hostState = state }
-        if guest.entry?.entryID == entry.entryID, guest.entry?.videoID == entry.videoID, !guest.ended {
+        if guest.entry?.entryID == entry.entryID, guest.entry?.videoID == entry.videoID, guest.entry?.songID == entry.songID, !guest.ended {
             if current == nil { return startJamSong(guest) }
             alignJamPlayback(guest)
             if newWindow { prefetchNext() }
