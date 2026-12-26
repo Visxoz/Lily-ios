@@ -15,6 +15,8 @@ struct BarSlider: View {
     var loop: ClosedRange<Double>?
     /// One swipe of VoiceOver's adjust.
     var step = 0.05
+    /// Moved by a sideways drag alone, from where it was, so a scroll or tap on it changes nothing
+    var inScrollView = false
     let changed: (Double) -> Void
     let committed: (Double) -> Void
 
@@ -22,6 +24,8 @@ struct BarSlider: View {
     @Environment(\.isEnabled) private var isEnabled
     @State private var width: CGFloat = 0
     @State private var dragging = false
+    /// Where a sideways drag began
+    @State private var start: Double?
     /// Whether a finger is on the bar; reset by SwiftUI when a scroll around the bar takes the touch over, which never
     /// ends the drag.
     @GestureState private var touching = false
@@ -57,7 +61,10 @@ struct BarSlider: View {
         .frame(maxWidth: .infinity, minHeight: Self.touchHeight)
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-        .gesture(drag, isEnabled: isEnabled)
+        .gesture(drag, isEnabled: isEnabled && !inScrollView)
+        .overlay {
+            if inScrollView { Color.clear.contentShape(Rectangle()).gesture(sidewaysDrag(from: shown)) }
+        }
         // A drag taken over by a scroll is let go where it was, so the bar and its owner never stay mid-drag.
         .onChange(of: touching) { _, touching in
             guard !touching, dragging else { return }
@@ -86,6 +93,24 @@ struct BarSlider: View {
                 dragging = false
                 committed(fraction(at: gesture.location.x))
             }
+    }
+
+    private func sidewaysDrag(from shown: Double) -> SidewaysPan {
+        SidewaysPan(
+            begins: { _, _ in isEnabled },
+            moved: { x in
+                let from = start ?? shown
+                start = from
+                dragging = true
+                changed(fraction(at: from * width + x))
+            },
+            ended: { x, _ in
+                let from = start ?? shown
+                start = nil
+                dragging = false
+                committed(fraction(at: from * width + x))
+            }
+        )
     }
 
     private func bar(_ shown: Double) -> some View {

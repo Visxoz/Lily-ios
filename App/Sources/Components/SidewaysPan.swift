@@ -1,10 +1,12 @@
 import SwiftUI
 import YTMPlayback
 
-/// Never shared, so a sideways move can't also scroll or close the sheet
+/// Never shared unless `besidePans`, so a sideways move can't also scroll or close the sheet
 struct SidewaysPan: UIGestureRecognizerRepresentable {
     /// Whether to begin, given velocity and points across the nearest scroll view
     var begins: (_ velocity: CGPoint, _ from: CGFloat) -> Bool = { _, _ in true }
+    /// Runs beside a list's own swipes and scrolling
+    var besidePans = false
     let moved: (CGFloat) -> Void
     /// The distance across and the speed in points per second
     let ended: (CGFloat, _ velocity: CGFloat) -> Void
@@ -15,7 +17,7 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-        Coordinator(converter: converter, begins: begins)
+        Coordinator(converter: converter, begins: begins, besidePans: besidePans)
     }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
@@ -41,10 +43,16 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
         /// Page space, which on the Duo's inner display starts beside the tab column
         let converter: SidewaysPan.CoordinateSpaceConverter
         var begins: (CGPoint, CGFloat) -> Bool
+        let besidePans: Bool
 
-        init(converter: SidewaysPan.CoordinateSpaceConverter, begins: @escaping (CGPoint, CGFloat) -> Bool) {
+        init(converter: SidewaysPan.CoordinateSpaceConverter, begins: @escaping (CGPoint, CGFloat) -> Bool, besidePans: Bool) {
             self.converter = converter
             self.begins = begins
+            self.besidePans = besidePans
+        }
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            besidePans && other is UIPanGestureRecognizer
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -54,6 +62,13 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
             let from = converter.location(in: .scrollView).x - pan.translation(in: nil).x
             return abs(velocity.x) > abs(velocity.y) && begins(velocity, from)
         }
+    }
+}
+
+extension View {
+    /// A button counts a finger lifted anywhere inside it as a tap, so a sideways move along a row takes its touch over
+    func ignoresSidewaysTaps() -> some View {
+        gesture(SidewaysPan(besidePans: true, moved: { _ in }, ended: { _, _ in }))
     }
 }
 

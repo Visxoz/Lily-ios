@@ -4,6 +4,8 @@ import YTMCore
 
 /// Polled four times a second, a drag seeks only once let go
 struct Scrubber: View {
+    var inScrollView = false
+
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -24,11 +26,13 @@ struct Scrubber: View {
         // A start alone shows as one tick
         let span = player.loop ?? player.loopStart.map { $0...$0 }
         let loop = length > 0 ? span.map { min($0.lowerBound / length, 1)...min($0.upperBound / length, 1) } : nil
-        ScrubberPlayhead(length: length, total: total, chapters: chapters, segments: segments, marks: marks, loop: loop)
-            // Down to the top of the track, as its translucency would show an overlap
-            .background(alignment: .top) {
-                ReplayCurveView().frame(height: (BarSlider.touchHeight - BarSlider.barHeight) / 2)
-            }
+        ScrubberPlayhead(
+            length: length, total: total, chapters: chapters, segments: segments, marks: marks, loop: loop, inScrollView: inScrollView
+        )
+        // Down to the top of the track, as its translucency would show an overlap
+        .background(alignment: .top) {
+            ReplayCurveView().frame(height: (BarSlider.touchHeight - BarSlider.barHeight) / 2)
+        }
     }
 }
 
@@ -40,6 +44,7 @@ private struct ScrubberPlayhead: View {
     let segments: [SkipSegment]
     let marks: [Double]
     let loop: ClosedRange<Double>?
+    let inScrollView: Bool
 
     @Environment(AppModel.self) private var app
     /// Where the bar is being dragged to, as a fraction of the song
@@ -68,6 +73,7 @@ private struct ScrubberPlayhead: View {
                     loop: loop,
                     // 5 s a swipe whatever the length, the bar's off at 0
                     step: length > 0 ? 5 / length : 0.05,
+                    inScrollView: inScrollView,
                     changed: { scrubbing = $0 }
                 ) { fraction in
                     player.seek(to: fraction * length)

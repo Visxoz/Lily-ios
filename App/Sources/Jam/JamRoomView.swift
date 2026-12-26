@@ -172,32 +172,41 @@ private struct JamNowPlaying: View {
         if track != nil || entry != nil || !jam.queue.isEmpty {
             VStack(spacing: 0) {
                 Button(action: openQueue) {
-                    HStack(spacing: 14) {
-                        if track != nil || entry != nil {
-                            ArtworkView(url: track?.thumbnail ?? entry.flatMap(jam.thumbnail), size: 72, radius: 11)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 3) {
-                                playbackLabel(loaded: track != nil || onHost)
-                                Text(verbatim: track?.title ?? entry?.displayTitle ?? "")
-                                    .font(.title3.weight(.semibold))
-                                Text(verbatim: track?.artistNames ?? entry?.artist ?? "")
-                                    .foregroundStyle(theme.textSecondary)
-                                    .font(.subheadline)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if app.player.playsOnHost, entry != nil {
+                            ZStack(alignment: .bottomLeading) {
+                                // The tallest it gets, so the controls stay put as it changes
+                                status("Playing on the host’s phone", playing: true).hidden()
+                                playbackLabel(loaded: onHost)
                             }
-                            .lineLimit(2)
-                        } else {
-                            Text("Queue").font(.headline)
                         }
-                        Spacer(minLength: 0)
-                        IconView(icon: .queue, size: 24, colour: theme.text)
-                            .frame(width: 40, height: 44)
+                        HStack(spacing: 14) {
+                            if track != nil || entry != nil {
+                                ArtworkView(url: track?.thumbnail ?? entry.flatMap(jam.thumbnail), size: 72, radius: 11)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    if !app.player.playsOnHost { playbackLabel(loaded: track != nil) }
+                                    Text(verbatim: track?.title ?? entry?.displayTitle ?? "")
+                                        .font(.title3.weight(.semibold))
+                                    Text(verbatim: track?.artistNames ?? entry?.artist ?? "")
+                                        .foregroundStyle(theme.textSecondary)
+                                        .font(.subheadline)
+                                }
+                                .lineLimit(2)
+                            } else {
+                                Text("Queue").font(.headline)
+                            }
+                            Spacer(minLength: 0)
+                            IconView(icon: .queue, size: 24, colour: theme.text)
+                                .frame(width: 40, height: 44)
+                        }
                     }
                     .padding(12)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Up next")
-                if onHost { hostControls }
+                if app.player.playsOnHost, entry != nil { hostControls.disabled(!onHost) }
             }
             .background(theme.highlight, in: .rect(cornerRadius: 20))
         }
@@ -206,7 +215,7 @@ private struct JamNowPlaying: View {
     private var hostControls: some View {
         VStack(spacing: 6) {
             if app.player.shownLength > 0 {
-                Scrubber().disabled(!jam.permissions.contains(.control))
+                Scrubber(inScrollView: true).disabled(!jam.permissions.contains(.control))
             }
             HStack(spacing: 28) {
                 SkipButton(forward: false, size: 48, iconSize: 28, feedback: .skip)
@@ -232,11 +241,15 @@ private struct JamNowPlaying: View {
         } else {
             label = playing ? "Now Playing" : "Paused"
         }
-        return HStack(spacing: 5) {
-            if playing, loaded {
+        return status(label, playing: playing && loaded)
+    }
+
+    private func status(_ label: LocalizedStringResource, playing: Bool) -> some View {
+        HStack(spacing: 5) {
+            if playing {
                 IconView(icon: .chart, size: 16, colour: theme.accent)
             }
-            Text(plain: label).lineLimit(3)
+            Text(plain: label).lineLimit(nil)
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(theme.accent)
@@ -259,16 +272,14 @@ private struct JamControls: View {
                     Toggle("Lock Jam", isOn: Binding(get: { jam.locked }, set: setLocked))
                 }
                 Divider()
+                permission(.hostOnly, icon: .volume, title: "Play only on this phone")
+                Divider()
             }
             permission(.add, icon: .addToQueue, title: jam.isHost ? "Guests can add songs" : "Add songs")
             Divider()
             permission(.edit, icon: .queue, title: jam.isHost ? "Guests can edit the queue" : "Edit queue")
             Divider()
             permission(.control, icon: .tune, title: jam.isHost ? "Guests can control playback" : "Control playback")
-            if jam.isHost {
-                Divider()
-                permission(.hostOnly, icon: .volume, title: "Play only on this phone")
-            }
         }
         .disabled(jam.status != .connected)
         .tint(theme.accent)

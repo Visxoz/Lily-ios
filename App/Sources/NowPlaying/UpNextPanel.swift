@@ -78,6 +78,7 @@ struct UpNextPanel: View, Equatable {
                     }
                     .disabled(current || jam.status != .connected || !jam.permissions.contains(.control))
                     .buttonStyle(RowPress())
+                    .ignoresSidewaysTaps()
                     .listRowInsets(rowInsets)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -299,6 +300,7 @@ private struct UpNextRowContent: View, Equatable {
                 QueueRow(track: track, current: current, recommended: recommended, cachedOnly: cachedOnly)
             }
             .buttonStyle(RowPress())
+            .ignoresSidewaysTaps()
             // While selecting, a tap picks the row, which the list does
             .allowsHitTesting(!editing)
         }
