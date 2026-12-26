@@ -49,6 +49,8 @@ private struct ScrubberPlayhead: View {
     @Environment(AppModel.self) private var app
     /// Where the bar is being dragged to, as a fraction of the song
     @State private var scrubbing: Double?
+    /// The Jam's song when the drag began, as the host can change it before the bar is let go
+    @State private var scrubbedEntry: UInt32?
 
     var body: some View {
         let player = app.player
@@ -74,9 +76,14 @@ private struct ScrubberPlayhead: View {
                     // 5 s a swipe whatever the length, the bar's off at 0
                     step: length > 0 ? 5 / length : 0.05,
                     inScrollView: inScrollView,
-                    changed: { scrubbing = $0 }
+                    cancelled: { scrubbing = nil },
+                    changed: { fraction in
+                        if scrubbing == nil { scrubbedEntry = player.jam?.entryID }
+                        scrubbing = fraction
+                    }
                 ) { fraction in
-                    player.seek(to: fraction * length)
+                    // VoiceOver commits with no drag
+                    if scrubbing == nil || scrubbedEntry == player.jam?.entryID { player.seek(to: fraction * length) }
                     scrubbing = nil
                 }
                 .disabled(length <= 0)

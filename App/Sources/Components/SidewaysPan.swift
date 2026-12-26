@@ -7,6 +7,8 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
     var begins: (_ velocity: CGPoint, _ from: CGFloat) -> Bool = { _, _ in true }
     /// Runs beside a list's own swipes and scrolling
     var besidePans = false
+    /// Runs instead of `ended` when the system takes the drag over, as for a call
+    var cancelled: (() -> Void)?
     let moved: (CGFloat) -> Void
     /// The distance across and the speed in points per second
     let ended: (CGFloat, _ velocity: CGFloat) -> Void
@@ -35,7 +37,7 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
         switch pan.state {
         case .began, .changed: moved(x)
         case .ended: ended(x, pan.velocity(in: nil).x)
-        default: ended(0, 0)
+        default: if let cancelled { cancelled() } else { ended(0, 0) }
         }
     }
 

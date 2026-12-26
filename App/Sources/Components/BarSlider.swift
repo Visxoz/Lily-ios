@@ -17,6 +17,8 @@ struct BarSlider: View {
     var step = 0.05
     /// Moved by a sideways drag alone, from where it was, so a scroll or tap on it changes nothing
     var inScrollView = false
+    /// A sideways drag the system took over, to be forgotten
+    var cancelled: () -> Void = {}
     let changed: (Double) -> Void
     let committed: (Double) -> Void
 
@@ -98,6 +100,11 @@ struct BarSlider: View {
     private func sidewaysDrag(from shown: Double) -> SidewaysPan {
         SidewaysPan(
             begins: { _, _ in isEnabled },
+            cancelled: {
+                start = nil
+                dragging = false
+                cancelled()
+            },
             moved: { x in
                 let from = start ?? shown
                 start = from
