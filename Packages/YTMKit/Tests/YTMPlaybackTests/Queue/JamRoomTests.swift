@@ -104,7 +104,7 @@ struct JamRoomTests {
     }
 
     @Test(arguments: [(\JamRoom.Changes.songs, 10), (\.edits, 4)])
-    func eachGuestGetsHalfTheRoomsChangesAndARefusalUsesNeither(kind: WritableKeyPath<JamRoom.Changes, JamMinute> & Sendable, share: Int) {
+    func eachGuestGetsHalfTheRoomsChangesAndARefusalUsesNeither(kind: any WritableKeyPath<JamRoom.Changes, JamMinute> & Sendable, share: Int) {
         var room = JamRoom()
         for slot: UInt8 in 1...3 { #expect(room.approve(slot) == true) }
         func taken(by slot: UInt8, at now: Int64, room: inout JamRoom) -> Int {
