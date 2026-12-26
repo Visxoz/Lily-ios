@@ -16,6 +16,7 @@ public enum AudioFailure: Error, Equatable, Sendable {
     case silent
     /// A pinned file's host now resolves off the public internet
     case notPublic
+    case microphone
 
     public var message: String {
         switch self {
@@ -27,6 +28,7 @@ public enum AudioFailure: Error, Equatable, Sendable {
         case .storage: String(localized: "There's no room to store this song. Free some space and try again.")
         case .silent: String(localized: "The song ended before it played.")
         case .notPublic: String(localized: "The audio's address isn't public.")
+        case .microphone: String(localized: "The microphone couldn't be used. Another app may be using it.")
         }
     }
 }

@@ -30,6 +30,7 @@ import Testing
         #expect(allowed("https://music.163.com/api/song/lyric?id=1"))
         #expect(allowed("https://lyrics.api.dacubeking.com/v2/lyrics"))
         #expect(allowed("https://api.github.com/repos/Visxoz/Lily-ios/releases/latest"))
+        #expect(allowed("https://amp.shazam.com/discovery/v5/en/US/android/-/tag/A/B"))
     }
 
     @Test func allowsOneMoreExactHostOnlyWhenNamed() {
