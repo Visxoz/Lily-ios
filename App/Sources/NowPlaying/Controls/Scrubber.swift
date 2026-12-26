@@ -8,7 +8,7 @@ struct Scrubber: View {
 
     var body: some View {
         let player = app.player
-        let length = player.duration
+        let length = player.shownLength
         let total = Formatting.duration(Int(length))
         let chapters = player.current?.isEpisode == true ? player.markers?.chapters ?? [] : []
         let segments = player.segments

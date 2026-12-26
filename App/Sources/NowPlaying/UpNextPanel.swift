@@ -63,30 +63,45 @@ struct UpNextPanel: View, Equatable {
 
     private func guestList(_ jam: Jam) -> some View {
         let visible = isShown && !isBackgrounded
-        let ids = visible && jam.status == .connected ? jam.queue.map(\.videoID) : []
+        let editable = jam.status == .connected && jam.permissions.contains(.edit)
+        let upcoming = editable ? Set(jam.queue.drop { $0.entryID != jam.entryID }.dropFirst().map(\.entryID)) : []
         return scrolling(to: jam.entryID) {
-            List(jam.queue, id: \.entryID) { entry in
-                let current = jam.entryID == entry.entryID
-                Button {
-                    guard let entries = app.player.jam?.queue,
-                          let index = entries.firstIndex(where: { $0.entryID == entry.entryID }) else { return }
-                    app.player.jump(to: index)
-                } label: {
-                    QueueRow(entry: entry, thumbnail: visible ? jam.thumbnail(for: entry) : nil, current: current, cachedOnly: !isShown)
+            List {
+                ForEach(jam.queue, id: \.entryID) { entry in
+                    let current = jam.entryID == entry.entryID
+                    Button {
+                        guard let entries = app.player.jam?.queue,
+                              let index = entries.firstIndex(where: { $0.entryID == entry.entryID }) else { return }
+                        app.player.jump(to: index)
+                    } label: {
+                        QueueRow(entry: entry, thumbnail: visible ? jam.thumbnail(for: entry) : nil, current: current, cachedOnly: !isShown)
+                    }
+                    .disabled(current || jam.status != .connected || !jam.permissions.contains(.control))
+                    .buttonStyle(RowPress())
+                    .listRowInsets(rowInsets)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .moveDisabled(!upcoming.contains(entry.entryID))
+                    .swipeActions(edge: .trailing) {
+                        if upcoming.contains(entry.entryID) {
+                            // Not destructive, as that takes the row away before the host has agreed
+                            Button("Remove") { app.player.removeJamSong(entry.entryID) }
+                                .tint(theme.error)
+                        }
+                    }
                 }
-                .disabled(current || jam.status != .connected || !jam.permissions.contains(.control))
-                .buttonStyle(RowPress())
-                .listRowInsets(rowInsets)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                .onMove(perform: editable ? { move(in: jam, from: $0, to: $1) } : nil)
             }
         }
-        .task(id: ids) {
-            guard !ids.isEmpty else { return }
-            // Let quick skips settle before looking up the new window
-            try? await Task.sleep(for: .milliseconds(150))
-            if !Task.isCancelled { await app.player.loadJamArtwork() }
-        }
+        .modifier(JamCovers(onHost: false, isShown: isShown))
+    }
+
+    /// Asks for the song to go after the row above where it was dropped, never above the one playing
+    private func move(in jam: Jam, from offsets: IndexSet, to destination: Int) {
+        guard let from = offsets.first, let current = jam.queue.firstIndex(where: { $0.entryID == jam.entryID }) else { return }
+        let above = max(destination - 1, current)
+        guard above != from, above != from - 1 else { return }
+        app.player.moveJamSong(jam.queue[from].entryID, after: jam.queue[above].entryID)
     }
 
     private func list(_ queue: Queue<Track>) -> some View {

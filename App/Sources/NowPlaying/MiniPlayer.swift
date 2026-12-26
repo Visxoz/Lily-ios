@@ -99,7 +99,7 @@ struct MiniPlayer: View {
                 }
         } else if let jam = app.player.jam {
             let loading = app.player.isLoadingJamSong
-            // The host can change song while this phone is paused, which leaves nothing loaded here
+            // The host can change song while this phone is paused, or play alone, which leaves nothing loaded here
             let paused = jam.pausedHere ? jam.entry : nil
             let content = HStack(spacing: 12) {
                 Button {
@@ -259,6 +259,12 @@ final class SeekHold {
     }
 }
 
+extension PlayerController {
+    /// Of the song on screen, which only the host may be playing
+    var shownPlaying: Bool { playsOnHost ? jam?.hostState?.playing == true : isPlaying }
+    var shownLength: Double { playsOnHost ? Double(jam?.entry?.durationS ?? 0) : duration }
+}
+
 /// A local stall freezes the clock, though the buffer can keep filling.
 struct Playhead<Content: View>: View {
     let interval: Double
@@ -275,9 +281,9 @@ struct Playhead<Content: View>: View {
         let player = app.player
         // Read here to redraw a paused playhead after a seek or a new song
         let _ = (player.lastSeek, player.presentations)
-        let paused = offPage || isBackgrounded || held || !player.isPlaying || (!showsBuffer && player.isBuffering && player.casting == nil)
+        let paused = offPage || isBackgrounded || held || !player.shownPlaying || (!showsBuffer && player.isBuffering && player.casting == nil)
         TimelineView(.animation(minimumInterval: interval, paused: paused)) { _ in
-            content(hold.time(for: player))
+            content(player.hostPosition ?? hold.time(for: player))
         }
     }
 }

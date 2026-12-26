@@ -48,6 +48,7 @@ struct RootView: View {
             }
         }
         .modifier(FollowPlayer())
+        .modifier(JamCovers(onHost: true))
         .modifier(FollowAppearance())
         .modifier(HingeCheck())
         .modifier(KeepScreenOn())
