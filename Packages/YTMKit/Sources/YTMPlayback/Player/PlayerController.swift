@@ -97,6 +97,13 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var lyricsPicksLoaded = false
     /// Coalesces rapid timing step taps into one `lyrics.json` write
     @ObservationIgnored let lyricsPicksSaving = Debounce()
+    /// Set while Now Playing is on screen, whose pill and sheet are all that show Automix's state
+    public var showsAutomix = false {
+        didSet { followAutomix() }
+    }
+    var reportedAutomix: AutomixState?
+    /// The song this one followed with no gap, which a blend under way still plays, nil for one started any other way
+    @ObservationIgnored public internal(set) var outgoing: Track?
     /// Nil until read with Automix on, and while their file is locked
     @ObservationIgnored var automix: AutomixMemory?
     @ObservationIgnored let automixLoader = LockedFileLoader()
@@ -190,6 +197,7 @@ public struct MotionClip: Sendable {
     public let replay: ReplayStore
     @ObservationIgnored var nowPlaying: NowPlayingCenter?
     @ObservationIgnored private var audioSession: AudioSessionController?
+    @ObservationIgnored var listeningSession: (any ListeningSession)?
     @ObservationIgnored private let toastSink: AsyncStream<String>.Continuation
     @ObservationIgnored let segmentSkipSink: AsyncStream<SkippedSegment>.Continuation
 
@@ -339,6 +347,10 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var afterStart: Task<Void, Never>?
     /// Waiting on off-main audio session activation before resuming playback
     @ObservationIgnored var sessionResume: Task<Void, Never>?
+    /// Paused only while the microphone listens, until a play, a pause or the sleep timer since says otherwise
+    @ObservationIgnored var resumesAfterListening = false
+    /// The pause's fade and a little over, or Lily would hear itself, `.zero` in tests
+    @ObservationIgnored var listenDelay = Duration.milliseconds(400)
     /// The model check, download or removal outlives Settings.
     @ObservationIgnored var modelWork: Task<Void, Never>?
 
@@ -381,6 +393,7 @@ public struct MotionClip: Sendable {
         if system {
             nowPlaying = NowPlayingCenter(player: self)
             audioSession = AudioSessionController(player: self)
+            listeningSession = audioSession
         }
         listening = [
             Task { [weak self, events = audio.events] in
@@ -657,8 +670,9 @@ public struct MotionClip: Sendable {
         audioSession?.markRouteStale()
     }
 
-    /// A call's end then leaves playback paused.
+    /// A call's end, or listening's, then leaves playback paused.
     func forgetInterruptionResume() {
+        resumesAfterListening = false
         audioSession?.forgetResume()
     }
 

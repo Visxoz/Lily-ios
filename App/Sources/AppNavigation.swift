@@ -4,6 +4,7 @@ import YTMCore
 
 enum AppSheet: Identifiable, Hashable {
     case nowPlaying
+    case recogniseSong
     case jam
     case joinJam(JamInvite)
     case settings
@@ -13,11 +14,13 @@ enum AppSheet: Identifiable, Hashable {
     case credits(Track)
     case versions(Track)
     case sleepTimer
+    case automix
     case moveToFolder(Card)
     /// Files Library's playlists in the folder
     case fillFolder(UUID)
     case importPlaylist(PlaylistFile)
-    case importFromSpotify
+    /// Spotify's library, else a pasted link alone
+    case importFromService(spotify: Bool)
     case importHistory(HistoryImport)
     case addFiles(PickedFiles)
     case whatsNew(version: String, notes: String)
@@ -27,9 +30,9 @@ enum AppSheet: Identifiable, Hashable {
     /// False for partial-detent sheets that leave the screen behind them visible on compact widths
     var coversCompactScreen: Bool {
         switch self {
-        case .nowPlaying, .settings, .signIn, .spotifySignIn, .fillFolder, .importPlaylist, .importHistory, .addFiles:
+        case .nowPlaying, .recogniseSong, .settings, .signIn, .spotifySignIn, .fillFolder, .importPlaylist, .importHistory, .addFiles:
             true
-        case .jam, .joinJam, .addToPlaylist, .credits, .versions, .sleepTimer, .moveToFolder, .importFromSpotify, .whatsNew:
+        case .jam, .joinJam, .addToPlaylist, .credits, .versions, .sleepTimer, .automix, .moveToFolder, .importFromService, .whatsNew:
             false
         }
     }

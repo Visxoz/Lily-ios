@@ -1,22 +1,31 @@
 import SwiftUI
 import YTMCore
 
-/// The Spotify library's playlists, the one picked handed to the import sheet as a file's rows are
-struct SpotifyImportSheet: View {
+/// The Spotify library's playlists or a pasted link's, the one picked handed to the import sheet as a file's rows are
+struct ServiceImportSheet: View {
     private enum Selection: Equatable {
         case listed(SpotifyPlaylist)
-        case pasted(SpotifyPlaylist)
-
-        var playlist: SpotifyPlaylist {
-            switch self {
-            case .listed(let playlist), .pasted(let playlist): playlist
-            }
-        }
+        case spotifyLink(SpotifyPlaylist)
+        case appleMusicLink(AppleMusicPlaylist)
 
         var isPasted: Bool {
-            if case .pasted = self { true } else { false }
+            if case .listed = self { false } else { true }
+        }
+
+        func read() async throws -> PlaylistFile {
+            switch self {
+            case .listed(let playlist), .spotifyLink(let playlist):
+                let (rows, cut) = try await MotionArtwork.shared.spotifyRows(of: playlist)
+                return PlaylistFile(name: playlist.name, rows: rows, cut: cut)
+            case .appleMusicLink(let playlist):
+                let (name, rows, cut) = try await MotionArtwork.shared.appleMusicRows(of: playlist)
+                return PlaylistFile(name: name, rows: rows, cut: cut)
+            }
         }
     }
+
+    /// Lists the Spotify library, else only takes a link
+    let spotify: Bool
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -34,23 +43,14 @@ struct SpotifyImportSheet: View {
                     // Signed in once the library has loaded
                     if playlists != nil {
                         ToolbarItem(placement: .primaryAction) {
-                            if chosen?.isPasted == true {
-                                ProgressView()
-                                    .tint(theme.textSecondary)
-                            } else {
-                                // The system's own button pastes without the Allow Paste alert
-                                PasteButton(payloadType: String.self) { strings in
-                                    Task { @MainActor in paste(strings.first ?? "") }
-                                }
+                            pasteButton
                                 .labelStyle(.iconOnly)
-                                .disabled(chosen != nil)
-                            }
                         }
                     }
                 }
         }
         .presentationDetents([.medium, .large])
-        .task { await load() }
+        .task { if spotify { await load() } }
         .task(id: chosen) { await read() }
     }
 
@@ -68,10 +68,34 @@ struct SpotifyImportSheet: View {
                         .padding(12)
                 }
             }
-        } else {
+        } else if spotify {
             ProgressView()
                 .controlSize(.large)
                 .tint(theme.accent)
+        } else {
+            VStack(spacing: 16) {
+                Text("Copy the link of a public Apple Music playlist, then paste it here.")
+                    .scaledFont(14)
+                    .foregroundStyle(theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                pasteButton
+                    .tint(theme.accent)
+            }
+            .padding(24)
+        }
+    }
+
+    @ViewBuilder
+    private var pasteButton: some View {
+        if chosen?.isPasted == true {
+            ProgressView()
+                .tint(theme.textSecondary)
+        } else {
+            // The system's own button pastes without the Allow Paste alert
+            PasteButton(payloadType: String.self) { strings in
+                Task { @MainActor in paste(strings.first ?? "") }
+            }
+            .disabled(chosen != nil)
         }
     }
 
@@ -107,31 +131,34 @@ struct SpotifyImportSheet: View {
         }
     }
 
-    /// A shared playlist read as a listed one is, named for the import sheet to rename
+    /// A shared playlist read as a listed one is, Spotify's named for the import sheet to rename
     private func paste(_ link: String) {
         // A row tapped since the paste began keeps its read
         guard chosen == nil else { return }
-        guard let linked = SpotifyPlaylist(link: link, name: String(localized: "Spotify playlist")) else {
-            return app.showToast("Copy a Spotify playlist link first")
+        if let linked = AppleMusicPlaylist(link: link) {
+            chosen = .appleMusicLink(linked)
+        } else if let linked = SpotifyPlaylist(link: link, name: String(localized: "Spotify playlist")) {
+            chosen = .spotifyLink(linked)
+        } else {
+            app.showToast("Copy an Apple Music or Spotify playlist link first")
         }
-        chosen = .pasted(linked)
     }
 
     private func read() async {
-        guard let playlist = chosen?.playlist else { return }
+        guard let chosen else { return }
         do {
-            let (rows, cut) = try await MotionArtwork.shared.spotifyRows(of: playlist)
+            let file = try await chosen.read()
             // Closed as the last page landed
             guard !Task.isCancelled else { return }
-            guard !rows.isEmpty else {
-                app.showToast("Found no songs in \u{201C}\(playlist.name)\u{201D}")
-                chosen = nil
+            guard !file.rows.isEmpty else {
+                app.showToast("Found no songs in \u{201C}\(file.name)\u{201D}")
+                self.chosen = nil
                 return
             }
-            app.sheet = .importPlaylist(PlaylistFile(name: playlist.name, rows: rows, cut: cut))
+            app.sheet = .importPlaylist(file)
         } catch where !Task.isCancelled {
             app.showToast("\(sentence(for: error))")
-            chosen = nil
+            self.chosen = nil
         } catch {
             // Closed while reading
         }

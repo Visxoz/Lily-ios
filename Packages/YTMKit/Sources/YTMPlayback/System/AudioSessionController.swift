@@ -45,6 +45,8 @@ import UIKit
     /// Only while Pause at zero volume is on
     private var volumeObservation: NSKeyValueObservation?
     private var volume = VolumeReading(level: 0, route: [])
+    /// Set while the microphone has the session, called if a play or a call takes it back
+    private var onListeningLost: (@MainActor () -> Void)?
 
     init(player: PlayerController) {
         let session = AVAudioSession.sharedInstance()
@@ -52,12 +54,10 @@ import UIKit
         if #available(iOS 27, *) {
             observers = [
                 center.addObserver(of: session, for: .didBecomeInactive) { [weak self, weak player] message in
-                    guard let self else { return }
-                    // However the system took the session, the next play must ask for it again, only an
-                    // interruption pauses the player.
+                    // Lily's own after listening is already noted, and would undo a play that followed it
+                    guard let self, case .systemInterruption = message.deactivationResult else { return }
                     deactivate()
-                    guard let player, case .systemInterruption = message.deactivationResult else { return }
-                    interrupted(player)
+                    if let player { interrupted(player) }
                 },
                 center.addObserver(of: session, for: .resumptionRecommendation) { [weak self, weak player] message in
                     guard let self, let player else { return }
@@ -148,6 +148,7 @@ import UIKit
     /// Wakes the session in the background, returning nil when it's already active
     @discardableResult
     func activate(player: PlayerController) -> Task<Bool, Never>? {
+        loseListening()
         if isActive {
             if needsRouteRefresh { rereadOutput(player) }
             return nil
@@ -187,6 +188,54 @@ import UIKit
         }
         activating = task
         return task
+    }
+
+    func beginListening(lost: @escaping @MainActor () -> Void) async -> Bool {
+        // So the next play sets the session up for playback again
+        deactivate()
+        onListeningLost = lost
+        let active = await withCheckedContinuation { continuation in
+            Self.queue.async {
+                let session = AVAudioSession.sharedInstance()
+                // Other apps play on, as theirs may be the song to hear
+                var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP, .allowAirPlay]
+                // Off the receiver, but only from the speaker, as this would take the sound from headphones
+                if session.currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker }) { options.insert(.defaultToSpeaker) }
+                do {
+                    try session.setCategory(.playAndRecord, mode: .measurement, options: options)
+                    try session.setActive(true)
+                    continuation.resume(returning: true)
+                } catch {
+                    Logger.playback.error("The microphone couldn't have the audio session: \(error.localizedDescription, privacy: .private)")
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+        guard onListeningLost == nil else { return active }
+        // Lost to a call before it was on, so nothing else turns it off, while a play has set up its own
+        if active, !isActive, activating == nil { restorePlayback() }
+        return false
+    }
+
+    func endListening() {
+        guard onListeningLost != nil else { return }
+        onListeningLost = nil
+        restorePlayback()
+    }
+
+    private func restorePlayback() {
+        Self.queue.async {
+            let session = AVAudioSession.sharedInstance()
+            // Inactive first, or the change would silence other apps
+            try? session.setActive(false)
+            try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        }
+    }
+
+    private func loseListening() {
+        let lost = onListeningLost
+        onListeningLost = nil
+        lost?()
     }
 
     /// A route change while suspended may go unreported, so the output is read again, off the main actor
@@ -251,23 +300,16 @@ import UIKit
     }
 
     private func interrupted(_ player: PlayerController) {
+        loseListening()
         // Taken again, so a resume waits for the next recommendation
         stopWaiting()
-        player.forgetCarryOn()
-        // The Cast device plays on through a call here
-        guard player.castLink == nil else { return }
-        // A second notice, as when the phone locks mid-call, keeps the first's resume
-        guard player.isPlaying || (player.jamGuest != nil && player.jam?.pausedHere == false) else {
-            player.noteJamPause(true, user: false)
-            return
-        }
         // After the pause, which forgets any resume
-        player.setPaused(true, user: player.jam == nil)
-        resumesAfterInterruption = true
+        if player.pauseForInterruption() { resumesAfterInterruption = true }
     }
 
     /// The reset took the session with it, so the next `activate` sets it up again, as Apple asks.
     private func servicesReset(_ player: PlayerController) {
+        loseListening()
         deactivate()
         routeGeneration += 1
         volumeGeneration &+= 1
@@ -381,6 +423,10 @@ import UIKit
 
     @discardableResult
     func activate(player _: PlayerController) -> Task<Bool, Never>? { nil }
+
+    func beginListening(lost _: @escaping @MainActor () -> Void) async -> Bool { false }
+
+    func endListening() {}
 
     func forgetResume() {}
 

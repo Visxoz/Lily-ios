@@ -10,34 +10,23 @@ struct SleepTimerSheet: View {
     @Environment(\.theme) private var theme
     @State private var hours = 1
     @State private var minutes = 0
-    /// The sheet's height around its content, nav bar and safe areas included
-    @State private var height: CGFloat?
 
     var body: some View {
         let total = hours * 60 + minutes
-        NavigationStack {
-            VStack(spacing: 24) {
-                HStack(spacing: 0) {
-                    wheel("Hours", $hours, 0...Self.longest / 60) { "\($0) hr" }
-                    wheel("Minutes", $minutes, 0...59) { "\($0) min" }
-                }
-                PillButton(title: "Start", primary: true) {
-                    dismiss()
-                    app.player.setSleepTimer(.at(.now.addingTimeInterval(Double(total) * 60)))
-                }
-                .disabled(!(1...Self.longest).contains(total))
+        VStack(spacing: 24) {
+            HStack(spacing: 0) {
+                wheel("Hours", $hours, 0...Self.longest / 60) { "\($0) hr" }
+                wheel("Minutes", $minutes, 0...59) { "\($0) min" }
             }
-            .padding([.horizontal, .bottom], 24)
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                ceil(proxy.size.height + proxy.safeAreaInsets.top)
-            } action: {
-                height = $0
+            PillButton(title: "Start", primary: true) {
+                dismiss()
+                app.player.setSleepTimer(.at(.now.addingTimeInterval(Double(total) * 60)))
             }
-            .sheetChrome("Sleep timer", dismiss: dismiss, theme: theme)
+            .disabled(!(1...Self.longest).contains(total))
         }
-        // Fits its content, so big text never clips Start
-        .presentationDetents([height.map(PresentationDetent.height) ?? .medium])
+        .padding([.horizontal, .bottom], 24)
+        .frame(maxWidth: .infinity)
+        .fittedSheet("Sleep timer")
     }
 
     /// Clipped, or side by side wheels catch each other's swipes

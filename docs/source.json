@@ -83,6 +83,7 @@
         ],
         "privacy": {
           "NSLocalNetworkUsageDescription": "Lily looks for Cast devices on your network so it can play to them.",
+          "NSMicrophoneUsageDescription": "Lily listens to the music around you to find out what song is playing.",
           "NSPhotoLibraryAddUsageDescription": "Lily adds the lyric cards and videos you save to Photos."
         }
       }

@@ -136,9 +136,9 @@ extension AppModel {
         present(.addToPlaylist(tracks))
     }
 
-    /// From Now Playing it stacks on it
+    /// From Now Playing or song recognition it stacks on it
     func present(_ wanted: AppSheet) {
-        if sheet == .nowPlaying { nowPlayingSheet = wanted } else { sheet = wanted }
+        if sheet == .nowPlaying || sheet == .recogniseSong { nowPlayingSheet = wanted } else { sheet = wanted }
     }
 
     func openArtist(of track: Track) {

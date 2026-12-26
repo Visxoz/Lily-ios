@@ -81,6 +81,7 @@ struct JamGuestTests {
         rig.music.set { $0.held.insert(key) }
         _ = await join(rig)
         #expect(!rig.player.isLoadingJamSong)
+        #expect(!rig.player.canAutomix)
         await follow(rig, state(playing: false))
         rig.player.jamGuest?.starts = JamStarts()
         rig.player.receiveJamGuest(state(5))
@@ -421,6 +422,23 @@ struct JamGuestTests {
         await rig.settle()
         #expect(connection.received == [.request(entryID: 4, action: .pause)])
         #expect(player.isPlaying)
+    }
+
+    @Test func theHostPressingPlayWaitsForListeningToEnd() async throws {
+        let rig = await started()
+        _ = await join(rig)
+        await follow(rig, state())
+        let player = rig.player
+        player.receiveJamGuest(state(playing: false))
+        let session = FakeListeningSession()
+        player.listeningSession = session
+        #expect(!player.isPlaying)
+        try await player.whileListening(lost: {}) { @MainActor in
+            player.receiveJamGuest(state())
+            #expect(!player.isPlaying)
+        }
+        #expect(player.isPlaying && player.jam?.pausedHere == false)
+        #expect(session.log == ["begin", "end"])
     }
 
     @Test func pauseStopsThisPhoneWhenTheHostNeverAnswers() async throws {

@@ -18,6 +18,7 @@ struct NowPlayingTopBar: View {
             IconButton(icon: .close, size: 40, iconSize: 22, colour: colour) { dismiss() }
                 .accessibilityLabel("Close")
             Spacer()
+            AutomixPill(colour: colour)
             jamButton(colour: colour)
             if let track { menu(for: track, colour: colour) }
         }
@@ -86,6 +87,49 @@ struct NowPlayingTopBar: View {
         case .share: Button(action.name) { app.share(track.link, title: track.title) }
         case .block: if let artist = track.artists.first { BlockItem(artist: artist) }
         }
+    }
+}
+
+/// Isolated so a tempo found never redraws the top bar, gone for what Automix never mixes
+private struct AutomixPill: View {
+    let colour: Color
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if app.offersAutomix {
+            Button { app.present(.automix) } label: {
+                Group {
+                    if let bpm = app.player.automixState?.bpm {
+                        // Big text on a narrow phone has room for the name alone
+                        ViewThatFits(in: .horizontal) {
+                            pill(bpm: Int(bpm.rounded()))
+                            pill()
+                        }
+                    } else {
+                        pill()
+                    }
+                }
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScale(scale: 0.95))
+            // Offered all the width the buttons leave, not half shared with the spacer
+            .layoutPriority(1)
+        }
+    }
+
+    private func pill(bpm: Int? = nil) -> some View {
+        HStack(spacing: 6) {
+            Text("Automix").scaledFont(13, weight: .bold)
+            if let bpm { Text("\(bpm) BPM").scaledFont(13) }
+        }
+        .foregroundStyle(colour)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(colour.opacity(0.12), in: Capsule())
     }
 }
 

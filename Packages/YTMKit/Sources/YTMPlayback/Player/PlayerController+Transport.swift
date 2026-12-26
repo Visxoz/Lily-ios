@@ -148,15 +148,34 @@ extension PlayerController {
     /// position, so Play carries on through whatever plays now.
     func outputUnplugged() {
         // The Cast device plays on whatever the phone's own output does
-        guard settings.value.pauseOnUnplug, isPlaying || jam != nil, castLink == nil else { return }
+        guard settings.value.pauseOnUnplug, isPlaying || resumesAfterListening || jam != nil, castLink == nil else { return }
         setPaused(true, user: jam == nil)
         say(String(localized: "Paused, as the device playing was unplugged"))
     }
 
     func volumeTurnedDown() {
-        guard settings.value.pauseAtZeroVolume, isPlaying || jam != nil, castLink == nil else { return }
+        guard settings.value.pauseAtZeroVolume, isPlaying || resumesAfterListening || jam != nil, castLink == nil else { return }
         setPaused(true, user: jam == nil)
         say(String(localized: "Paused, as the volume was turned all the way down"))
+    }
+
+    /// Playing, or due to by itself, as when listening ends or a Jam's host presses play
+    var playsUnlessPaused: Bool {
+        isPlaying || resumesAfterListening || (jamGuest != nil && jam?.pausedHere == false)
+    }
+
+    /// The system took the sound, as for a call, true if its end should bring the music back
+    func pauseForInterruption() -> Bool {
+        forgetCarryOn()
+        // The Cast device plays on through a call here
+        guard castLink == nil else { return false }
+        // A second notice, as when the phone locks mid-call, keeps the first's resume
+        guard playsUnlessPaused else {
+            noteJamPause(true, user: false)
+            return false
+        }
+        setPaused(true, user: jam == nil)
+        return true
     }
 
     /// Play with nothing loaded or a reopen waiting starts the song at once, `user` false for the system's own resumes
@@ -168,14 +187,14 @@ extension PlayerController {
 
     func setLocalPause(_ paused: Bool, user: Bool) {
         guard current != nil else { return }
+        // A play or pause since a call or listening began outranks resuming when it ends
+        forgetInterruptionResume()
         if castLink != nil {
             castSetPaused(paused)
             return
         }
         if user { noteStoryUserPlayOrPause() }
         if !paused, user { wakeFromSleepFade() }
-        // A play or pause since a call began outranks resuming when it ends
-        forgetInterruptionResume()
         if !paused, isStopped || (playback.reopen != nil && playback.itemID == nil) {
             // Replayed, as after stopping at the queue's end.
             playback.failures = 0
@@ -355,6 +374,7 @@ extension PlayerController {
         // through a slow fetch.
         if !blends || prefetched == nil { audio.stop(output: .changingSong) }
         playback.itemID = nil
+        outgoing = nil
         resumeEpisode(track)
         present(track, at: resumePosition(), resolving: prefetched == nil, playing: playing && jamWantsSound, cancelPrefetch: false)
         updateBuffering()

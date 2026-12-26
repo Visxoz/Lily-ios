@@ -8,6 +8,7 @@ struct SearchScreen: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.theme) private var theme
     @State private var query = ""
     /// Typed since focusing the field, so suggestions replace the recent searches.
     @State private var typed = false
@@ -47,6 +48,11 @@ struct SearchScreen: View {
                             prompt: "What do you want to play?", query: $query, isSearching: $app.isSearching,
                             focusRequests: focusRequests, keyboard: { app.searchKeyboardUp = $0 }
                         ) { search(query) }
+                        IconButton(icon: .mic, size: AccountButton.inlineEdge, iconSize: 22, colour: theme.text) {
+                            app.sheet = .recogniseSong
+                        }
+                        .glassEffect(.regular.interactive(), in: Circle())
+                        .accessibilityLabel("Recognise a song")
                         // An iPad's rail has it
                         if !TabBar.isRail(sizeClass) { AccountButton(inline: true) }
                     }

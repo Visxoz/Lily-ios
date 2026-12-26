@@ -193,6 +193,7 @@ extension PlayerController {
         if old?.pauseAtZeroVolume != new.pauseAtZeroVolume { watchVolume(new.pauseAtZeroVolume) }
         if old?.automix != new.automix {
             followAutomixModels()
+            followAutomix()
             Task { await loadAutomix() }
         }
         if old?.lossless != new.lossless {

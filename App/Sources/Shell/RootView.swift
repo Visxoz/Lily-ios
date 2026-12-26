@@ -78,11 +78,12 @@ private struct RootSheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: presented { $0 != .nowPlaying }) { SheetContent(sheet: $0) }
+            .sheet(item: presented { $0 != .nowPlaying && $0 != .recogniseSong }) { SheetContent(sheet: $0) }
             // Full screen rather than a sheet, so a swipe down is the zoom's own close, not a slide away then a zoom.
             .fullScreenCover(item: presented { $0 == .nowPlaying }) {
                 SheetContent(sheet: $0).navigationTransition(.zoom(sourceID: app.tab, in: transition))
             }
+            .fullScreenCover(item: presented { $0 == .recogniseSong }) { SheetContent(sheet: $0) }
     }
 
     private func presented(_ shows: @escaping (AppSheet) -> Bool) -> Binding<AppSheet?> {
@@ -214,6 +215,8 @@ struct SheetContent: View {
             switch sheet {
             case .nowPlaying:
                 NowPlayingScreen()
+            case .recogniseSong:
+                RecogniseScreen()
             case .jam:
                 JamSheet()
             case .joinJam(let invite):
@@ -243,14 +246,16 @@ struct SheetContent: View {
                 VersionsSheet(track: track)
             case .sleepTimer:
                 SleepTimerSheet()
+            case .automix:
+                AutomixSheet()
             case .moveToFolder(let card):
                 FolderPickerSheet(card: card)
             case .fillFolder(let id):
                 FolderFillSheet(id: id)
             case .importPlaylist(let file):
                 PlaylistImportSheet(file: file)
-            case .importFromSpotify:
-                SpotifyImportSheet()
+            case .importFromService(let spotify):
+                ServiceImportSheet(spotify: spotify)
             case .importHistory(let request):
                 HistoryImportSheet(request: request)
             case .addFiles(let picked):

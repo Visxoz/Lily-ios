@@ -378,6 +378,7 @@ final class FakeMusic: MusicService {
     var pauseOnUnplug = true
     var skipSilence = false
     var automixModels: AudioPlayer.ModelFiles = (nil, nil, nil)
+    var reportsAutomix = false
     var cacheLimitBytes = Int64.max
     var isMuted = false
     var fade: Float = 1
@@ -504,5 +505,29 @@ actor FakeScrobbler: Scrobbling, Loving {
         // Stands in for the request, letting another call in if one was sent alongside
         await Task.yield()
         loving = false
+    }
+}
+
+@MainActor final class FakeListeningSession: ListeningSession {
+    var available = true
+    private(set) var log: [String] = []
+    private var lost: (@MainActor () -> Void)?
+
+    func beginListening(lost: @escaping @MainActor () -> Void) async -> Bool {
+        log.append("begin")
+        self.lost = lost
+        return available
+    }
+
+    func endListening() {
+        log.append("end")
+        lost = nil
+    }
+
+    /// As a play or a call takes the session back
+    func lose() {
+        let lost = lost
+        self.lost = nil
+        lost?()
     }
 }

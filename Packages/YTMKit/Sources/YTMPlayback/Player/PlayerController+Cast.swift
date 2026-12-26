@@ -275,6 +275,7 @@ extension PlayerController {
     private func castEnded(lost: Bool) {
         casting = nil
         guard let link = castLink else { return }
+        forgetInterruptionResume()
         castLink = nil
         link.listening?.cancel()
         link.loading?.cancel()

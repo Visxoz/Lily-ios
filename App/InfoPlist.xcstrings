@@ -141,6 +141,76 @@
         }
       }
     },
+    "NSMicrophoneUsageDescription" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily hört die Musik in deiner Umgebung, um herauszufinden, welcher Titel läuft."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily listens to the music around you to find out what song is playing."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily escucha la música que suena a tu alrededor para averiguar qué canción es."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily écoute la musique autour de vous pour identifier le morceau en cours."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily ascolta la musica intorno a te per scoprire quale brano è in riproduzione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lilyは周囲で流れている音楽を聞き取り、曲名を調べます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily가 주변에서 재생 중인 음악을 듣고 어떤 노래인지 찾습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Lily ouve a música ao seu redor para descobrir qual música está tocando."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily слушает музыку вокруг Вас, чтобы определить, какая песня играет."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily, hangi parçanın çaldığını bulmak için çevrenizdeki müziği dinler."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily 会聆听你周围的音乐，以识别正在播放的歌曲。"
+          }
+        }
+      }
+    },
     "NSPhotoLibraryAddUsageDescription" : {
       "localizations" : {
         "de" : {

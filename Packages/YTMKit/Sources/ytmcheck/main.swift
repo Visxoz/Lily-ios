@@ -15,6 +15,7 @@ let groups: [(name: String, run: @MainActor (Report) async -> Void)] = [
     ("lyrics", LyricsChecks.run),
     ("radio", RadioChecks.run),
     ("motion", MotionChecks.run),
+    ("recognition", RecognitionChecks.run),
 ]
 
 let usage = """

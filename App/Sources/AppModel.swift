@@ -26,6 +26,8 @@ final class AppModel {
     let history: LocalHistory
     /// Playlists and saved albums for when signed out, kept through sign-ins
     let locals: LocalLibraryStore
+    /// One for every opening of its screen, so a new one waits for the last to give the microphone back
+    @ObservationIgnored private(set) lazy var recogniser = SongRecogniser(player: player, api: api)
 
     var tab: AppTab = .home {
         didSet { if tab == .search, oldValue != .search { searchedFrom = oldValue } }
@@ -54,7 +56,7 @@ final class AppModel {
     var storyRunning = false
     /// iPhone Duo, which Settings offers fold to scrub on.
     var hasHinge = false
-    /// A sheet opened from Now Playing, shown over it so its open panel stays
+    /// A sheet opened from Now Playing or song recognition, shown over it so its open panel stays
     var nowPlayingSheet: AppSheet?
     /// The lyric card being made from Now Playing, shown over it likewise
     var lyricShare: LyricShare?

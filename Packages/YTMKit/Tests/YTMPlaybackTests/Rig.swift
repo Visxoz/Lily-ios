@@ -72,6 +72,7 @@ extension Queue {
         player.guessDelay = .zero
         player.markersDelay = .zero
         player.recorder.nowPlayingDelay = .zero
+        player.listenDelay = .zero
     }
 
     private var trackedTasks: [Task<Void, Never>?] {

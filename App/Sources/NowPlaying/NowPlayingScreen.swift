@@ -97,12 +97,14 @@ struct NowPlayingScreen: View {
             app.nowPlayingShown = false
             app.lyricsShown = false
             app.player.showsLyrics = false
+            app.player.showsAutomix = false
             app.player.setNowPlayingVisible(false)
         }
         // Only the artwork page in pager layout shows tall motion, keeping lyrics, queue and Duo from fetching `.tall` clips
         .onChange(of: showsTallMotion && page == .artwork && !isBackgrounded, initial: true) { app.player.setNowPlayingVisible($1) }
         // Here, as folding swaps lyrics views in no set order, off once locked as the screen stays up
         .onChange(of: (lyricsShown || peekShown) && !isBackgrounded, initial: true) { app.player.showsLyrics = $1 }
+        .onChange(of: !isBackgrounded, initial: true) { app.player.showsAutomix = $1 }
         .onChange(of: lyricsShown, initial: true) { app.lyricsShown = $1 }
         .modifier(FoldToScrub(isSideBySide: layout == .sideBySide))
     }

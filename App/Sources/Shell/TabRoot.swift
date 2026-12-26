@@ -106,7 +106,7 @@ private struct HomeTopRoom: ViewModifier {
     }
 }
 
-/// Pauses tab clocks under Now Playing, Replay Story, full compact sheets, on inactive tabs and while backgrounded
+/// Pauses tab clocks under full-screen covers, full compact sheets, on inactive tabs and while backgrounded
 private struct UnderNowPlaying: ViewModifier {
     let tab: AppTab
 
@@ -116,7 +116,7 @@ private struct UnderNowPlaying: ViewModifier {
 
     func body(content: Content) -> some View {
         let off = isBackgrounded || app.tab != tab || app.nowPlayingShown || app.storyShown
-            || (sizeClass == .compact && app.sheet?.coversCompactScreen == true)
+            || app.sheet == .recogniseSong || (sizeClass == .compact && app.sheet?.coversCompactScreen == true)
         content.environment(\.offPage, off)
     }
 }

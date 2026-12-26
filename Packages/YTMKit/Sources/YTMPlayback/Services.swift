@@ -61,6 +61,7 @@ extension YTMusic: MusicService {
     var pauseOnUnplug: Bool { get set }
     var skipSilence: Bool { get set }
     var automixModels: AudioPlayer.ModelFiles { get set }
+    var reportsAutomix: Bool { get set }
     var cacheLimitBytes: Int64 { get set }
     var isMuted: Bool { get set }
     var fade: Float { get set }
@@ -85,6 +86,16 @@ extension YTMusic: MusicService {
 }
 
 extension AudioPlayer: AudioOutput {}
+
+@MainActor protocol ListeningSession: AnyObject {
+    /// Hands the audio session to the microphone, false if it can't be had, as during a call. `lost` is called should a
+    /// play or a call take it back
+    func beginListening(lost: @escaping @MainActor () -> Void) async -> Bool
+    /// Back to playback, unless it was taken back already
+    func endListening()
+}
+
+extension AudioSessionController: ListeningSession {}
 
 protocol Scrobbling: Sendable {
     var name: String { get }

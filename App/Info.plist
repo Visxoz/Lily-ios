@@ -31,6 +31,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lily looks for Cast devices on your network so it can play to them.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Lily listens to the music around you to find out what song is playing.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lily adds the lyric cards and videos you save to Photos.</string>
 	<key>UIApplicationSceneManifest</key>

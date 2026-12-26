@@ -2,9 +2,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 import YTMCore
 
-/// Imports a CSV, M3U or text file, or a Spotify playlist
+/// Imports a CSV, M3U or text file, or a Spotify or Apple Music playlist
 struct ImportPlaylistButton: View {
     @Environment(AppModel.self) private var app
+    @State private var hasSpotify = false
     @State private var choosing = false
     @State private var picking = false
 
@@ -16,14 +17,18 @@ struct ImportPlaylistButton: View {
     var body: some View {
         PillButton(title: "Import", small: true) {
             Task {
-                if await MotionArtwork.shared.isSignedInToSpotify { choosing = true } else { picking = true }
+                hasSpotify = await MotionArtwork.shared.isSignedInToSpotify
+                choosing = true
             }
         }
         .accessibilityLabel("Import playlist")
         // So the choice points at it
         .confirmationDialog("Import playlist", isPresented: $choosing, titleVisibility: .visible) {
             Button("From a file") { picking = true }
-            Button("From Spotify") { app.sheet = .importFromSpotify }
+            if hasSpotify {
+                Button("From Spotify") { app.sheet = .importFromService(spotify: true) }
+            }
+            Button("From Apple Music") { app.sheet = .importFromService(spotify: false) }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: Self.types) { result in
             Task { await open(result) }
