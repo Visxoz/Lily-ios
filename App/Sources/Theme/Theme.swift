@@ -17,7 +17,7 @@ nonisolated struct Theme: Equatable, Sendable {
     /// The icon's orchid-to-violet gradient, as its artwork runs it.
     static let lilyGradient = iconGradient(Color(rgb: RGB(hex: 0xf472d0)), Color(rgb: RGB(hex: 0x9b5cff)))
 
-    private static func iconGradient(_ from: Color, _ to: Color) -> LinearGradient {
+    static func iconGradient(_ from: Color, _ to: Color) -> LinearGradient {
         LinearGradient(
             stops: [.init(color: from, location: 0.2), .init(color: to, location: 0.8)],
             startPoint: .topLeading,

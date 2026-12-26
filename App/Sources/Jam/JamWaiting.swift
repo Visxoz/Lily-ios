@@ -59,17 +59,6 @@ struct JamWaiting: View {
 private struct JamMark: View {
     @Environment(\.theme) private var theme
     private static let heights: [CGFloat] = [5, 10, 6, 15, 12, 27, 41, 19, 9, 21, 34, 62, 46, 15, 25, 16, 33, 46, 29, 11, 15]
-    private static let flower: Path = {
-        var path = SVGPath.parse(
-            "M 478 845 C 494 786 500 726 498 677 C 520 674 543 669 564 661 C 644 635 716 585 753 518 C 774 479 813 474 844 503 C 826 431 778 380 729 392 C 688 401 629 548 564 661"
-            + " M 476 655 C 374 627 290 553 265 458 C 255 415 218 401 180 420 C 215 357 273 317 319 341 C 363 364 405 578 476 655"
-            + " M 474 536 C 449 459 429 340 425 225 M 503 528 C 514 439 536 320 565 213 M 532 540 C 579 469 631 374 690 283"
-        ).strokedPath(StrokeStyle(lineWidth: 38, lineCap: .round, lineJoin: .round))
-        for point in [CGPoint(x: 425, y: 225), CGPoint(x: 565, y: 213), CGPoint(x: 690, y: 283)] {
-            path.addEllipse(in: CGRect(x: point.x - 35, y: point.y - 35, width: 70, height: 70))
-        }
-        return path
-    }()
 
     var body: some View {
         let pink = theme.jamColour(slot: 0)
@@ -104,9 +93,7 @@ private struct JamMark: View {
             }
             context.fill(ring(50), with: .color(theme.panel.opacity(0.44)))
             context.stroke(ring(50), with: .color(pink.opacity(0.32)), lineWidth: 1)
-            context.translateBy(x: -46, y: -46)
-            context.scaleBy(x: 92.0 / 1024, y: 92.0 / 1024)
-            context.fill(Self.flower, with: .style(Theme.lilyGradient))
+            context.fill(LilyMark().path(in: CGRect(x: -46, y: -46, width: 92, height: 92)), with: .style(Theme.lilyGradient))
         }
         .accessibilityHidden(true)
     }
