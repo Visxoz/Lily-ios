@@ -22,7 +22,8 @@ extension PlayerController {
     /// A guest whose host keeps the music to its own phone, this one only shows and controls it
     public var playsOnHost: Bool {
         guard let jam, !jam.isHost else { return false }
-        return jam.permissions.contains(.hostOnly)
+        // The queue can come before the roster that says so
+        return jam.permissions.contains(.hostOnly) || jam.queue.contains { !$0.remoteID.isEmpty }
     }
 
     /// Nil unless `playsOnHost`. Not observed, so pull it as `currentTime` is.
@@ -62,7 +63,7 @@ extension PlayerController {
     }
 
     func requestJamControl(_ action: JamAction) {
-        guard let jam, let id = jam.entryID, jam.status == .connected else { return }
+        guard let jam, let id = jam.entryID, jam.status == .connected, !playsOnHost || jam.hostState != nil else { return }
         guard jam.permissions.contains(.control) else {
             return say(String(localized: "The host controls playback"))
         }
@@ -75,19 +76,21 @@ extension PlayerController {
 
     /// Right after another song, either the current one or one still to come
     public func moveJamSong(_ entryID: UInt32, after anchor: UInt32) {
-        requestJamEdit(.move(entryID: entryID, afterEntryID: anchor))
+        requestJamEdit(.move(entryID: entryID, afterEntryID: anchor), of: entryID, after: anchor)
     }
 
     public func removeJamSong(_ entryID: UInt32) {
-        requestJamEdit(.remove(entryID: entryID))
+        requestJamEdit(.remove(entryID: entryID), of: entryID)
     }
 
     /// A host too old for these never allows editing, and would drop a guest who sent them
-    private func requestJamEdit(_ action: JamAction) {
+    private func requestJamEdit(_ action: JamAction, of target: UInt32, after anchor: UInt32? = nil) {
         guard jamGuest != nil, let jam, let id = jam.entryID, jam.status == .connected else { return }
         guard jam.permissions.contains(.edit) else {
             return say(String(localized: "The host controls the queue"))
         }
+        let upcoming = jam.queue.drop { $0.entryID != id }.dropFirst().map(\.entryID)
+        guard upcoming.contains(target), anchor.map({ $0 == id || upcoming.contains($0) }) ?? true else { return }
         sendJam(.request(entryID: id, action: action))
     }
 

@@ -52,13 +52,13 @@ extension PlayerController {
             if jam?.members != members { jam?.members = members }
             let wasOnHost = playsOnHost
             if jam?.permissions != permissions { jam?.permissions = permissions }
-            guard playsOnHost != wasOnHost else { return }
-            jam?.hostState = wasOnHost ? nil : guest.state
-            jam?.sittingOut = wasOnHost && guest.entry?.songID.isEmpty == true
-            if !wasOnHost { leaveJamToHost(guest) }
+            settleJamHostOnly(guest, wasOnHost: wasOnHost)
         case .queue(let revision, let entries):
             guest.revision = revision
+            let wasOnHost = playsOnHost
             if jam?.queue != entries { jam?.updateQueue(entries) }
+            // The host may be playing alone, whose roster can come after this, or never if it's quickly turned off
+            settleJamHostOnly(guest, wasOnHost: wasOnHost)
             if entries.isEmpty {
                 cancelJamAhead(guest)
                 guest.cancelWork()
@@ -71,12 +71,7 @@ extension PlayerController {
                 if current != nil { clearJamSong() }
                 return
             }
-            // The host may be playing alone, whose roster can come after this, or never if it's quickly turned off
-            if entries.contains(where: { !$0.remoteID.isEmpty }) {
-                leaveJamToHost(guest)
-            } else if entries.allSatisfy(\.videoID.isEmpty) {
-                dropJamSong(guest)
-            }
+            if entries.allSatisfy(\.videoID.isEmpty) { dropJamSong(guest) }
             if let waiting = guest.waiting, waiting.queueRev == revision { followJam(waiting, guest) }
         case .state(let state):
             followJam(state, guest)
@@ -265,6 +260,14 @@ extension PlayerController {
         guard let guest = jamGuest else { return }
         dropJamSong(guest)
         if jam?.sittingOut == false { jam?.sittingOut = true }
+    }
+
+    /// Either the roster or the queue can be the first to say where the music plays
+    private func settleJamHostOnly(_ guest: JamGuest, wasOnHost: Bool) {
+        guard playsOnHost != wasOnHost else { return }
+        jam?.hostState = wasOnHost ? nil : guest.state
+        jam?.sittingOut = wasOnHost && guest.entry?.songID.isEmpty == true
+        if !wasOnHost { leaveJamToHost(guest) }
     }
 
     /// Left paused when the host stops playing alone too, so no phone starts playing by surprise

@@ -104,6 +104,11 @@ import AppKit
         showModes(of: player.settings.value)
     }
 
+    /// iOS sends these by itself too, as when a car connects, so in a Jam none may reach a host who plays for everyone
+    static func obey(_ player: PlayerController, _ command: (PlayerController) -> Void) {
+        if !player.playsOnHost { command(player) }
+    }
+
     isolated deinit {
         artwork?.cancel()
         motion?.cancel()
@@ -367,7 +372,7 @@ private extension MPRemoteCommand {
             guard let value = read(event) else { return .commandFailed }
             Task { @MainActor in
                 guard let player else { return }
-                action(player, value)
+                NowPlayingCenter.obey(player) { action($0, value) }
             }
             return .success
         }

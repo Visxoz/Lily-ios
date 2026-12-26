@@ -114,12 +114,14 @@ struct JamRoomView: View {
 
     private func confirmation(_ question: JamQuestion) -> JamConfirmation {
         let title: LocalizedStringResource
-        let note: LocalizedStringResource
+        let note: LocalizedStringResource?
         let action: LocalizedStringResource
+        // Nobody else's music stops when only the host plays
+        let hostOnly = app.player.playsOnHost || jam.permissions.contains(.hostOnly)
         switch question {
         case .exit:
             title = jam.isHost ? "End this Jam?" : "Leave this Jam?"
-            note = jam.isHost
+            note = hostOnly ? nil : jam.isHost
                 ? "Everyone else’s music stops.\nYours won’t change."
                 : "The music stops here.\nEveryone else keeps listening."
             action = exitTitle
@@ -129,7 +131,7 @@ struct JamRoomView: View {
             action = "Lock Jam"
         case .remove(let member):
             title = "Remove \(member.name) from the Jam?"
-            note = "Their music stops.\nThey’ll need your approval to come back."
+            note = hostOnly ? nil : "Their music stops.\nThey’ll need your approval to come back."
             action = "Remove"
         }
         return JamConfirmation(title: title, note: note, action: action) {

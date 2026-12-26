@@ -51,7 +51,9 @@ extension JamGuestTests {
         expectSilent(rig)
     }
 
-    @Test func aLookupUnderWayWhenHostOnlyStartsPlaysNothing() async {
+    /// `cancelled` is false where only the roster stands in the way of a lookup that got through
+    @Test(arguments: [true, false])
+    func aLookupUnderWayWhenHostOnlyStartsPlaysNothing(cancelled: Bool) async {
         let rig = await started()
         let key = "jam \(first)"
         rig.music.set { $0.held.insert(key) }
@@ -60,7 +62,8 @@ extension JamGuestTests {
         await rig.settle()
         let lookup = rig.player.jamGuest?.lookup
         #expect(lookup != nil)
-        rig.player.receiveJamGuest(roster([.hostOnly]))
+        if cancelled { rig.player.receiveJamGuest(roster([.hostOnly])) } else { rig.player.jam?.permissions = [.hostOnly] }
+        #expect(lookup?.isCancelled == cancelled)
         rig.music.release(key)
         await lookup?.value
         await rig.settle()
@@ -218,6 +221,76 @@ extension JamGuestTests {
         expectSilent(rig)
     }
 
+    @Test func theSheetsOwnPauseNeverReachesTheHostOrPlaysHere() async {
+        let rig = await started()
+        let connection = await join(rig, permissions: [.control, .hostOnly], entries: [shown(4, first)])
+        await follow(rig, state())
+        for paused in [false, true, false] { rig.player.setJamPausedHere(paused) }
+        await rig.settle()
+        #expect(connection.received.isEmpty && rig.player.jam?.pausedHere == true)
+        expectSilent(rig)
+    }
+
+    @Test func nothingIsAskedOfTheHostUntilItsPlayheadIsKnown() async {
+        let rig = await started()
+        let rows = [shown(4, first), shown(5, second)]
+        let connection = await join(rig, permissions: [.control, .hostOnly], entries: rows)
+        await follow(rig, state(ms: 60_000))
+        connection.emit(.reconnecting)
+        connection.emit(.connected)
+        connection.emit(.message(.queue(rev: 2, entries: rows), from: 0))
+        await rig.settle()
+        let player = rig.player
+        #expect(player.playsOnHost && player.hostPosition == nil && player.jam?.entryID == 4)
+        player.togglePlayPause()
+        player.skip(by: 30)
+        player.skip(by: -15)
+        player.seek(to: 5)
+        player.next()
+        await rig.settle()
+        #expect(connection.received.isEmpty)
+        await follow(rig, state(ms: 60_000))
+        player.togglePlayPause()
+        player.skip(by: 30)
+        await rig.settle()
+        #expect(connection.received == [.pause, .seek(ms: 90_000)].map { .request(entryID: 4, action: $0) })
+    }
+
+    @Test func aHostOnlyQueueAheadOfItsRosterIsEnough() async {
+        let rig = await started()
+        let connection = await join(rig, permissions: [.control])
+        await follow(rig, state())
+        let player = rig.player
+        player.receiveJamGuest(.queue(rev: 3, entries: [shown(4, ""), shown(5, second)]))
+        await follow(rig, state(rev: 3))
+        #expect(player.playsOnHost && player.jam?.hostState?.queueRev == 3 && player.jam?.sittingOut == false)
+        player.setJamPausedHere(false)
+        #expect(player.jam?.pausedHere == true)
+        player.togglePlayPause()
+        await rig.settle()
+        #expect(connection.received == [.request(entryID: 4, action: .pause)])
+        player.jamGuest?.starts = JamStarts()
+        player.receiveJamGuest(.queue(rev: 4, entries: [entry(4, first), entry(5, second)]))
+        await follow(rig, state(rev: 4))
+        #expect(!player.playsOnHost && player.jam?.hostState == nil)
+        #expect(player.jam?.pausedHere == true && rig.audio.played.count == 1)
+        expectSilent(rig)
+    }
+
+    @Test func headphoneAndCarCommandsReachTheHostOnlyWhenThisPhonePlaysToo() async {
+        let commands: [@MainActor (PlayerController) -> Void] = [
+            { $0.setPaused(true) }, { $0.togglePlayPause() }, { $0.next() }, { $0.previous() }, { $0.seek(to: 5) }, { $0.skip(by: 15) },
+        ]
+        for hostOnly in [true, false] {
+            let rig = await started()
+            let connection = await join(rig, permissions: hostOnly ? [.control, .hostOnly] : [.control])
+            await follow(rig, state())
+            for command in commands { NowPlayingCenter.obey(rig.player, command) }
+            await rig.settle()
+            #expect(connection.received.count == (hostOnly ? 0 : commands.count))
+        }
+    }
+
     @Test func theHostsPlayheadIsFollowedAndSkippedFrom() async {
         let rig = await started()
         let connection = await join(rig, permissions: [.control, .hostOnly], entries: [shown(4, first)])
@@ -266,5 +339,26 @@ extension JamGuestTests {
         await rig.settle()
         let actions: [JamAction] = [.move(entryID: 5, afterEntryID: 4), .remove(entryID: 5)]
         #expect(connection.received == actions.map { .request(entryID: 4, action: $0) })
+    }
+
+    @Test func onlySongsStillToComeAreMovedOrRemoved() async {
+        let rig = await started()
+        let rows = [shown(4, first), shown(5, second), shown(6, ""), shown(7, "")]
+        let connection = await join(rig, permissions: [.edit, .hostOnly], entries: rows)
+        await follow(rig, state(5))
+        let player = rig.player
+        for gone: UInt32 in [4, 5, 9] {
+            player.removeJamSong(gone)
+            player.moveJamSong(gone, after: 6)
+        }
+        for anchor: UInt32 in [4, 9] { player.moveJamSong(7, after: anchor) }
+        await rig.settle()
+        #expect(connection.received.isEmpty)
+        player.moveJamSong(7, after: 5)
+        player.moveJamSong(6, after: 7)
+        player.removeJamSong(6)
+        await rig.settle()
+        let actions: [JamAction] = [.move(entryID: 7, afterEntryID: 5), .move(entryID: 6, afterEntryID: 7), .remove(entryID: 6)]
+        #expect(connection.received == actions.map { .request(entryID: 5, action: $0) })
     }
 }

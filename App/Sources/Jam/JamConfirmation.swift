@@ -9,7 +9,7 @@ enum JamQuestion: Equatable {
 /// Asks at the bottom of the sheet under the thumb, over a dimmed Jam
 struct JamConfirmation: View {
     let title: LocalizedStringResource
-    let note: LocalizedStringResource
+    let note: LocalizedStringResource?
     let action: LocalizedStringResource
     let cancel: () -> Void
     let confirm: () -> Void
@@ -26,9 +26,11 @@ struct JamConfirmation: View {
                 VStack(spacing: 6) {
                     JamHeading(title: title)
                         .lineLimit(3)
-                    Text(plain: note)
-                        .font(.subheadline)
-                        .foregroundStyle(theme.textSecondary)
+                    if let note {
+                        Text(plain: note)
+                            .font(.subheadline)
+                            .foregroundStyle(theme.textSecondary)
+                    }
                 }
                 .multilineTextAlignment(.center)
                 JamActions(secondary: "Cancel", primary: action, tint: theme.error, alternative: cancel, perform: confirm)

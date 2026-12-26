@@ -135,7 +135,8 @@ extension PlayerController {
 
     /// Back when negative, from where it plays or will start
     public func skip(by seconds: Double) {
-        seek(to: (hostPosition ?? currentTime) + seconds)
+        guard let position = playsOnHost ? hostPosition : currentTime else { return }
+        seek(to: position + seconds)
     }
 
     /// The device playing went away: pauses rather than carrying on through another, keeping the queue and
