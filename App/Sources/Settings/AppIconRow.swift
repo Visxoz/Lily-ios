@@ -37,7 +37,7 @@ struct AppIconRow: View {
     }
 }
 
-/// Raw values name the `.icon` files, also listed in the target's alternate app icon build setting
+/// Raw values name the app icons in Resources, also listed in the target's alternate app icon build setting
 private nonisolated enum AppIcon: String, CaseIterable {
     case lily = "AppIcon"
     case midnight = "Midnight"
@@ -57,7 +57,7 @@ private nonisolated enum AppIcon: String, CaseIterable {
         }
     }
 
-    /// The `.icon` file's own colours, as an app can't load one to show it
+    /// The icon's own colours, as an app can't load one to show it
     var background: LinearGradient {
         switch self {
         case .lily: Self.backdrop(0x17111d, 0x0b0a0f)
