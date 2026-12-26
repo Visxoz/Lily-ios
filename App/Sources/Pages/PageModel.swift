@@ -64,56 +64,6 @@ final class PageModel {
     /// Threshold above which local sorts hop off the main actor
     nonisolated static let offMainThreshold = 150
 
-    fileprivate nonisolated enum ArrangeKey: Hashable, Sendable {
-        case releases(YourReleases?)
-        case podcast(Bool)
-        case list(ListSort)
-        case library([LibraryList: LibrarySort], Set<LibraryList>)
-    }
-
-    /// Pre-sort filter inputs, keyed with `sourceVersion` so `arranged` skips deep `Page` equality
-    fileprivate nonisolated struct FilterKey: Equatable, Sendable {
-        let hidesExplicit: Bool
-        let hidesPodcasts: Bool
-        let filed: Set<String>
-        let started: [Track]
-        let listened: [String]
-    }
-
-    /// A page with its lists in order and what that came from, kept beside the cached page for its next visit
-    nonisolated struct Arranged: Sendable {
-        fileprivate var version: UInt64
-        fileprivate let source: Page
-        fileprivate let filter: FilterKey
-        fileprivate let by: ArrangeKey
-        fileprivate var page: Page
-    }
-
-    /// Snapshot of every input `onScreen` reads for this route
-    private nonisolated struct ScreenKey: Equatable, Sendable {
-        let sourceVersion: UInt64
-        let isSignedIn: Bool
-        let filter: FilterKey
-        let pinned: [Card]
-        let heard: [Track]
-        let hiddenFromSpeedDial: Set<String>
-        let yourReleases: YourReleases?
-        let oldestFirst: Bool
-        let hidesListened: Bool
-        /// Applied after `episodes(oldestFirst:)`, kept outside `filter` so marking one listened reuses the sort
-        let podcastListened: [String]
-        let listSort: ListSort?
-        let librarySorts: [LibraryList: LibrarySort]
-        let libraryReversed: Set<LibraryList>
-    }
-
-    private nonisolated struct Transformed: Sendable {
-        let page: Page
-        let ownOrder: Page?
-        let pinned: Section?
-        let arrangedPage: Page?
-    }
-
     /// Shows a page the cache still holds at once, so a page returned to has no skeleton or fade.
     init(route: Route, app: AppModel) {
         self.route = route
@@ -497,60 +447,6 @@ final class PageModel {
         return arranged.page
     }
 
-    private nonisolated static func sortKey(for key: ScreenKey, route: Route) -> ArrangeKey? {
-        if route.listsNewReleases { return .releases(key.yourReleases) }
-        if route.isPodcast { return .podcast(key.oldestFirst) }
-        if let sort = key.listSort { return .list(sort) }
-        if route.sortsLibrary { return .library(key.librarySorts, key.libraryReversed) }
-        return nil
-    }
-
-    private nonisolated static func wantsOffMain(_ page: Page, route: Route, key: ScreenKey) -> Bool {
-        guard sortKey(for: key, route: route) != nil else { return false }
-        var count = 0
-        for section in page.sections {
-            count += section.itemCount
-            if count > offMainThreshold { return true }
-        }
-        return false
-    }
-
-    private nonisolated static func transform(_ fetched: Page, route: Route, key: ScreenKey, cached: Page?) -> Transformed {
-        // The account's own playlists keep theirs, as the user added them and edits need every row
-        var page = key.filter.hidesExplicit && fetched.header?.editable != true ? fetched.leavingOutExplicit() : fetched
-        if key.filter.hidesPodcasts { page = page.leavingOutPodcasts(on: route) }
-        let pinned = route == .library ? page.pinnedSection(key.pinned) : nil
-        if route == .home && key.isSignedIn {
-            return Transformed(
-                page: page.withRecentPlays(key.heard, hiding: key.hiddenFromSpeedDial),
-                ownOrder: nil, pinned: pinned, arrangedPage: nil
-            )
-        }
-        if route.listsNewReleases {
-            let shown = cached ?? page.releases(keepingTo: key.yourReleases)
-            return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: shown)
-        }
-        if route.isPodcast {
-            // Sorted before listened go, so the cap counts every row loaded
-            let sorted = cached ?? page.episodes(oldestFirst: key.oldestFirst)
-            let shown = key.hidesListened ? sorted.leavingOut(listened: Set(key.podcastListened)) : sorted
-            return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: sorted)
-        }
-        if route.listsPlaylists { page = page.leavingOut(filed: key.filter.filed) }
-        if route == .libraryPodcasts {
-            page = page.withEpisodes(started: key.filter.started, listened: Set(key.filter.listened))
-        }
-        if let sort = key.listSort {
-            let shown = cached ?? page.sorted(sort)
-            return Transformed(page: shown, ownOrder: page, pinned: pinned, arrangedPage: shown)
-        }
-        guard route.sortsLibrary else {
-            return Transformed(page: page, ownOrder: nil, pinned: pinned, arrangedPage: nil)
-        }
-        let shown = cached ?? page.sorted(key.librarySorts, reversed: key.libraryReversed, on: route)
-        return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: shown)
-    }
-
     private func applyMetadata(_ result: Transformed, key: ScreenKey, in app: AppModel) {
         if route == .library, result.pinned != pinned { pinned = result.pinned }
         ownOrder = result.ownOrder
@@ -625,63 +521,4 @@ final class PageModel {
         firstVersion = entry?.firstVersion
         shownAt = entry?.fetchedAt ?? .now
     }
-}
-
-extension Route {
-    nonisolated var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
-    /// The Library list whose order this page follows, uploaded albums going with Albums
-    nonisolated var librarySortList: LibraryList? { LibraryList(self) ?? (self == .libraryUploadedAlbums ? .albums : nil) }
-    nonisolated var sortsLibrary: Bool { self == .library || librarySortList != nil }
-    nonisolated var isPodcast: Bool {
-        if case .podcast = self { true } else { false }
-    }
-    /// Pages whose order is kept by ID, fixed names for local ones so they never clash with YouTube's
-    var listID: String? {
-        switch self {
-        case .playlist(let id), .album(let id): id
-        case .libraryUploads: "uploads"
-        case .libraryUploadedArtists: "uploadedArtists"
-        case .downloads: "downloads"
-        case .yourFiles: "yourFiles"
-        case .localPlaylist(let id): "local:\(id.uuidString)"
-        case .folder(let id): "folder:\(id.uuidString)"
-        default: nil
-        }
-    }
-    var listsUploadedSongs: Bool { self == .libraryUploads || isUpload }
-    static let uploadLists: [Route] = [.libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists]
-    var listsUploads: Bool { Self.uploadLists.contains(self) }
-    /// Library's pages and playlists, whose loaded rows a search field narrows
-    var searchesRows: Bool {
-        switch self {
-        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs, .libraryUploads, .libraryUploadedAlbums,
-             .libraryUploadedArtists, .libraryPodcasts, .history, .downloads, .yourFiles, .folder, .localPlaylist, .playlist: true
-        default: false
-        }
-    }
-    /// Library and its See all pages of cards.
-    var showsPinBadges: Bool {
-        switch self {
-        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryPodcasts, .libraryUploadedAlbums, .libraryUploadedArtists, .folder: true
-        default: false
-        }
-    }
-    /// Long track lists and search results load more as the reader nears the end
-    var pagesOnScroll: Bool {
-        switch self {
-        case .search, .playlist, .librarySongs, .podcast: true
-        default: false
-        }
-    }
-    var isSearchKind: Bool {
-        if case .search(_, _?) = self { true } else { false }
-    }
-    var isLibrarySearch: Bool {
-        if case .search(_, let kind?) = self { kind.scoped } else { false }
-    }
-    var isSearch: Bool {
-        if case .search = self { true } else { false }
-    }
-    /// What Hide podcasts clears, History keeping plays made
-    var losesPodcasts: Bool { listsPlaylists || isHome || isSearch }
 }

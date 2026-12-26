@@ -1,7 +1,6 @@
 import Foundation
 import Network
 import Observation
-import os
 import Synchronization
 import YTMAudio
 import YTMCore
@@ -12,17 +11,17 @@ import YTMCore
     static let simultaneous = 2
     static let retryAfter = Duration.seconds(60)
 
-    @ObservationIgnored private var indexStorage = DownloadIndex()
+    @ObservationIgnored var indexStorage = DownloadIndex()
     /// Replacing the index can orphan songs, finishing a wanted download cannot
-    @ObservationIgnored private var needsPruning = false
+    @ObservationIgnored var needsPruning = false
     /// Begun afresh by any other change to the index, which only a whole save keeps
-    @ObservationIgnored private var recent = RecentDownloads()
+    @ObservationIgnored var recent = RecentDownloads()
     /// The file may hold songs the index on disk lacks, even once `recent` begins afresh
     @ObservationIgnored private var savedApart = false
-    @ObservationIgnored private var listing: DownloadListing?
-    @ObservationIgnored private var progressStorage: [String: DownloadProgress] = [:]
-    @ObservationIgnored private var failedStorage: [String: String] = [:]
-    @ObservationIgnored private let songSlots = StripedObservation()
+    @ObservationIgnored var listing: DownloadListing?
+    @ObservationIgnored var progressStorage: [String: DownloadProgress] = [:]
+    @ObservationIgnored var failedStorage: [String: String] = [:]
+    @ObservationIgnored let songSlots = StripedObservation()
     @ObservationIgnored var nextWantedIndex = 0
     /// Bumped as downloads start or stop, so collection buttons update without per-step redraws
     var progressRevision = 0
@@ -77,7 +76,7 @@ import YTMCore
         didSet { if !isActive { saveIfPending() } }
     }
     /// Nil until the system first reports, so nothing downloads before then.
-    public private(set) var online: Bool? {
+    public internal(set) var online: Bool? {
         didSet {
             let value = online
             onlineState.withLock { $0 = value }
@@ -86,11 +85,11 @@ import YTMCore
     /// Off the main actor, so stream resolution never waits behind main-actor work
     nonisolated var isOnline: Bool? { onlineState.withLock { $0 } }
     /// Cellular or a hotspot, for Wi-Fi only, quality and work ahead
-    public private(set) var metered = false
+    public internal(set) var metered = false
     /// Low Data Mode, which unlike `metered` leaves quality and downloads alone
-    public private(set) var constrained = false
+    public internal(set) var constrained = false
     /// Mobile data whatever its plan, as 5G set to allow more data isn't `metered`, for Lossless alone
-    public private(set) var cellular = false
+    public internal(set) var cellular = false
     /// Each with its short reason, tried again when the app or the network comes back.
     var failed: [String: String] {
         get { failedStorage }
@@ -119,7 +118,7 @@ import YTMCore
     @ObservationIgnored private(set) var wanted: [Track] = []
     @ObservationIgnored private(set) var wantedIDs: Set<String> = []
     /// Songs in any downloaded album or playlist.
-    @ObservationIgnored private var collected: Set<String> = []
+    @ObservationIgnored var collected: Set<String> = []
     /// Songs played whole and kept in the play cache, newest play first, as they play offline
     @ObservationIgnored private(set) var saved: [Track] = []
     /// Each saved song's play-cache keys, so one can be dropped without listing the cache again
@@ -131,12 +130,12 @@ import YTMCore
     /// When each playlist was last edited in Lily
     @ObservationIgnored var collectionsEdited: [Route: ContinuousClock.Instant] = [:]
     /// The serial stops a cancelled or replaced download from reporting.
-    @ObservationIgnored private var active: [String: (serial: Int, task: Task<Void, Never>)] = [:]
-    @ObservationIgnored private var serial = 0
+    @ObservationIgnored var active: [String: (serial: Int, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var serial = 0
     /// The phone is full, nothing more starts until something is removed or the app returns.
-    @ObservationIgnored private var outOfRoom = false
+    @ObservationIgnored var outOfRoom = false
     /// A pause after a network failure the system didn't report as offline.
-    @ObservationIgnored private var resting: Task<Void, Never>?
+    @ObservationIgnored var resting: Task<Void, Never>?
     @ObservationIgnored var refreshing: Task<Void, Never>?
     /// Collection and adopted-song covers still to save offline, avoiding re-statting every cover on foreground returns
     @ObservationIgnored var collectionArtworkDue: Set<String> = []
@@ -148,13 +147,13 @@ import YTMCore
     @ObservationIgnored private var artworkSweepPending = false
     /// Optional test seam overriding `Self.keepCovers` so unit tests stay isolated from network artwork fetches
     @ObservationIgnored var keepCoversHook: (@Sendable ([String], URL) async -> [String])?
-    @ObservationIgnored private(set) var watching: Task<Void, Never>?
+    @ObservationIgnored var watching: Task<Void, Never>?
     /// Until the launch's own requests settle, so downloads don't slow Home or the first song.
     @ObservationIgnored private(set) var held = true
     /// So what it holds is known
-    @ObservationIgnored private var indexRead = false
+    @ObservationIgnored var indexRead = false
     /// Read with no set-aside copy beside it, whose songs' lyrics may still be on the phone
-    @ObservationIgnored private var indexWhole = false
+    @ObservationIgnored var indexWhole = false
     /// Locked at launch, so saving would write an empty index over every song, and nothing downloads until it's read
     @ObservationIgnored private(set) var indexHeld = false
     /// The index and the user's files were read whole, so kept lyrics and artwork no song names may be swept
@@ -166,10 +165,10 @@ import YTMCore
     @ObservationIgnored let settings: SettingsStore
     @ObservationIgnored let history: LocalHistory
     @ObservationIgnored let toasts: AsyncStream<String>.Continuation
-    @ObservationIgnored private let chooser: StreamChooser
+    @ObservationIgnored let chooser: StreamChooser
     @ObservationIgnored let store: FileStore
     @ObservationIgnored let audio: AudioDownloader
-    @ObservationIgnored private weak var playAudio: (any AudioOutput)?
+    @ObservationIgnored weak var playAudio: (any AudioOutput)?
     /// Optional test seam overriding `AudioDownloader.adoptPlayCache` so unit tests stay isolated from system Caches
     @ObservationIgnored var adoptCached: (@Sendable (String, Int64) async -> Bool)?
     @ObservationIgnored let lyrics: DownloadedLyrics
@@ -178,7 +177,7 @@ import YTMCore
     @ObservationIgnored private nonisolated let onlineState = Mutex<Bool?>(nil)
     /// Disabled in tests so unit tests never spin up a live `NWPathMonitor` against the host network
     @ObservationIgnored var watchesNetwork = true
-    @ObservationIgnored private var monitor: NWPathMonitor?
+    @ObservationIgnored var monitor: NWPathMonitor?
 
     init(
         music: any MusicService, chooser: StreamChooser, settings: SettingsStore, history: LocalHistory,
@@ -207,25 +206,6 @@ import YTMCore
         for download in active.values { download.task.cancel() }
     }
 
-    /// A song that failed reads as not downloaded, so its menu offers to try again.
-    public func state(of videoId: String) -> DownloadState {
-        songSlots.observe(videoId)
-        return currentState(of: videoId)
-    }
-
-    private func currentState(of videoId: String) -> DownloadState {
-        if indexStorage.songs[videoId] != nil { return .downloaded }
-        if let box = progressStorage[videoId] { return .downloading(box.fraction) }
-        guard wantedIDs.contains(videoId), failedStorage[videoId] == nil else { return .none }
-        return files.holds(videoId) ? .downloaded : .waiting
-    }
-
-    /// Why a wanted song couldn't download, nil unless it failed
-    public func failure(of videoId: String) -> String? {
-        songSlots.observe(videoId)
-        return wantedIDs.contains(videoId) ? failedStorage[videoId] : nil
-    }
-
     /// Off the failed list but still wanted, so the next automatic retry tries it with the rest
     public func clearFailure(of videoId: String) {
         guard failedStorage[videoId] != nil, cleared.insert(videoId).inserted else { return }
@@ -235,19 +215,6 @@ import YTMCore
     /// Every failed song at once, as Retry on each would
     public func retryFailed() {
         download(wanted.filter { failedStorage[$0.id] != nil })
-    }
-
-    /// A song an album or playlist holds is removed with it, not on its own.
-    public func canRemove(_ videoId: String) -> Bool {
-        songSlots.observe(videoId)
-        return wantedIDs.contains(videoId) && !collected.contains(videoId)
-    }
-
-    /// Not downloaded, on its way or played from the user's file, so failed songs are offered again
-    public func offersDownload(_ videoId: String) -> Bool {
-        songSlots.observe(videoId)
-        // The map first, so a download's steps never redraw the caller
-        return progressStorage[videoId] == nil && currentState(of: videoId) == .none && !files.holds(videoId)
     }
 
     public func download(_ track: Track) {
@@ -317,52 +284,6 @@ import YTMCore
         guard freesAside else { return }
         let audio = audio
         Task { await audio.removeAll(except: []) }
-    }
-
-    /// Nothing downloaded or on its way, nor a set-aside index's songs, so Remove all can still free them
-    public var isEmpty: Bool {
-        _ = revision
-        return wanted.isEmpty && indexStorage.songs.isEmpty && !(indexRead && !indexWhole)
-    }
-
-    /// Songs on the phone, nil until the index is read so an unread one never reads as none
-    public var downloadedTracks: [Track]? {
-        _ = revision
-        guard indexRead else { return nil }
-        return listing == nil ? indexStorage.songs.values.map(\.track) : latestDownloads.tracks
-    }
-
-    /// A network change or failed song redraws the page without reordering every downloaded song
-    var latestDownloads: DownloadListing {
-        listing?.includeArrivals(indexStorage.songs, wanted: wanted)
-        if let listing { return listing }
-        let ordered = DownloadListing(indexStorage.songs, wanted: wanted)
-        listing = ordered
-        return ordered
-    }
-
-    /// Those held as the user's files too, as the page lists them
-    public var songCount: Int {
-        _ = revision
-        return indexStorage.songs.count + (files.files.isEmpty ? 0 : heldAsFiles.count)
-    }
-
-    public var bytes: Int64 {
-        _ = revision
-        return files.files.isEmpty ? downloadedBytes : bytes(with: heldAsFiles)
-    }
-
-    /// Wanted, not downloaded, and had as the user's files
-    var heldAsFiles: LazyFilterSequence<[Track]> {
-        wanted.lazy.filter { self.indexStorage.songs[$0.id] == nil && self.files.holds($0.id) }
-    }
-
-    private var downloadedBytes: Int64 {
-        listing?.bytes ?? indexStorage.songs.values.reduce(0) { $0 + $1.stream.contentLength }
-    }
-
-    func bytes(with held: some Sequence<Track>) -> Int64 {
-        downloadedBytes + held.reduce(0) { $0 + (files.files[$1.id]?.bytes ?? 0) }
     }
 
     /// Lets downloads start, once the launch has settled.
@@ -556,7 +477,7 @@ import YTMCore
     }
 
     /// Those of songs no longer to be fetched
-    private func dropParts() {
+    func dropParts() {
         Task { [weak self, audio] in
             let ids = await audio.partIDs.filter { self?.isDue($0) == false }
             if !ids.isEmpty { await audio.dropParts(of: ids) }
@@ -599,128 +520,6 @@ import YTMCore
         }
     }
 
-    private func start(_ track: Track) {
-        serial += 1
-        let serial = serial
-        setProgress(DownloadProgress(), for: track.id)
-        let (music, chooser, audio, quality, folder, playAudio, adoptCached) = (
-            music, chooser, audio, settings.value.downloadQuality, store.downloads, playAudio, adoptCached
-        )
-        let report: @Sendable (Double) -> Void = { [weak self] fraction in
-            Task { @MainActor in self?.progressed(track.id, serial, fraction) }
-        }
-        let task = Task { [weak self] in
-            let result = await Result { () async throws -> (stream: ResolvedStream, adopted: Bool) in
-                let signedIn = await music.isSignedIn
-                let wantPremium = signedIn && quality == .high && !track.isVideo
-                let premiumCopy = wantPremium && (track.isUpload || chooser.status != .notPremium)
-                // Adopt a complete play-cache copy before calling `/player` so replays save both metadata and audio bytes
-                let copies = await PlayerController.cachedStreams(track.id, in: playAudio)
-                if var kept = copies.first(where: { $0.asked.map { PlayerController.serves($0, quality: quality, premiumPath: premiumCopy) } == true }) {
-                    try Task.checkCancellation()
-                    let key = DownloadedSong.key(videoId: track.id, itag: kept.itag)
-                    let adopted = if let adoptCached {
-                        await adoptCached(key, kept.contentLength)
-                    } else {
-                        await audio.adoptPlayCache(cacheKey: key, contentLength: kept.contentLength)
-                    }
-                    if adopted {
-                        try Task.checkCancellation()
-                        kept.url = audio.file(for: key)
-                        kept.headers = [:]
-                        kept.sabr = nil
-                        return (kept, true)
-                    }
-                }
-                var stream = try await chooser.resolve(
-                    videoId: track.id, wantPremium: wantPremium, signedIn: signedIn, quality: quality,
-                    upload: track.isUpload, counting: false, video: track.isVideo, softSkip: true, wantTracking: false
-                )
-                let item = try PlayerController.audioItem(
-                    id: track.id, videoId: track.id, upload: track.isUpload, stream: stream, chooser: chooser, quality: quality, signedIn: signedIn,
-                    local: false
-                )
-                // Started after resolve succeeds so failed resolves don't fetch covers, alongside audio so the slot frees sooner
-                let artwork = track.thumbnail.map { art in Task { await ImagePipeline.shared.keep(art, in: folder) } }
-                defer { artwork?.cancel() }
-                try await audio.download(item, progress: report)
-                await artwork?.value
-                try Task.checkCancellation()
-                // Saved without the signed URL, the client's headers or SABR's, which the file never needs.
-                stream.url = audio.file(for: item.cacheKey)
-                stream.headers = [:]
-                stream.sabr = nil
-                return (stream, false)
-            }
-            self?.finished(track, serial, result)
-        }
-        active[track.id] = (serial, task)
-    }
-
-    private func progressed(_ id: String, _ serial: Int, _ fraction: Double) {
-        // Read, not written through the map, so the step reaches only the box's own observers.
-        guard active[id]?.serial == serial, let box = progressStorage[id] else { return }
-        box.fraction = fraction
-    }
-
-    private func finished(_ track: Track, _ serial: Int, _ result: Result<(stream: ResolvedStream, adopted: Bool), any Error>) {
-        // Cancelled, its part now held even if the song was removed meanwhile
-        guard active[track.id]?.serial == serial else { return dropParts() }
-        active[track.id] = nil
-        setProgress(nil, for: track.id)
-        switch result {
-        case .success(let outcome):
-            recordDownloadedSong(DownloadedSong(track: track.unrated, stream: outcome.stream, added: .now), for: track.id)
-            // Adopted copies free their download slot right away, queueing their cover through the tracked artwork path
-            if outcome.adopted, wantedIDs.contains(track.id), let art = track.thumbnail {
-                collectionArtworkDue.insert(art)
-            }
-            saveRecentSoon()
-            // Kept with the download, so it skips offline too
-            lyrics.player?.fetchSegments(for: track)
-        case .failure(AudioFailure.storage):
-            if !outOfRoom { toasts.yield(String(localized: "There's no room to download more songs. Free some space and try again.")) }
-            outOfRoom = true
-        case .failure(is CancellationError):
-            nextWantedIndex = 0
-        case .failure(let error) where Self.isNetwork(error):
-            // Not the song's fault, so it isn't marked failed, everything waits for the network.
-            rest()
-        case .failure(let error):
-            let reason = (error as? AudioFailure)?.message ?? sentence(for: error)
-            Logger.playback.info("\(track.id, privacy: .private): download failed: \(reason, privacy: .public)")
-            setFailure(Self.shortReason(for: error), for: track.id)
-            // The server answered without it, so not retried, yet the queue rests a minute against throttling
-            if error as? AudioFailure == .download || (error as? YTMError)?.kind == .unplayable { rest() }
-        }
-        reconcile()
-        // A song missing from the index has its file deleted at the next launch.
-        if active.isEmpty { saveIfPending() }
-    }
-
-    func recordDownloadedSong(_ song: DownloadedSong, for id: String) {
-        let replaced = indexStorage.songs.updateValue(song, forKey: id) != nil
-        recent.songs[id] = song
-        if replaced || listing?.record(song) == false { listing = nil }
-        if !wantedIDs.contains(id) { needsPruning = true }
-        revision += 1
-        songSlots.notify(id)
-    }
-
-    private func setProgress(_ box: DownloadProgress?, for id: String) {
-        guard progressStorage[id] != nil || box != nil else { return }
-        progressStorage[id] = box
-        progressRevision += 1
-        songSlots.notify(id)
-    }
-
-    private func setFailure(_ reason: String, for id: String) {
-        guard failedStorage[id] != reason else { return }
-        failedStorage[id] = reason
-        revision += 1
-        songSlots.notify(id)
-    }
-
     func clearAllFailures() {
         guard !failedStorage.isEmpty else { return }
         failed = [:]
@@ -738,7 +537,7 @@ import YTMCore
         save(droppingSetAside: droppingSetAside)
     }
 
-    private func saveRecentSoon() {
+    func saveRecentSoon() {
         if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveRecent() } }
     }
 
@@ -761,112 +560,6 @@ import YTMCore
     /// the index alone and would delete the audio of songs it lacks.
     func saveIfPending() {
         if indexSaving.isPending || savedApart { saveNow() }
-    }
-
-    nonisolated static func isNetwork(_ error: any Error) -> Bool {
-        error is URLError || (error as? YTMError)?.kind == .network || error as? AudioFailure == .dropped
-    }
-
-    /// A few words for the Downloads page. Network and storage failures never land here, as they pause the whole queue.
-    nonisolated static func shortReason(for error: any Error) -> String {
-        switch (error as? AudioFailure, (error as? YTMError)?.kind) {
-        case (.refused?, _), (_, .refused?): String(localized: "Refused by YouTube")
-        case (.download?, _): String(localized: "YouTube sent no audio")
-        case (.unsupported?, _): String(localized: "Format not supported")
-        case (.damaged?, _), (.silent?, _): String(localized: "Damaged file")
-        case (_, .unplayable?), (_, .unavailable?), (_, .notFound?): String(localized: "Not available")
-        case (_, .notSignedIn?): String(localized: "Needs sign-in")
-        default: String(localized: "Something went wrong")
-        }
-    }
-
-    // MARK: The network
-
-    var canDownload: Bool {
-        online == true && !(metered && settings.value.downloadOnWiFiOnly)
-    }
-
-    private func rest() {
-        guard resting == nil else { return }
-        resting = Task { [weak self] in
-            try? await Task.sleep(for: Self.retryAfter)
-            guard let self, !Task.isCancelled else { return }
-            resting = nil
-            nextWantedIndex = 0
-            reconcile()
-        }
-    }
-
-    private struct NetworkPath: Equatable, Sendable {
-        let online: Bool
-        let metered: Bool
-        let constrained: Bool
-        let cellular: Bool
-    }
-
-    private func watchNetwork() {
-        guard watchesNetwork, monitor == nil else { return }
-        let monitor = NWPathMonitor()
-        self.monitor = monitor
-        let (paths, sink) = AsyncStream.makeStream(of: NetworkPath.self, bufferingPolicy: .bufferingNewest(1))
-        let last = Mutex<NetworkPath?>(nil)
-        monitor.pathUpdateHandler = { path in
-            let next = NetworkPath(
-                online: path.status == .satisfied, metered: path.isExpensive, constrained: path.isConstrained,
-                cellular: path.usesInterfaceType(.cellular)
-            )
-            let changed = last.withLock { previous in
-                if previous == next { return false }
-                previous = next
-                return true
-            }
-            if changed { sink.yield(next) }
-        }
-        monitor.start(queue: DispatchQueue(label: "Lily.Downloads.network", qos: .utility))
-        watching = Task { [weak self] in
-            for await path in paths {
-                self?.follow(online: path.online, metered: path.metered, constrained: path.constrained, cellular: path.cellular)
-            }
-        }
-    }
-
-    func follow(online: Bool, metered: Bool, constrained: Bool = false, cellular: Bool = false) {
-        let could = canDownload
-        let wasConstrained = self.constrained
-        if self.online != online {
-            self.online = online
-            // Offline is when the list matters
-            if !online { Task { await refreshSaved() } }
-        }
-        if online, self.metered != metered { self.metered = metered }
-        if online, self.constrained != constrained { self.constrained = constrained }
-        if online, self.cellular != cellular { self.cellular = cellular }
-        if canDownload != could {
-            networkChanged()
-        } else if self.constrained != wasConstrained {
-            if self.constrained {
-                lyrics.loading?.cancel()
-            } else {
-                reconcile()
-            }
-        }
-    }
-
-    /// Stops downloads and the refresh on a network they may not use, on one they may, resumes and
-    /// retries failed songs.
-    private func networkChanged() {
-        guard canDownload else {
-            for download in active.values { download.task.cancel() }
-            active.removeAll()
-            if !progressStorage.isEmpty { progress = [:] }
-            nextWantedIndex = 0
-            lyrics.loading?.cancel()
-            cancelCollectionArtwork()
-            refreshing?.cancel()
-            refreshing = nil
-            return
-        }
-        resume()
     }
 
     func announce(_ title: String) {

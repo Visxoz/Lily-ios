@@ -121,3 +121,41 @@ func requestBody(of request: URLRequest) -> Data {
         body.append(buffer, count: read)
     }
 }
+
+func image(_ width: Int = 8, _ height: Int = 8, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8)) throws -> CGImage {
+    var bytes = [UInt8](repeating: 255, count: width * height * 4)
+    for y in 0..<height {
+        for x in 0..<width {
+            let (r, g, b) = colour(x, y)
+            bytes.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: [r, g, b])
+        }
+    }
+    return try bitmap(width, height, Data(bytes))
+}
+
+/// Hands out each slice only when asked, so `bytesRead` shows how far a scan went
+final class CountingChunks: Sendable {
+    private let data: Data
+    private let chunkSize: Int
+    private let consumed = Mutex(0)
+
+    init(_ text: String, chunkSize: Int) {
+        data = Data(text.utf8)
+        self.chunkSize = chunkSize
+    }
+
+    var bytesRead: Int {
+        consumed.withLock { $0 }
+    }
+
+    var stream: AsyncStream<Data> {
+        AsyncStream(unfolding: { [self] in
+            consumed.withLock { offset in
+                guard offset < data.count else { return nil }
+                let slice = data.dropFirst(offset).prefix(chunkSize)
+                offset += slice.count
+                return slice
+            }
+        })
+    }
+}
