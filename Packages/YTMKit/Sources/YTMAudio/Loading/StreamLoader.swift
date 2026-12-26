@@ -149,7 +149,7 @@ final class StreamLoader {
             wakeUp?.cancel()
             if shared != nil { transfers?.leave(key) }
         }
-        // The start `warm` fetched, and any blocks a run cut short left, are on disk already.
+        // The start `warm` fetched, and anything a run cut short left, are on disk already.
         var delivered = available
         if delivered > 0 { shared?.publish(reader, through: delivered) }
         // A download's bytes are on disk, with no one to hand them to
@@ -282,7 +282,7 @@ final class StreamLoader {
                             end = Self.initialRangeLength
                             if at == end { break }
                         }
-                        // Never past the range, as the block after it may be held already.
+                        // Never past the range, as the bytes after it may be held already.
                         let piece = Int64(data.count) > end - at ? data.prefix(Int(end - at)) : data
                         try write(piece, at: at)
                         shared?.publish(reader, through: available)
@@ -300,7 +300,7 @@ final class StreamLoader {
                             onElsewhere()
                         }
                         at += Int64(piece.count)
-                        // A range that reaches blocks held already joins them to the bytes from the start.
+                        // A range that reaches bytes held already joins them to the bytes from the start.
                         if available > delivered {
                             if let failure = await replay(from: delivered, upTo: available, onBytes) {
                                 return failure
