@@ -100,6 +100,51 @@ extension JamHostingTests {
         }
     }
 
+    @Test func editsAreRefusedWhenGuestsWereSentOnlyTheSongPlaying() async {
+        let (rig, link) = await editing()
+        rig.player.setRepeat(.one)
+        await until { rig.player.jamLink?.publishing.isPending == false }
+        await rig.settle()
+        #expect(queues(link).last?.map(\.entryID) == [0])
+        await request(.move(entryID: 2, afterEntryID: 0), via: link, rig: rig)
+        await request(.remove(entryID: 1), via: link, rig: rig)
+        #expect(refusals(link) == [.stale, .stale])
+        #expect(rig.player.queue.entries.map(\.id) == [0, 1, 2, 3])
+    }
+
+    @Test func editsStillApplyWhileOnlyTheHostMayResumeAndStartNothing() async {
+        let (rig, link) = await editing()
+        rig.player.setJamPermission(.control, allowed: true)
+        rig.player.outputUnplugged()
+        #expect(rig.player.jamLink?.requiresLocalResume == true && !rig.player.isPlaying)
+        await request(.play, via: link, rig: rig)
+        #expect(refusals(link) == [.permission])
+        await request(.move(entryID: 3, afterEntryID: 0), via: link, rig: rig)
+        await request(.remove(entryID: 1), via: link, rig: rig)
+        #expect(refusals(link).count == 1 && rig.player.queue.entries.map(\.id) == [0, 3, 2])
+        #expect(!rig.player.isPlaying && rig.player.jamLink?.requiresLocalResume == true)
+    }
+
+    @Test func hostOnlySwitchedOnWithNobodyThereSendsALaterGuestNoPlayableID() async {
+        let rig = await started().play(songs(first, second))
+        let link = await hosting(rig)
+        link.emit(.away(1))
+        await rig.settle()
+        let before = link.received.count
+        rig.player.setJamPermission(.hostOnly, allowed: true)
+        await rig.settle()
+        #expect(link.received.count == before)
+        link.emit(.joined(guest))
+        await rig.settle()
+        let sent = link.received.dropFirst(before)
+        guard case .roster(_, let permissions, _) = sent.first, case .queue(_, let entries) = sent.dropFirst().first else {
+            Issue.record("Wrong order")
+            return
+        }
+        #expect(sent.count == 3 && permissions.contains(.hostOnly))
+        #expect(entries.map(\.videoID) == ["", ""] && entries.map(\.remoteID) == [first, second])
+    }
+
     @Test func revokingEditStopsARequestAlreadyOnItsWay() async {
         let (rig, link) = await editing()
         link.emit(.message(.request(entryID: 0, action: .remove(entryID: 3)), from: 1))

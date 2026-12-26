@@ -137,6 +137,20 @@ import Testing
         #expect(throws: (any Error).self) { try JamMessage.decode(roster(recipient: Wire.field(3, 7) + Wire.field(4, Data()))) }
     }
 
+    @Test func hostOnlyAndEditFieldsAreReadOnceAndOnlyAsTheirOwnType() throws {
+        func request(_ action: Data) -> Data { Wire.field(11, Wire.field(1, 0) + action) }
+        let recipient = Wire.field(3, 7), bits = Wire.field(4, 1)
+        let move = Wire.field(10, Wire.field(1, 1) + Wire.field(2, 2)), remove = Wire.field(11, 1)
+        for data in [roster(recipient: recipient + bits), request(move), request(remove)] { _ = try JamMessage.decode(data) }
+        let invalid = [
+            roster(recipient: recipient + bits + bits),
+            // Field 4 as fixed32, then as fixed64
+            roster(recipient: recipient + Data([0x25]) + Data(count: 4)), roster(recipient: recipient + Data([0x21]) + Data(count: 8)),
+            request(Wire.field(11, Data([1]))), request(move + move), request(remove + remove),
+        ]
+        for data in invalid { #expect(throws: (any Error).self) { try JamMessage.decode(data) } }
+    }
+
     private func state(_ number: UInt64, _ value: Int64) -> Data {
         var body = Data()
         for field in UInt64(1)...5 { body += Wire.field(field, field == number ? value : 0) }

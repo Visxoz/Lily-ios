@@ -129,24 +129,24 @@ extension PlayerController {
             guard queue.nextIndex(user: true, repeat: repeatMode) != nil else {
                 return sendJam(.refused(.unavailable), to: slot)
             }
-            guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard takeJamChange(\.songs, from: slot, at: now, link: link) else { return }
             next()
         case .previous:
-            guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard takeJamChange(\.songs, from: slot, at: now, link: link) else { return }
             previous()
         case .seek(let ms):
             let target = Double(ms) / 1_000
             // One this near the end is a way to skip songs. With no length yet, anywhere could be near it.
             let skipped = segments.reduce(0) { $0 + max(0, $1.end - max($1.start, target)) }
             if playback.duration - target - skipped < 6 {
-                guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
+                guard takeJamChange(\.songs, from: slot, at: now, link: link) else { return }
             }
             seek(to: target)
         case .jump(let target):
             guard let index = queue.entries.firstIndex(where: { UInt32(exactly: $0.id) == target }) else {
                 return sendJam(.refused(.stale), to: slot)
             }
-            guard link.room.take(\.songs, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard takeJamChange(\.songs, from: slot, at: now, link: link) else { return }
             jump(to: index)
         case .resync:
             sendRoster(to: slot)
@@ -165,15 +165,22 @@ extension PlayerController {
                   from != queue.currentIndex, from != after else { return sendJam(.refused(.stale), to: slot) }
             // Already there
             guard from != after + 1 else { return }
-            guard link.room.take(\.edits, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard takeJamChange(\.edits, from: slot, at: now, link: link) else { return }
             moveQueue(fromOffsets: [from], toOffset: after + 1)
         case .remove(let target):
             guard let index = remainingIndex(of: target), index != queue.currentIndex else {
                 return sendJam(.refused(.stale), to: slot)
             }
-            guard link.room.take(\.edits, from: slot, at: now) else { return sendJam(.refused(.limit), to: slot) }
+            guard takeJamChange(\.edits, from: slot, at: now, link: link) else { return }
             removeEntries { UInt32(exactly: $0.id) == target }
         }
+    }
+
+    /// Refuses the request when it can't
+    private func takeJamChange(_ kind: WritableKeyPath<JamRoom.Changes, JamMinute>, from slot: UInt8, at now: Int64, link: JamLink) -> Bool {
+        if link.room.take(kind, from: slot, at: now) { return true }
+        sendJam(.refused(.limit), to: slot)
+        return false
     }
 
     /// From the current song on, as the queue can have changed since the window a guest saw
