@@ -34,7 +34,14 @@ struct PlaylistExportItems: View {
     /// Fetched and written off the main actor, the folder gone again should the write fail
     @concurrent
     private static func write(_ format: PlaylistExport, of tracks: @Sendable () async throws -> [Track], title: String) async throws -> URL {
-        let data = try await format.data(of: tracks())
+        let songs: [Track]
+        do {
+            songs = try await tracks()
+        } catch let cut as PlaylistCutShort {
+            // All YouTube gives of some of its own playlists, and all the page shows
+            songs = cut.tracks
+        }
+        let data = format.data(of: songs)
         let url = try URL.sharedFile(named: title, extension: format.fileExtension)
         do {
             try data.write(to: url, options: .atomic)

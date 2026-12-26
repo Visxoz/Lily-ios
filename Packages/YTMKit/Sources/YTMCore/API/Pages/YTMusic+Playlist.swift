@@ -18,7 +18,7 @@ public struct PlaylistStamp: Codable, Equatable, Sendable {
 
 /// The list led back to songs already read before giving every one YouTube counts, so `tracks` may lack some
 public struct PlaylistCutShort: LocalizedError {
-    package let tracks: [Track]
+    public let tracks: [Track]
     public var errorDescription: String? { String(localized: "The whole playlist couldn't be loaded.") }
 
     package init(tracks: [Track]) { self.tracks = tracks }
