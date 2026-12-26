@@ -72,8 +72,8 @@ enum MotionLookup {
     }
 
     /// Streams response chunks through `ThirdParty` so callers can stop once they find what they need
-    static func chunks(_ url: URL, cellular: Bool) async throws -> AsyncThrowingStream<Data, any Error> {
-        try await ThirdParty.shared.chunks(for: request(url, cellular: cellular), session: HTTP.clips)
+    static func chunks(_ url: URL, cellular: Bool, constrained: Bool) async throws -> AsyncThrowingStream<Data, any Error> {
+        try await ThirdParty.shared.chunks(for: request(url, cellular: cellular, constrained: constrained), session: HTTP.clips)
     }
 
     /// Scans a chunk stream with a trailing overlap, stopping as soon as `find` matches or past `limit` bytes

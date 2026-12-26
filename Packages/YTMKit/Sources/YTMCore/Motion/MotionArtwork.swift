@@ -23,7 +23,7 @@ public actor MotionArtwork {
     let directory: URL
     let missesFile: URL
     let missSaveDelay: Duration
-    private let catalogue: AppleMusicCatalogue
+    let catalogue: AppleMusicCatalogue
     let canvas: SpotifyCanvas
     private let tidalCovers = TidalCovers()
     typealias Covers = [MotionShape: MotionCover]

@@ -574,6 +574,16 @@ private final class CountingChunks: Sendable {
         let retried = await cancellable.bearer(cellular: false) { _ in fresh }
         #expect(retried?.jwt == fresh.jwt, "cancellation never sets backoff")
     }
+
+    @Test func anImportAsksWhileCoversBackOff() async {
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let catalogue = AppleMusicCatalogue(storefront: "us", tokenFile: file)
+        let fresh = AppleMusicCatalogue.Token(jwt: "valid.jwt.sig", expires: .now.addingTimeInterval(3600), fetched: .now)
+        #expect(await catalogue.bearer(cellular: true) { _ in throw YTMError(status: 500) } == nil)
+        #expect(await catalogue.bearer(cellular: true) { _ in fresh } == nil, "a cover waits out the failure")
+        let asked = await catalogue.bearer(cellular: true, asked: true) { _ in fresh }
+        #expect(asked?.jwt == fresh.jwt, "a pasted link doesn't")
+    }
 }
 
 @Suite final class MotionArtworkTests: Sendable {

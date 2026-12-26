@@ -43,14 +43,33 @@ actor AppleMusicCatalogue {
 
     /// The album's moving covers by shape: empty when Apple has none that surely match, nil when it couldn't be asked.
     func covers(album: String, artist: String, cellular: Bool) async -> [MotionShape: MotionCover]? {
-        for attempt in 0..<2 {
-            guard let token = await bearer(cellular: cellular), !Task.isCancelled else { return nil }
-            do {
-                let request = try searchRequest("\(artist) \(album)", jwt: token.jwt, cellular: cellular)
+        do {
+            return try await authorised(cellular: cellular) { jwt in
+                // Only what the match reads: a quarter of the answer.
+                let request = try Self.request("\(storefront)/search", [
+                    "term": "\(artist) \(album)",
+                    "types": "albums",
+                    "limit": "5",
+                    "extend": "editorialVideo",
+                    "fields[albums]": "name,artistName,editorialVideo",
+                ], jwt: jwt, cellular: cellular)
                 let data = try await ThirdParty.shared.data(for: request)
                 return Self.covers(in: try JSON(data: data)["results", "albums", "data"].array, album: album, artist: artist)
-            } catch is CancellationError {
-                return nil
+            }
+        } catch is CancellationError {
+            return nil
+        } catch {
+            Logger.motion.error("Apple Music's search failed: \(sentence(for: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    /// `work` with the player's token, run once more when Apple refuses a kept one, nil when it can't be had
+    func authorised<T>(cellular: Bool, asked: Bool = false, _ work: (String) async throws -> T) async throws -> T? {
+        for attempt in 0..<2 {
+            guard let token = await bearer(cellular: cellular, asked: asked), !Task.isCancelled else { return nil }
+            do {
+                return try await work(token.jwt)
             } catch let error as YTMError where error.status == 401 {
                 // A token kept a while may have been withdrawn, so the script's current one is tried; a fresh one
                 // refused is final.
@@ -59,9 +78,6 @@ actor AppleMusicCatalogue {
                     withdrawn = true
                     break
                 }
-            } catch {
-                Logger.motion.error("Apple Music's search failed: \(sentence(for: error), privacy: .public)")
-                return nil
             }
         }
         Logger.motion.error("Apple Music refused its web player's token.")
@@ -92,16 +108,11 @@ actor AppleMusicCatalogue {
         return [:]
     }
 
-    private func searchRequest(_ term: String, jwt: String, cellular: Bool) throws -> URLRequest {
-        guard let url = LyricsSite.url("amp-api.music.apple.com", "/v1/catalog/\(storefront)/search", [
-            "term": term,
-            "types": "albums",
-            "limit": "5",
-            "extend": "editorialVideo",
-            // Only what the match reads: a quarter of the answer.
-            "fields[albums]": "name,artistName,editorialVideo",
-        ]) else { throw YTMError(.parse, "The search's address couldn't be made.") }
-        var request = MotionLookup.request(url, cellular: cellular)
+    static func request(
+        _ path: String, _ items: KeyValuePairs<String, String?>, jwt: String, cellular: Bool, constrained: Bool = false
+    ) throws -> URLRequest {
+        guard let url = LyricsSite.url("amp-api.music.apple.com", "/v1/catalog/\(path)", items) else { throw YTMError.unsendable }
+        var request = MotionLookup.request(url, cellular: cellular, constrained: constrained)
         request.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
         // Apple refuses the token from anywhere but its own player.
         request.setValue("https://music.apple.com", forHTTPHeaderField: "Origin")
@@ -110,24 +121,26 @@ actor AppleMusicCatalogue {
 
     // MARK: - Token
 
-    /// One fetch shared by every search waiting, cancelled with the last waiter, and none while backing off.
+    /// One fetch shared by every search waiting, cancelled with the last waiter, and none while backing off unless
+    /// the user `asked`, which Low Data Mode carries too
     func bearer(
-        cellular: Bool,
+        cellular: Bool, asked: Bool = false,
         fetch: (@Sendable (Bool) async throws -> Token)? = nil
     ) async -> Token? {
         guard !Task.isCancelled else { return nil }
         if let token = validToken() { return token }
-        guard !isResting else { return nil }
+        guard !isResting(asked: asked) else { return nil }
         // Cellular callers join an active Wi-Fi fetch first and fall back to cellular if it fails
         if cellular {
             if let joined = try? await tokenFetches.runningValue(for: false) { return joined }
             // The Wi-Fi fetch may have landed or failed while we waited
             if let token = validToken() { return token }
-            guard !Task.isCancelled, !isResting else { return nil }
+            guard !Task.isCancelled, !isResting(asked: asked) else { return nil }
         }
         let load: @Sendable (Bool) async throws -> Token = fetch ?? { [storefront, tokenFile, legacyTokenFile] allowCellular in
             try await Self.fetchToken(
-                storefront: storefront, savedAt: tokenFile, legacyFile: legacyTokenFile, cellular: allowCellular
+                storefront: storefront, savedAt: tokenFile, legacyFile: legacyTokenFile, cellular: allowCellular,
+                constrained: asked
             )
         }
         return try? await tokenFetches.value(for: cellular) { [self] in
@@ -143,9 +156,9 @@ actor AppleMusicCatalogue {
         }
     }
 
-    /// Refused for the launch or backing off after a failed fetch
-    private var isResting: Bool {
-        withdrawn || failed.map { ContinuousClock.now - $0 < Self.backoff } == true
+    /// Refused for the launch, or backing off after a failed fetch unless the user `asked`
+    private func isResting(asked: Bool) -> Bool {
+        withdrawn || (!asked && failed.map { ContinuousClock.now - $0 < Self.backoff } == true)
     }
 
     private func validToken() -> Token? {
@@ -181,17 +194,18 @@ actor AppleMusicCatalogue {
     /// The saved token while it lasts, else the one in the web player's script, which its page names
     @concurrent
     private static func fetchToken(
-        storefront: String, savedAt file: URL, legacyFile: URL?, cellular: Bool
+        storefront: String, savedAt file: URL, legacyFile: URL?, cellular: Bool, constrained: Bool
     ) async throws -> Token {
         if let saved = loadSavedToken(from: file, legacyFile: legacyFile) { return saved }
         guard let page = URL(string: "https://music.apple.com/\(storefront)/new") else {
             throw YTMError(.parse, "Apple Music's address couldn't be made.")
         }
-        let path = try await scriptPath(in: try await MotionLookup.chunks(page, cellular: cellular))
+        let path = try await scriptPath(in: try await MotionLookup.chunks(page, cellular: cellular, constrained: constrained))
         guard let path, let script = URL(string: "https://music.apple.com" + path), HTTP.isAllowed(script) else {
             throw YTMError(.parse, "Apple Music's player script wasn't found.")
         }
-        guard var token = try await webPlayToken(in: try await MotionLookup.chunks(script, cellular: cellular)) else {
+        let chunks = try await MotionLookup.chunks(script, cellular: cellular, constrained: constrained)
+        guard var token = try await webPlayToken(in: chunks) else {
             throw YTMError(.parse, "Apple Music's player script held no token.")
         }
         if file.save(Data(token.jwt.utf8), log: .motion) { file.excludeFromBackups() }
