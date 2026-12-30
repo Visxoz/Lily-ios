@@ -50,11 +50,6 @@ struct PageContent: View {
         var side: CGFloat = 0
     }
 
-    /// The stack's identity for a section, so a jump finds one not yet built, typed so it never lands on a row's index
-    private nonisolated struct SectionID: Hashable {
-        let index: Int
-    }
-
     private nonisolated struct TintSource: Hashable {
         let url: String
         let pixels: Int
@@ -77,7 +72,7 @@ struct PageContent: View {
 
     /// A section drawn, with the rows a search leaves of it
     private nonisolated struct ShownSection {
-        let id: SectionID
+        let index: Int
         let rows: [Int]?
     }
 
@@ -259,7 +254,7 @@ struct PageContent: View {
                 if route == .library {
                     let found = libraryFound(in: searched)
                     if !searching {
-                        LibraryChips(sections: page.sections) { position.scrollTo(id: SectionID(index: $0), anchor: .top) }
+                        LibraryChips()
                     }
                     if let model {
                         PinnedRow(model: model, width: width, rows: found?[0])
@@ -285,8 +280,8 @@ struct PageContent: View {
                 let uploadRows = app.isSignedIn && page.more == nil && route.listsUploadedSongs ? model : nil
                 let rest = model?.rest(in: app)
                 // The top artist's section is the banner above
-                ForEach(shownRows, id: \.id) { shown in
-                    let index = shown.id.index
+                ForEach(shownRows, id: \.index) { shown in
+                    let index = shown.index
                     SectionRows(section: page.sections[index], width: width, rows: shown.rows)
                         // Its own songs are the first section's, any after are YouTube's suggestions
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
@@ -370,8 +365,10 @@ struct PageContent: View {
             frame = measured
         }
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            guard page.header != nil else { return false }
-            return geometry.contentOffset.y + geometry.contentInsets.top > Metrics.stickyTitleAfter
+            let scrolled = geometry.contentOffset.y + geometry.contentInsets.top
+            // Library's title stays in its bar, so the edge shows once its chips reach it
+            if route == .library { return scrolled > LibraryChips.topPadding }
+            return page.header != nil && scrolled > Metrics.stickyTitleAfter
         } action: { _, shown in
             sticky.shown = shown
         }
@@ -406,7 +403,7 @@ struct PageContent: View {
     private var shownRows: [ShownSection] {
         shownSections.compactMap { index in
             let rows = matches?.rows(index, in: page.sections)
-            return rows?.isEmpty == true ? nil : ShownSection(id: SectionID(index: index), rows: rows)
+            return rows?.isEmpty == true ? nil : ShownSection(index: index, rows: rows)
         }
     }
 

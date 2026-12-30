@@ -256,28 +256,44 @@ struct PillLabel: View {
 
 struct Pill: View {
     let title: LocalizedStringResource
+    var icon: Icon?
     let active: Bool
     var compact = false
     let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ChipLabel(title: title, icon: icon, active: active, compact: compact)
+        }
+        .buttonStyle(PressScale(scale: 0.96))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .animation(Theme.fast, value: active)
+    }
+}
+
+/// `Pill`'s look, for menus that take the tap
+struct ChipLabel: View {
+    let title: LocalizedStringResource
+    var icon: Icon?
+    var active = false
+    var compact = false
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Button(action: action) {
+        HStack(spacing: 6) {
+            if let icon { IconView(icon: icon, size: 16, colour: active ? theme.textInverse : theme.accent) }
             Text(plain: title)
                 .scaledFont(compact ? 13 : 14, weight: .semibold)
                 .foregroundStyle(active ? theme.textInverse : theme.text)
                 .lineLimit(1)
-                .padding(.horizontal, compact ? 10 : 14)
-                .frame(height: 32)
-                .background(Capsule().fill(active ? theme.text : theme.hover))
-                .contentShape(Capsule())
-                .opacity(isEnabled ? 1 : 0.4)
         }
-        .buttonStyle(PressScale(scale: 0.96))
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .animation(Theme.fast, value: active)
+        .padding(.horizontal, compact ? 10 : 14)
+        .frame(height: 32)
+        .background(Capsule().fill(active ? theme.text : theme.hover))
+        .contentShape(Capsule())
+        .opacity(isEnabled ? 1 : 0.4)
     }
 }
 

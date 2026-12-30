@@ -13,6 +13,7 @@ struct SearchField: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
+    @State private var appeared = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -47,6 +48,11 @@ struct SearchField: View {
             if $1 { isSearching = true }
         }
         .onChange(of: isSearching) { focused = $1 }
+        // Opened by a button it brings the keyboard, but not again on each return to its page
+        .onAppear {
+            if !appeared, isSearching { focused = true }
+            appeared = true
+        }
         .onChange(of: focusRequests) { focused = true }
     }
 }

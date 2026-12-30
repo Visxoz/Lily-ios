@@ -9,14 +9,14 @@ struct TabRoot<Content: View>: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// Home's room where a display has no status bar above, kept clamped so other tabs never redraw
+    /// Room above a tab with no system bar where a display has no status bar either, clamped so others never redraw
     @State private var topRoom: CGFloat = 0
 
     var body: some View {
         let navigation = app.navigation(for: tab)
         let home = tab == .home
-        // Search has its own bar, and Home's greeting starts at the top
-        let ownBar = home || tab == .search
+        // Search and Library have their own bars, and Home's greeting starts at the top
+        let ownBar = home || tab == .search || tab == .library
         // The rail and docked player sit beside the pages, not over them, and the rail holds the account button
         let rail = TabBar.isRail(sizeClass)
         VStack(spacing: 0) {
@@ -35,7 +35,7 @@ struct TabRoot<Content: View>: View {
             content
                 .modifier(BarRoom(tab: tab))
                 .toolbar {
-                    // Search's sits beside its field, Home's beside its greeting, an iPad's in its rail
+                    // Search's and Library's sit in their bars, Home's beside its greeting, an iPad's in its rail
                     if !ownBar, !rail {
                         ToolbarItem(placement: .topBarTrailing) { AccountButton() }
                     }
@@ -73,7 +73,7 @@ struct TabRoot<Content: View>: View {
                     .modifier(BarRoom(tab: tab))
                 }
         }
-        .modifier(HomeTopRoom(active: home, topRoom: $topRoom))
+        .modifier(TopRoom(active: ownBar, topRoom: $topRoom))
         .environment(\.tabNavigation, navigation)
         .overlay(alignment: .bottom) { ToastView() }
         // Keeps the toast clear of the bar, the pages keep their own room
@@ -90,8 +90,8 @@ struct TabRoot<Content: View>: View {
     }
 }
 
-/// Watches safe area only on Home, avoiding 4 idle geometry observers on the other tabs
-private struct HomeTopRoom: ViewModifier {
+/// Watches the safe area only on tabs with no system bar, sparing the others an idle geometry observer
+private struct TopRoom: ViewModifier {
     let active: Bool
     @Binding var topRoom: CGFloat
 

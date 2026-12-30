@@ -133,7 +133,11 @@ struct PageSkeleton: View {
                     // Grids: a discography, most often, or new releases.
                     HeaderBones(art: false, label: false)
                     GridBones()
-                case .library, .downloads, .yourFiles, .replay:
+                case .library:
+                    // Room for the live chips laid over the bones
+                    LibraryChips().hidden()
+                    SectionBones(layouts: [.grid])
+                case .downloads, .yourFiles, .replay:
                     SectionBones(layouts: [.grid])
                 case .explore:
                     SectionBones(layouts: [.chipRows, .carousel])
@@ -197,6 +201,8 @@ struct PageSkeleton: View {
                     Greeting().hidden()
                     HomeChips()
                 }
+            } else if route == .library {
+                LibraryChips()
             }
         }
         .onAppear { holdsChips = !app.homeChips.isEmpty }

@@ -35,7 +35,7 @@ struct StickyTitle: View {
     }
 }
 
-/// The tint runs unbroken under the bar, whose edge shows only with the sticky title.
+/// The tint runs unbroken under the bar, whose edge shows only with the sticky title, or under Library's.
 struct StickyEdge: ViewModifier {
     let state: StickyTitleState
     let isSplit: Bool

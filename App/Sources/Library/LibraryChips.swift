@@ -1,26 +1,28 @@
 import SwiftUI
 import YTMCore
 
-/// Liked music's page, then Library's lists by name, a tap bringing one's header to the top
+/// Library's own pages by name, all but liked music and uploads reachable offline and signed out
 struct LibraryChips: View {
-    let sections: [YTMCore.Section]
-    let jump: (Int) -> Void
+    static let topPadding: CGFloat = 8
 
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let lists = sections.indices.filter { LibraryList(sections[$0], on: .library) != nil }
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
-                // Opens its page, as Library's playlists leave it out
-                Pill(title: "Liked music", active: false) { app.open(.likedSongs) }
-                // A lone list is already in view
-                if lists.count > 1 {
-                    ForEach(lists, id: \.self) { index in
-                        Pill(title: "\(sections[index].title)", active: false) {
-                            withAnimation(reduceMotion ? nil : .smooth) { jump(index) }
-                        }
+                // Library's playlists leave it out
+                if app.isSignedIn { chip(.thumbUpFilled, "Liked music", .likedSongs) }
+                chip(.downloaded, "Downloads", .downloads)
+                chip(.chart, "Replay", .replay)
+                chip(.radar, "Release Radar", .releaseRadar)
+                chip(.folder, "Your files", .yourFiles)
+                if app.isSignedIn {
+                    Menu {
+                        Button("Uploads") { app.open(.libraryUploads) }
+                        Button("Uploaded albums") { app.open(.libraryUploadedAlbums) }
+                        Button("Uploaded artists") { app.open(.libraryUploadedArtists) }
+                    } label: {
+                        ChipLabel(title: "Uploads", icon: .upload)
                     }
                 }
             }
@@ -28,6 +30,10 @@ struct LibraryChips: View {
         .scrollIndicators(.hidden)
         .contentMargins(.horizontal, Metrics.pagePadding, for: .scrollContent)
         .scrollClipDisabled()
-        .padding(.top, 8)
+        .padding(.top, Self.topPadding)
+    }
+
+    private func chip(_ icon: Icon, _ title: LocalizedStringResource, _ route: Route) -> some View {
+        Pill(title: title, icon: icon, active: false) { app.open(route) }
     }
 }

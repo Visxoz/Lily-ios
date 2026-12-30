@@ -112,6 +112,8 @@ private struct PageBody: View {
                 PageStatus(phase: .failed(message: message) {
                     Task { await model.retry(in: app) }
                 }, tint: Theme.routeTint(route))
+                    // Downloads and the like still open offline
+                    .overlay(alignment: .top) { if route == .library { LibraryChips() } }
             case .loaded(let page) where isEmptyUploads(page):
                 // An empty scroll over it, so a pull still refreshes and the tint stays put under the bar
                 ScrollView { Color.clear.containerRelativeFrame(.vertical) }
