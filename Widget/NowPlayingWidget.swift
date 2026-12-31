@@ -33,13 +33,8 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
         let entry = entry(context.family)
         var entries = [entry]
-        // Shown only if iOS ended the app mid-song, as the next song's reload replaces it
-        if entry.song?.isPlaying == true, entry.song?.playsOn != true, let timing = entry.song?.timing, timing.paused == nil {
-            var stopped = entry
-            stopped.date = max(timing.end, .now) + 30
-            stopped.song?.isPlaying = false
-            stopped.song?.timing?.paused = timing.end
-            entries.append(stopped)
+        if let stopped = entry.song?.stopped {
+            entries.append(NowPlayingEntry(date: stopped.at, song: stopped.song, artwork: entry.artwork))
         }
         completion(Timeline(entries: entries, policy: .never))
     }
@@ -77,10 +72,21 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
 }
 
 extension NowPlayingSnapshot {
-    /// What the app last wrote, nil while nothing is queued
+    /// What the app last wrote, stopped once its song is long over, nil while nothing is queued
     nonisolated static var saved: NowPlayingSnapshot? {
-        guard let folder, let data = try? Data(contentsOf: folder.appending(path: file)) else { return nil }
-        return try? JSONDecoder().decode(NowPlayingSnapshot.self, from: data)
+        guard let folder, let data = try? Data(contentsOf: folder.appending(path: file)),
+              let song = try? JSONDecoder().decode(NowPlayingSnapshot.self, from: data) else { return nil }
+        if let stopped = song.stopped, stopped.at < .now { return stopped.song }
+        return song
+    }
+
+    /// Seen only if iOS ended the app mid-song, as the next song's reload replaces it
+    nonisolated var stopped: (at: Date, song: NowPlayingSnapshot)? {
+        guard isPlaying, playsOn != true, let timing, timing.paused == nil else { return nil }
+        var song = self
+        song.isPlaying = false
+        song.timing?.paused = timing.end
+        return (timing.end + 30, song)
     }
 }
 
