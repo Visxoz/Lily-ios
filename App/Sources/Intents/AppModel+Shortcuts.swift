@@ -105,24 +105,29 @@ extension AppModel {
         var cards: [Card] = []
         if isSignedIn {
             if keptPage(.libraryPlaylists) == nil { await seedSaved(.libraryPlaylists) }
-            if !hasPlaylists { await seedLibrary() }
-            var page = (keptPage(.libraryPlaylists) ?? keptPage(.library))?.page
-            if page == nil, fetching { page = try? await fetchPage(.libraryPlaylists) }
+            if keptPage(.library) == nil { await seedLibrary() }
+            var listed = keptPlaylists
+            if listed == nil, fetching { listed = try? await fetchPage(.libraryPlaylists).cards }
             // Liked music has a shortcut of its own
-            cards = (page?.cards ?? []).filter { $0.kind == .playlist && $0.route != .likedSongs && !(hidesPodcasts && $0.isPodcast) }
+            cards = (listed ?? []).filter { $0.kind == .playlist && $0.route != .likedSongs && !(hidesPodcasts && $0.isPodcast) }
         }
         return cards.map { PlaylistEntity(id: $0.id, title: $0.title) }
             + locals.library.playlists.map { PlaylistEntity(id: $0.id.uuidString, title: $0.title) }
     }
 
-    private var hasPlaylists: Bool { keptPage(.libraryPlaylists) != nil || keptPage(.library) != nil }
+    /// From the newest page that lists them all
+    private var keptPlaylists: [Card]? {
+        Self.playlistPages.compactMap { route in
+            keptPage(route).flatMap { kept in Self.wholePlaylists(kept.page, for: route).map { (cards: $0, at: kept.fetchedAt) } }
+        }.max { $0.at < $1.at }?.cards
+    }
 
     /// Tells Siri the names it may hear, once they change. `switching` accounts drops the last one's at once.
     func offerPlaylistsToSiri(switching: Bool = false) {
         Task {
             let listed = await playlistEntities()
             // Not before the account's own are loaded, or Siri would lose them till then
-            guard switching || (listed != siriPlaylists && (!isSignedIn || hasPlaylists)) else { return }
+            guard switching || (listed != siriPlaylists && (!isSignedIn || keptPlaylists != nil)) else { return }
             siriPlaylists = listed
             LilyShortcuts.updateAppShortcutParameters()
         }
