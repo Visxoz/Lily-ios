@@ -13,6 +13,10 @@ import Testing
         #expect(untimed == Lyrics(lines: ["One", "Two", "Three", "Four"], source: "S"))
         let doubled = try #require(LRC.lyrics("[00:01.00]One\n[00:01.00]Uno\n[00:04.00]Two\n[00:04.00]Dos", source: "S"))
         #expect(doubled.isSynced, "each line beside its translation")
+        let saved = try JSONEncoder().encode(Lyrics(lines: untimed.lines, starts: [0, 0, 0.1, 9], source: "S"))
+        #expect(try JSONDecoder().decode(Lyrics.self, from: saved) == untimed, "saved by an earlier version")
+        let stuck = "[00:00.00]One\n[00:00.00]Two\n[00:00.00]Three\n[00:00.00]Four"
+        #expect(Lyrics(embedded: [stuck, "[00:01.00]Timed"])?.lines == ["Timed"])
     }
 
     @Test func refusesMoreLinesThanAnySongHas() throws {

@@ -148,8 +148,9 @@ extension Lyrics {
 
     /// The lyrics tags of a file, the first timed one, else the first as it is, nil without any
     public init?(embedded texts: [String]) {
-        if let timed = texts.lazy.compactMap({ LRC.lyrics($0, source: Self.fromFile) }).first {
-            self = timed
+        let stamped = texts.compactMap { LRC.lyrics($0, source: Self.fromFile) }
+        if let found = stamped.first(where: \.isSynced) ?? stamped.first {
+            self = found
         } else if let plain = texts.first {
             self.init(lines: Self.lines(plain), source: Self.fromFile)
         } else {

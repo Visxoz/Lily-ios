@@ -61,6 +61,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
         }
         starts = try file.decode([Double].self, forKey: .starts)
         ends = try file.decode([Double].self, forKey: .ends)
+        // Saves before 1.1.1 may hold them
+        if !Self.areTimes(starts) { (starts, ends) = ([], []) }
         words = try file.decode([[Word]].self, forKey: .words)
         translations = try file.decode([String].self, forKey: .translations)
         romanised = try file.decode([String].self, forKey: .romanised)
