@@ -19,6 +19,8 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     var queued: [Int]?
     // Keep other people's choices out of YouTube history after relaunch, without saving their identities
     var suggested: [Int]?
+    /// The queue's `unshuffledOrder`, nil unshuffled or from older versions
+    var unshuffled: [Int]?
     /// The current song's stream, so a play soon after launch needn't ask YouTube again.
     var stream: KeptStream?
 
@@ -69,6 +71,7 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
         self.recommended = recommended
         self.queued = queued
         self.suggested = suggested.isEmpty ? nil : suggested
+        unshuffled = queue.unshuffledOrder(in: window)
     }
 
     /// Nil when session.json is missing, can't be read or names no entry.
@@ -234,6 +237,7 @@ extension PlayerController {
         let track = session.queue[session.index]
         replaceQueue(with: session.queue, start: session.index, shuffle: false)
         queue.mark(recommended: session.recommended, queued: session.queued ?? [], suggested: session.suggested ?? [])
+        if settings.value.shuffle != .off, let order = session.unshuffled { queue.restore(unshuffledOrder: order) }
         // A pause keeps an episode's or long track's place without writing the session
         let position = if EpisodeMemory.keeps(track, length: session.duration) {
             // Sessions from before batches kept a long track's place themselves

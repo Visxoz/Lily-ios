@@ -333,6 +333,27 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         entries = merged
     }
 
+    /// Each entry's place in the order shuffling replaced, counted within `window`, -1 for one added since. Nil unless
+    /// shuffled.
+    func unshuffledOrder(in window: Range<Int>) -> [Int]? {
+        guard unshuffledCount != nil else { return nil }
+        var order = [Int](repeating: -1, count: window.count)
+        let ranked = window.compactMap { index in entries[index].rank.map { (rank: $0, index: index) } }
+        for (place, entry) in ranked.sorted(by: { $0.rank < $1.rank }).enumerated() {
+            order[entry.index - window.lowerBound] = place
+        }
+        return order
+    }
+
+    /// Takes a saved `unshuffledOrder` for the whole queue, so turning shuffle off still restores it. One that doesn't
+    /// fit is ignored, as unshuffling by it would lose songs.
+    mutating func restore(unshuffledOrder order: [Int]) {
+        let places = order.filter { $0 >= 0 }
+        guard order.count == entries.count, Set(places) == Set(places.indices) else { return }
+        for (index, place) in order.enumerated() { entries[index].rank = place < 0 ? nil : place }
+        unshuffledCount = places.count
+    }
+
     // MARK: Smart Shuffle's recommendations
 
     /// Marks Smart Shuffle's entries and the user's queued ones, as restored from a saved queue

@@ -34,6 +34,39 @@ struct SessionSnapshotTests {
         #expect(older.queued == nil && older.queue.count == 3)
     }
 
+    @Test func aShuffledQueueStillUnshufflesAfterARelaunch() throws {
+        var queue = Queue<Track>(seed: 1)
+        // One song twice, so places go by entry rather than song
+        queue.set(items: (0..<1000).map { song("\($0 % 999)") }, start: 600, shuffle: true)
+        queue.enqueue([song("q")], next: true)
+        let snapshot = try #require(SessionSnapshot(queue, position: 0, duration: 0))
+        let saved = try JSONDecoder().decode(SessionSnapshot.self, from: JSONEncoder().encode(snapshot))
+        let order = try #require(saved.unshuffled)
+        var restored = Queue<Track>(seed: 2)
+        restored.set(items: saved.queue, start: saved.index, shuffle: false)
+        restored.restore(unshuffledOrder: order)
+        #expect(restored.items.map(\.id) == saved.queue.map(\.id), "still shuffled")
+        restored.setShuffle(false)
+        // The whole queue unshuffled, less the songs outside the window
+        let kept = Set(queue.entries[..<500].map(\.id))
+        queue.setShuffle(false)
+        #expect(restored.items.map(\.id) == queue.entries.filter { kept.contains($0.id) }.map(\.item.id))
+        #expect(restored.current?.id == "600")
+
+        queue.setShuffle(false)
+        #expect(SessionSnapshot(queue, position: 0, duration: 0)?.unshuffled == nil)
+    }
+
+    @Test func aSavedOrderThatDoesNotFitIsIgnored() {
+        for order in [[0, 1], [0, 0, 1], [0, 1, 7]] {
+            var queue = Queue<Track>(seed: 1)
+            queue.set(items: songs("a", "b", "c"), start: 0, shuffle: false)
+            queue.restore(unshuffledOrder: order)
+            queue.setShuffle(false)
+            #expect(queue.items.map(\.id) == ["a", "b", "c"])
+        }
+    }
+
     @Test @MainActor func filesThatOutliveARatingLeaveItOut() throws {
         var liked = song("a")
         liked.rating = .like

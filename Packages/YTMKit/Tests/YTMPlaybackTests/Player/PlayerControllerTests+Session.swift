@@ -130,6 +130,15 @@ extension PlayerControllerTests {
         }
     }
 
+    @Test func aPauseOffScreenSavesThePlaceAtOnce() async throws {
+        let rig = await started().play(songs("a", "b"))
+        await rig.soundStarts()
+        rig.player.downloads.lyrics.onScreen = false
+        rig.audio.currentTime = 42
+        rig.player.setPaused(true)
+        #expect(try #require(await SessionSnapshot.load(from: rig.store)).position == 42)
+    }
+
     @Test func seeksBeforeLoadingStartThere() async throws {
         let second = await restored(at: 0)
         second.player.seek(to: 80)
