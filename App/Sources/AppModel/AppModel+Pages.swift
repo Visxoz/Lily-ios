@@ -50,6 +50,11 @@ extension AppModel {
     /// The cached copy of `route`, an expired one too, which shows while it reloads. One left half-loaded is none
     /// once expired, as its continuation has expired too.
     func keptPage(_ route: Route) -> CachedPage? {
+        // Offline an artist's downloads show instead, their own page forgotten so it loads again once back online
+        if case .artist = route, player.downloads.page(for: route) != nil {
+            pageCache[route] = nil
+            return nil
+        }
         guard var kept = pageCache[route], kept.isFresh(for: route) || kept.page.more == nil else { return nil }
         kept.accessedAt = .now
         pageCache[route] = kept

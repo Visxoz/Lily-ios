@@ -205,6 +205,7 @@ struct PageContent: View {
         case .history: .history
         case .folder: .folder
         case .localPlaylist: .queue
+        case .artist: .account
         default: nil
         }
     }
