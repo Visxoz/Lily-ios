@@ -463,6 +463,113 @@
         }
       }
     },
+    "Play ${playlist} in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Spiel ${playlist} in ${applicationName}",
+              "Spiel meine Playlist ${playlist} in ${applicationName}",
+              "${playlist} in ${applicationName} abspielen"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Play ${playlist} in ${applicationName}",
+              "Play my ${playlist} playlist in ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Pon ${playlist} en ${applicationName}",
+              "Pon mi playlist ${playlist} en ${applicationName}",
+              "Reproduce ${playlist} en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Lance ${playlist} dans ${applicationName}",
+              "Lance ma playlist ${playlist} dans ${applicationName}",
+              "Mets ${playlist} dans ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Riproduci ${playlist} su ${applicationName}",
+              "Riproduci la mia playlist ${playlist} su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}で${playlist}を再生",
+              "${applicationName}でプレイリスト${playlist}を再生"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}에서 ${playlist} 재생",
+              "${applicationName}에서 ${playlist} 플레이리스트 재생"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Tocar ${playlist} no ${applicationName}",
+              "Tocar minha playlist ${playlist} no ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Включи ${playlist} в ${applicationName}",
+              "Включи плейлист ${playlist} в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} uygulamasında ${playlist} çal",
+              "${applicationName} uygulamasında ${playlist} listesini çal"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 中播放${playlist}",
+              "在 ${applicationName} 中播放播放列表${playlist}"
+            ]
+          }
+        }
+      }
+    },
     "Play my liked songs in ${applicationName}" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {

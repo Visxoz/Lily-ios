@@ -9,6 +9,7 @@ extension AppModel {
 
     func createLocally(_ title: String, with tracks: [Track]) throws {
         try editLocals { $0.create(title, with: tracks) }
+        offerPlaylistsToSiri()
     }
 
     func removeLocally(_ tracks: [Track], from id: UUID) {
@@ -17,11 +18,13 @@ extension AppModel {
 
     func renameLocal(_ id: UUID, to title: String) {
         locals.edit { $0.rename(id, to: title) }
+        offerPlaylistsToSiri()
     }
 
     func deleteLocal(_ playlist: LocalPlaylist) {
         guard locals.edit({ $0.delete(playlist.id) }) != nil else { return }
         leave(.localPlaylist(playlist.id))
+        offerPlaylistsToSiri()
         showToast("Deleted \u{201C}\(playlist.title)\u{201D}")
     }
 

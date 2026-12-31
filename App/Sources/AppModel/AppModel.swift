@@ -238,6 +238,8 @@ final class AppModel {
     @ObservationIgnored var radarRefreshedAt: (at: ContinuousClock.Instant, artistsAsked: Int)?
     /// The widget's last song and its writes so far
     @ObservationIgnored var widgetShown: NowPlayingSnapshot?
+    /// The playlists Siri last knew by name
+    @ObservationIgnored var siriPlaylists: [PlaylistEntity] = []
     @ObservationIgnored var widgetWrites = 0
     @ObservationIgnored var widgetArtworkAllowed = false
     @ObservationIgnored var widgetNeedsRefresh = false

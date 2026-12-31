@@ -157,6 +157,7 @@ extension AppModel {
         api.forgetSavedPages()
         Spotlight.showPlaylists([])
         dropPages()
+        offerPlaylistsToSiri(switching: true)
         libraryArtistsChanged(songs: true)
         if libraryArtists != nil { libraryArtists = nil }
         radarRefresh.take()?.cancel()

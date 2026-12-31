@@ -1,4 +1,5 @@
 import AppIntents
+import YTMCore
 
 // A mutable stored parameter can't be nonisolated, so only statics and init are
 struct SearchIntent: AppIntent {
@@ -34,6 +35,63 @@ nonisolated struct PlayLikedSongsIntent: AudioPlaybackIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         try await run(.likedSongs)
+        return .result()
+    }
+}
+
+/// One of the account's playlists by its YouTube ID, or one kept on the phone by its own
+nonisolated struct PlaylistEntity: AppEntity, Equatable {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Playlist"
+    static let defaultQuery = PlaylistQuery()
+
+    let id: String
+    let title: String
+
+    init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+
+    /// Liked music has a shortcut of its own
+    init?(_ card: Card) {
+        guard card.kind == .playlist, card.route != .likedSongs else { return nil }
+        self.init(id: card.id, title: card.title)
+    }
+
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
+}
+
+nonisolated struct PlaylistQuery: EntityStringQuery {
+    /// One not listed, as offline, keeps its ID so a saved shortcut still plays it
+    @MainActor func entities(for ids: [String]) async throws -> [PlaylistEntity] {
+        // Only the account's own may need YouTube
+        let local = await AppModel.shared.localPlaylistEntities()
+        let listed = ids.allSatisfy { id in local.contains { $0.id == id } } ? local : await AppModel.shared.playlistEntities()
+        return ids.map { id in listed.first { $0.id == id } ?? PlaylistEntity(id: id, title: String(localized: "Playlist")) }
+    }
+
+    @MainActor func entities(matching text: String) async throws -> [PlaylistEntity] {
+        let listed = await AppModel.shared.playlistEntities()
+        return await offMain {
+            guard let typed = RowQuery(text) else { return listed }
+            return listed.filter { typed.matches(RowQuery.key($0.title)) }
+        }
+    }
+
+    @MainActor func suggestedEntities() async throws -> [PlaylistEntity] {
+        await AppModel.shared.playlistEntities()
+    }
+}
+
+struct PlayPlaylistIntent: AudioPlaybackIntent {
+    nonisolated static let title: LocalizedStringResource = "Play playlist"
+
+    @Parameter(title: "Playlist") var playlist: PlaylistEntity
+
+    nonisolated init() {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try await run(.playlist(playlist))
         return .result()
     }
 }
@@ -78,6 +136,11 @@ nonisolated struct LilyShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: PlayLikedSongsIntent(), phrases: ["Play my liked songs in \(.applicationName)", "Play liked songs in \(.applicationName)"],
             shortTitle: "Liked music", systemImageName: "hand.thumbsup.fill"
+        )
+        AppShortcut(
+            intent: PlayPlaylistIntent(),
+            phrases: ["Play \(\.$playlist) in \(.applicationName)", "Play my \(\.$playlist) playlist in \(.applicationName)"],
+            shortTitle: "Play playlist", systemImageName: "music.note.list"
         )
         AppShortcut(
             intent: ShuffleDownloadsIntent(), phrases: ["Shuffle my downloads in \(.applicationName)", "Shuffle downloads in \(.applicationName)"],

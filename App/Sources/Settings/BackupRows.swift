@@ -61,6 +61,7 @@ struct BackupRows: View {
                 // What restoring keeps is the session's now, the rest the backup lacks is as when picked
                 app.settings.value = app.settings.value.restoring(restored.settings)
                 restored.extra?.restore(player: app.player, locals: app.locals)
+                app.offerPlaylistsToSiri()
                 app.showToast("Settings restored")
             }
         } message: { restored in

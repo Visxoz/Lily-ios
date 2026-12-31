@@ -8,6 +8,7 @@ enum AppAction {
     case search(String)
     case downloads, play, pause, playPause, next, previous, likedSongs, shuffleDownloads, likeCurrent
     case sleepTimer(minutes: Int)
+    case playlist(PlaylistEntity)
     /// A lily:// link or a Spotlight result
     case link(LinkDestination)
 
@@ -30,10 +31,7 @@ extension AppModel {
     func perform(_ action: AppAction) async -> LocalizedStringResource? {
         pendingActions += 1
         defer { pendingActions -= 1 }
-        // On a cold launch, waits for the restored song and recent searches
-        if !isRestored {
-            for await restored in Observations({ self.isRestored }) where restored { break }
-        }
+        await restored()
         guard !Task.isCancelled else { return nil }
         switch action {
         case .search(let phrase):
@@ -56,6 +54,15 @@ extension AppModel {
             guard isSignedIn, case .playlist(let id) = Route.likedSongs else { return "Sign in to Lily to play your liked songs." }
             // Awaited so playback starts before the system may suspend a background launch
             await player.play(Card(kind: .playlist, id: id, title: String(localized: "Liked music")))
+            return nil
+        case .playlist(let wanted):
+            guard let local = UUID(uuidString: wanted.id) else {
+                await player.play(Card(kind: .playlist, id: wanted.id, title: wanted.title))
+                return nil
+            }
+            await locals.load()
+            guard let tracks = locals.library.playlist(local)?.tracks else { return "This playlist isn't on this phone." }
+            guard player.play(tracks) else { return "Every song here is blocked or filtered out" }
             return nil
         case .shuffleDownloads:
             // Nil while the phone is locked, as the index is then unreadable
@@ -87,6 +94,46 @@ extension AppModel {
         default: break
         }
         return "Nothing is queued in Lily."
+    }
+
+    /// On a cold launch, waits for the restored song and recent searches
+    private func restored() async {
+        guard !isRestored else { return }
+        for await restored in Observations({ self.isRestored }) where restored { break }
+    }
+
+    /// Those kept on the phone
+    func localPlaylistEntities() async -> [PlaylistEntity] {
+        await restored()
+        await locals.load()
+        return locals.library.playlists.map { PlaylistEntity(id: $0.id.uuidString, title: $0.title) }
+    }
+
+    /// The account's and those kept on the phone, asking YouTube only when no page loaded lists them all
+    func playlistEntities() async -> [PlaylistEntity] {
+        let local = await localPlaylistEntities()
+        var cards = loadedPlaylists
+        if cards == nil, isSignedIn { cards = try? await fetchPage(.libraryPlaylists).cards }
+        return (cards ?? []).compactMap(PlaylistEntity.init) + local
+    }
+
+    private var loadedPlaylists: [Card]? {
+        [Route.libraryPlaylists, .library].lazy.compactMap { route in
+            self.keptPage(route).flatMap { Self.wholePlaylists($0.page, for: route) }
+        }.first
+    }
+
+    /// Tells Siri the names it may hear, once they change. `switching` accounts drops the last one's at once.
+    func offerPlaylistsToSiri(switching: Bool = false) {
+        Task {
+            let local = await localPlaylistEntities()
+            // Not before the account's own are loaded, or Siri would lose them till then
+            guard !isSignedIn || loadedPlaylists != nil || switching else { return }
+            let listed = (loadedPlaylists ?? []).compactMap(PlaylistEntity.init) + local
+            guard listed != siriPlaylists || switching else { return }
+            siriPlaylists = listed
+            LilyShortcuts.updateAppShortcutParameters()
+        }
     }
 
     /// A song plays, a page opens on the tab in view

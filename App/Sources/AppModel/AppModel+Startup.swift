@@ -32,7 +32,10 @@ extension AppModel {
         Task { await loadSettings() }
         let signedIn = await api.auth.isSignedIn
         if isSignedIn != signedIn { isSignedIn = signedIn }
-        Task { [locals] in await locals.load() }
+        Task {
+            await locals.load()
+            offerPlaylistsToSiri()
+        }
         // Before the load, which belongs to the generation it starts in.
         accountGeneration += 1
         pageGeneration += 1
