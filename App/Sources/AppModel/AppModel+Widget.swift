@@ -159,8 +159,7 @@ private actor WidgetFeed {
         }
         if !installed {
             writtenForWidgets = false
-            // Without a widget, only Control Centre's PlayPause control reads this file and only for `isPlaying`
-            guard song.isPlaying != controlPlaying else { return }
+            // Without a widget, only Control Centre's PlayPause control reads this file, for whether it plays and until when
             var bare = song
             bare.artwork = nil
             write(bare, to: file, installed: false)
