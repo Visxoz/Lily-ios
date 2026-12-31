@@ -248,7 +248,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let segmentSaving = Debounce()
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
     @ObservationIgnored var ratingGeneration: UInt64 = 0
-    /// The latest rating sent, which the next waits on while Last.fm loves are on
+    /// The latest rating sent, which the next waits on
     @ObservationIgnored var lastRating: Task<(any Error)?, Never>?
     /// Unlikes waiting out the app's Undo, by video ID, so rating the song again settles them
     @ObservationIgnored public var heldUnlikes: [String: UUID] = [:]

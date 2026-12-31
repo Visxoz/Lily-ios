@@ -28,8 +28,7 @@ extension PlayerControllerTests {
         rig.player.rate(.dislike)
         await rig.settle()
         #expect(rig.player.current?.id == "b")
-        // Each rating is sent on its own task, so taps this close may arrive in any order.
-        #expect(rig.music.calls.filter { $0.hasPrefix("rate") }.sorted() == ["rate a DISLIKE", "rate a INDIFFERENT", "rate a LIKE"])
+        #expect(rig.music.calls.filter { $0.hasPrefix("rate ") } == ["rate a LIKE", "rate a INDIFFERENT", "rate a DISLIKE"], "in tap order")
     }
 
     @Test func likingASongNotPlayingThatItsRowShowsLikedTakesItBack() async {
@@ -43,7 +42,7 @@ extension PlayerControllerTests {
         rig.player.rate(.dislike, track: liked)
         #expect(rig.settings.rating(of: liked) == .dislike)
         await rig.settle()
-        #expect(rig.music.calls.filter { $0.hasPrefix("rate") }.sorted() == ["rate b DISLIKE", "rate b INDIFFERENT"])
+        #expect(rig.music.calls.filter { $0.hasPrefix("rate ") } == ["rate b INDIFFERENT", "rate b DISLIKE"])
         #expect(rig.player.current?.id == "a", "only the playing song is skipped")
     }
 

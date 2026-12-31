@@ -67,10 +67,11 @@ extension PlayerController {
         ratingLoad?.cancel()
     }
 
-    /// Sends `rating` in tap order, so loves follow it, answering YouTube's refusal, a finished task frees the one it waited on
+    /// Sends `rating` in tap order, so the last one tapped is the one YouTube keeps, answering its refusal. A finished
+    /// task frees the one it waited on.
     public func sendRating(_ rating: Rating, of track: Track, before: Rating, playing: Bool) -> Task<(any Error)?, Never> {
         let music = music
-        let previous = settings.value.lastFMLove ? lastRating : nil
+        let previous = lastRating
         let sent = Task { [weak self] () -> (any Error)? in
             _ = await previous?.value
             do {
@@ -87,6 +88,11 @@ extension PlayerController {
         }
         lastRating = sent
         return sent
+    }
+
+    /// Once every rating sent so far is answered, as one still on its way would land on the next account
+    public func ratingsSettled() async {
+        _ = await lastRating?.value
     }
 
     func loadRating() {
