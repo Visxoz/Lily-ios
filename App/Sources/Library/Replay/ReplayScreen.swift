@@ -29,6 +29,7 @@ struct ReplayScreen: View {
 private struct ReplayContent: View {
     /// Songs, artists and albums each
     nonisolated private static let top = 10
+    nonisolated private static let playlistTop = 50
     private nonisolated static let monthYearStyle = Date.FormatStyle().month(.wide).year()
 
     let replay: ReplayStore
@@ -147,6 +148,14 @@ private struct ReplayContent: View {
         .tracksScroll()
         .background(alignment: .top) { PageTint(colour: Theme.routeTint(.replay), top: 0).ignoresSafeArea(edges: .top) }
         .background(theme.panel)
+        .toolbar {
+            if summary?.songs.isEmpty == false {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { saveTopSongs(of: period) } label: { Image(icon: .saveToPlaylist) }
+                        .accessibilityLabel("Save to playlist")
+                }
+            }
+        }
         .task(id: shown) {
             guard let shown, loadedShown != shown else { return }
             let stamp = shown.stamp
@@ -217,6 +226,12 @@ private struct ReplayContent: View {
         .onChange(of: skippedArtistIDs.isEmpty ? nil : app.player.downloads.online) { was, online in
             // Only a real reconnect, as a lookup failing while online would otherwise ask again forever
             if was == false, online == true { skippedArtistIDs.removeAll() }
+        }
+    }
+
+    private func saveTopSongs(of period: ReplayPeriod) {
+        Task {
+            app.addToPlaylist(await offMain { [stats = replay.stats] in stats.summary(of: period, top: Self.playlistTop).songs })
         }
     }
 
