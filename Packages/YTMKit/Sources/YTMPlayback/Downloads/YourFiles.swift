@@ -106,9 +106,14 @@ struct YourFile: Codable, Sendable {
         return page
     }
 
+    /// Newest first
+    public var songs: [Track] {
+        files.values.sorted { $0.added > $1.added }.map(\.track)
+    }
+
     private func buildPage() -> Page? {
         guard !files.isEmpty else { return nil }
-        let songs = files.values.sorted { $0.added > $1.added }.map(\.track)
+        let songs = songs
         let bytes = files.values.reduce(Int64(0)) { $0 + $1.bytes }
         let meta = "\(Formatting.songs(songs.count)) • \(Formatting.fileSize(bytes))"
         let section = TrackSection(title: String(localized: "Songs"), tracks: songs, mode: .section)

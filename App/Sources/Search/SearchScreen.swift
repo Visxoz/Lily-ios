@@ -5,6 +5,7 @@ struct SearchScreen: View {
     private static let suggestDelay: Duration = .milliseconds(280)
     private static let suggestFrom = 2
     private static let suggestionLimit = 8
+    private static let onPhoneLimit = 4
 
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -13,6 +14,11 @@ struct SearchScreen: View {
     /// Typed since focusing the field, so suggestions replace the recent searches.
     @State private var typed = false
     @State private var suggestions: [String] = []
+    /// Songs on the phone matching what's typed, so search still works offline
+    @State private var onPhone: [Track] = []
+    /// The phone's songs as they were when typing began, nil until then
+    @State private var phoneSongs: [[Track]]?
+    @State private var phoneSearch = RowSearch()
     @State private var shown: String?
     /// An index into `filters`, each new search starts on All with its top result
     @State private var filter = 0
@@ -35,7 +41,7 @@ struct SearchScreen: View {
             if landing {
                 SearchLanding(searches: app.history.searches, pick: search)
             } else if app.isSearching {
-                SearchSuggestions(suggestions: suggestions, pick: search)
+                SearchSuggestions(suggestions: suggestions, onPhone: onPhone, pick: search)
             }
         }
         // Our own bar, as on iPhone the system's field takes a row of its own and focus doesn't reach a toolbar field
@@ -70,6 +76,7 @@ struct SearchScreen: View {
             typed = false
             guard !active else { return }
             if !suggestions.isEmpty { suggestions = [] }
+            phoneSongs = nil
             // Cancelled, the field names the results under it again.
             if let shown { query = shown }
         }
@@ -93,6 +100,7 @@ struct SearchScreen: View {
             if asked.isEmpty { focusRequests += 1 } else { search(asked) }
         }
         .task(id: suggestKey) { await suggest(suggestKey) }
+        .task(id: suggestKey) { await findOnPhone(suggestKey) }
     }
 
     /// Shows and episodes leave with podcasts hidden, and the account's own kinds signed out
@@ -127,6 +135,26 @@ struct SearchScreen: View {
         let found = await app.api.suggestions(for: query) { try await Task.sleep(for: delay) }
         guard !Task.isCancelled else { return }
         suggestions = Array(found.prefix(Self.suggestionLimit))
+    }
+
+    private func findOnPhone(_ query: String?) async {
+        guard let query, let typed = await offMain({ RowQuery(query) }) else {
+            if !onPhone.isEmpty { onPhone = [] }
+            return
+        }
+        let songs = phoneSongs ?? [
+            app.player.downloads.downloadedTracks ?? [],
+            app.player.files.songs,
+            app.locals.library.playlists.flatMap(\.tracks),
+        ]
+        phoneSongs = songs
+        let sections = songs.map { YTMCore.Section.tracks(TrackSection(title: "", tracks: $0, mode: .radio)) }
+        guard let matches = await phoneSearch.matches(typed, in: sections), !Task.isCancelled else { return }
+        var seen = Set<String>()
+        let found = songs.indices.lazy.flatMap { list in
+            matches.rows(list, in: sections).lazy.map { songs[list][$0] }
+        }
+        onPhone = Array(found.filter { !(app.hidesExplicit && $0.isExplicit) && seen.insert($0.id).inserted }.prefix(Self.onPhoneLimit))
     }
 
     private func search(_ text: String) {
@@ -240,21 +268,27 @@ private struct SearchChoice: View {
 
 private struct SearchSuggestions: View {
     let suggestions: [String]
+    let onPhone: [Track]
     let pick: (String) -> Void
 
     @Environment(\.theme) private var theme
 
     var body: some View {
-        List {
-            ForEach(suggestions, id: \.self) { suggestion in
-                SearchChoice(icon: .search, text: suggestion, pick: pick)
-                    .listRowBackground(theme.panel)
-                .listRowSeparator(.hidden)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(suggestions, id: \.self) { suggestion in
+                    SearchChoice(icon: .search, text: suggestion, pick: pick)
+                        .padding(.horizontal, Metrics.pagePadding + Metrics.rowPadding)
+                }
+                if !onPhone.isEmpty {
+                    let songs = TrackSection(title: String(localized: "On this phone"), tracks: onPhone, mode: .radio)
+                    SectionRows(section: .tracks(songs), width: 0)
+                        .environment(\.fromSearch, true)
+                }
             }
+            .padding(.bottom, Metrics.pageBottom)
         }
-        .listStyle(.plain)
         .tracksScroll()
-        .scrollContentBackground(.hidden)
         .background(theme.panel)
         .scrollDismissesKeyboard(.immediately)
     }
