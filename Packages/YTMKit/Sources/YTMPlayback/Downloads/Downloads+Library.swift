@@ -178,12 +178,13 @@ extension Downloads {
         let songs = held.isEmpty ? downloads.tracks : downloads.tracks + held
         let account = settings.value.account
         let cards = index.collections.compactMap { $0.isAnother(than: account) ? nil : $0.card }
-        // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
+        // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone. The app draws the
+        // albums and playlists above them, so a long list of songs never buries them.
         let sections = [
             Section.tracks(Self.songsTitle, songs, mode: .section),
             Section.tracks(status(coming.count), coming, mode: .section),
             Section.tracks(Self.failedTitle, failedTracks, mode: .section),
-            Section.cards(String(localized: "Albums and playlists"), cards, layout: .grid),
+            Section.cards(String(localized: "Albums and playlists"), cards, layout: .carousel),
             Section.tracks(Self.savedTitle, played, mode: .section),
         ].compactMap(\.self)
         let meta = isEmpty ? "" : "\(Formatting.songs(songs.count)) • \(Formatting.fileSize(bytes(with: held)))"
