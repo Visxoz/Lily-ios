@@ -92,7 +92,7 @@ extension PlaybackEngineTests {
         let (plain, slower, wet, dry) = await playback.state { engine in
             let graph = engine.graph
             let plain = graph.drainDelay
-            _ = graph.setSpeed(0.5)
+            _ = graph.setSpeed(0.5, keepingPitch: true)
             let slower = graph.drainDelay
             _ = graph.setReverb(.largeHall)
             let wet = graph.drainDelay
@@ -125,10 +125,10 @@ extension PlaybackEngineTests {
         let counts = await playback.state { engine -> (base: Int, withBoth: Int, afterDisable: Int) in
             let graph = engine.graph
             let base = graph.engine.attachedNodes.count
-            _ = graph.setSpeed(1.25)
+            _ = graph.setSpeed(1.25, keepingPitch: true)
             _ = graph.setReverb(.mediumRoom)
             let withBoth = graph.engine.attachedNodes.count
-            _ = graph.setSpeed(1)
+            _ = graph.setSpeed(1, keepingPitch: true)
             _ = graph.setReverb(nil)
             return (base, withBoth, graph.engine.attachedNodes.count)
         }

@@ -276,7 +276,7 @@ struct SkipBlendTests {
     @Test func cutsAwayFromOneSpeed() async throws {
         // The incoming opens silent, so early sound is the outgoing
         let files = try self.files(two: Fixtures.opusWebM(Fixtures.signal(frames: 240_000, silence: 24_000)))
-        let (playback, _) = try await skipping(files, setUp: { $0.setSpeed(1.25) })
+        let (playback, _) = try await skipping(files, setUp: { $0.setSpeed(1.25, keepingPitch: true) })
         #expect(!(await outgoingLeft(playback)), "played as with the setting off")
         await downloaded(playback)
         let output = await playback.render(seconds: 0.5)

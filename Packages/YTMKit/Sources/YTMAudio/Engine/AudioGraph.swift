@@ -15,7 +15,7 @@ final class AudioGraph {
     private var silenced = false
     private(set) var speed = 1.0
     private var keepsPitch = true
-    /// Set once the player's rate moves, as one that has played then keeps time at its old rate, and can fall silent
+    /// The player's rate has moved since it was connected
     private(set) var needsReplacing = false
     private var reverbPreset: AVAudioUnitReverbPreset?
     private var equalising = false
@@ -66,11 +66,11 @@ final class AudioGraph {
         return node
     }
 
-    /// The player must be stopped, so a change of rate leaves a short gap. False if the engine refused.
+    /// Once only, as a player that has played keeps time at its old rate after another, and can fall silent. A new rate
+    /// takes a new graph. False if the engine refused.
     func connectPlayer(_ format: AVAudioFormat) -> Bool {
         // The player never converts, so naming another rate plays the frames at it through the mixer's own converter
-        let played = playerSpeed == 1
-            ? format : AVAudioFormat(standardFormatWithSampleRate: format.sampleRate * playerSpeed, channels: format.channelCount)
+        let played = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate * playerSpeed, channels: format.channelCount)
         guard let played, connect(player, to: mixer, format: played) else { return false }
         playerFormat = format
         return true
@@ -141,13 +141,16 @@ final class AudioGraph {
     /// How fast the player itself runs, the pitch moving with it as on a record
     private var playerSpeed: Double { keepsPitch ? 1 : speed }
 
-    /// True if the time-pitch joined or left the path or the player's rate moved, which stops the engine
-    func setSpeed(_ speed: Double, keepingPitch: Bool = true) -> Bool {
+    /// True if the output must restart, the time-pitch having joined or left the path or the player's rate moved
+    func setSpeed(_ speed: Double, keepingPitch: Bool) -> Bool {
         let (stretched, played) = (stretches, playerSpeed)
         (self.speed, keepsPitch) = (speed, keepingPitch)
+        if playerSpeed != played, playerFormat != nil {
+            needsReplacing = true
+            return true
+        }
         if stretches { ensuredTimePitch().rate = Float(speed) }
-        if playerSpeed != played, playerFormat != nil { needsReplacing = true }
-        guard stretches != stretched || playerSpeed != played else { return false }
+        guard stretches != stretched else { return false }
         rewire()
         return true
     }
@@ -210,7 +213,7 @@ final class AudioGraph {
     func resetSound(dropping: Bool) {
         guard dropping || (!stretches && reverbPreset == nil) else { return }
         unit?.change { $0.resets &+= 1 }
-        if stretches { timePitchNode?.reset() }
+        timePitchNode?.reset()
         // Leaves about a tenth of the tail, which the new sound covers
         if reverbPreset != nil { reverbNode?.reset() }
     }

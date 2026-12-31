@@ -40,7 +40,7 @@ struct PlaybackEngineTests {
         let tone = Fixtures.wave(144_000) { Float(0.4 * sin(Double($0) * 2 * .pi * 440 / Fixtures.rate)) }
         let (playback, _, item) = try OfflinePlayback.single(tone)
         // A speed Settings offers, which `AudioGraph.heldSeconds` is measured for
-        playback.engine.send { $0.setSpeed(1.25) }
+        playback.engine.send { $0.setSpeed(1.25, keepingPitch: true) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 0.5)
         let steady = output[12_000..<24_000]

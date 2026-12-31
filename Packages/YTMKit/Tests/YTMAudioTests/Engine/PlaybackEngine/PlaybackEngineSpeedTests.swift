@@ -7,7 +7,7 @@ import Testing
 struct PlaybackEngineSpeedTests {
     @Test func pausesWithoutAClickAtASpeed() async throws {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
-        playback.engine.send { $0.setSpeed(1.25) }
+        playback.engine.send { $0.setSpeed(1.25, keepingPitch: true) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.5)
         // The fade, after the time-pitch, then the limiter's delay, rendered in one turn so the delayed stop can't land first
@@ -23,7 +23,7 @@ struct PlaybackEngineSpeedTests {
 
     @Test func lapsInSongTimeAtASpeed() async throws {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 240_000))
-        playback.engine.send { $0.setSpeed(1.25) }
+        playback.engine.send { $0.setSpeed(1.25, keepingPitch: true) }
         playback.engine.send { engine in
             engine.play(item, from: 0, paused: false, session: 1)
             engine.setLoop(1...3, session: 1)
@@ -72,7 +72,7 @@ struct PlaybackEngineSpeedTests {
 
     @Test func carriesOnAsThePitchIsLetGoAndKeptAgain() async throws {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 480_000))
-        playback.engine.send { $0.setSpeed(1.2) }
+        playback.engine.send { $0.setSpeed(1.2, keepingPitch: true) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.5)
         var position = await playback.pinnedPosition()
@@ -90,6 +90,39 @@ struct PlaybackEngineSpeedTests {
             #expect(abs(position - expected) < (keeps && speed != 1 ? 0.1 : 0.03), "\(position) for \(expected), on from where it was")
             #expect(await playback.state { !$0.observers.isEmpty }, "still told of a device change")
         }
+    }
+
+    @Test(arguments: [(1.0, true), (0.8, false), (1.3, false)]) func keepsTimeAcrossSongsOfDifferentRates(speed: Double, keeps: Bool) async throws {
+        let rates = [48_000.0, 44_100, 192_000, 44_100]
+        var files: [String: Data] = [:]
+        for rate in rates { files["\(rate)"] = try Fixtures.lossless(frames: Int(rate) * 3, bits: 16, rate: rate).file }
+        let playback = OfflinePlayback(files: files)
+        playback.engine.send { $0.setSpeed(speed, keepingPitch: keeps) }
+        for (index, rate) in rates.enumerated() {
+            let item = try AudioItem.fixture("\(rate)", in: files)
+            playback.engine.send { $0.play(item, from: 0, paused: false, session: UInt64(index + 1)) }
+            let output = await playback.render(seconds: 1)
+            #expect(peak(output[4_800...]) > 0.1, "\(rate) Hz sounds")
+            let position = await playback.pinnedPosition()
+            #expect(abs(position - speed * Double(output.count) / Fixtures.rate) < 0.05, "\(position) s into the \(rate) Hz song")
+        }
+    }
+
+    @Test func resumesWhereItWasAfterThePitchIsLetGoWhilePaused() async throws {
+        let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 240_000))
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        _ = await playback.render(seconds: 0.5)
+        playback.engine.send { $0.pause() }
+        #expect(try await playback.outputStops())
+        let paused = await playback.state { $0.clock.position(at: 0) }
+        playback.engine.send { engine in
+            engine.setSpeed(0.8, keepingPitch: false)
+            engine.resume()
+        }
+        let output = await playback.render(seconds: 1)
+        #expect(peak(output[4_800...]) > 0.1)
+        let position = await playback.pinnedPosition()
+        #expect(abs(position - paused - 0.8 * Double(output.count) / Fixtures.rate) < 0.05, "\(position) on from \(paused)")
     }
 
     /// How far all but a tone of `hz` lies below it, the tone found by least squares

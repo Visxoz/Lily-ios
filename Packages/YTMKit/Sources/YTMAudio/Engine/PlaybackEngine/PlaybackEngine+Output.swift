@@ -15,6 +15,7 @@ extension PlaybackEngine {
         old.engine.stop()
         graph = makeGraph()
         graph.adoptSettings(of: old)
+        observeOutputChanges()
     }
 
     /// A device change stops the engine, so it reconnects at the new format and carries on.

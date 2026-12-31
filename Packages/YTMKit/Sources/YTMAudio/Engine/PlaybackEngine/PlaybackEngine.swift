@@ -376,7 +376,7 @@ actor PlaybackEngine {
 
     /// Between two speeds other than 1x keeping the pitch the change is live; otherwise the output is reconnected, so the
     /// sound carries on from where it was, as after a device change. Paused, `resume` does that.
-    func setSpeed(_ speed: Double, keepingPitch: Bool = true) {
+    func setSpeed(_ speed: Double, keepingPitch: Bool) {
         clock.setSpeed(speed)
         if graph.setSpeed(speed, keepingPitch: keepingPitch) { carryOnRewired() }
     }
@@ -389,10 +389,7 @@ actor PlaybackEngine {
     private func carryOnRewired() {
         // The rewiring stopped the output, whose flushed schedule mustn't count as played.
         stopOutput()
-        if graph.needsReplacing {
-            replaceGraph()
-            observeOutputChanges()
-        }
+        if graph.needsReplacing { replaceGraph() }
         guard heard != nil, !paused else { return }
         seek(to: clock.position(), session: session)
     }

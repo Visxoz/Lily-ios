@@ -219,7 +219,7 @@ extension PlayerController {
 
     func applySpeed() {
         updateShowSpeed()
-        // Speech is only ever sped up to listen faster
+        // Speech always keeps its own, whatever the songs do
         let keepsPitch = settings.value.keepsPitch || current?.isEpisode == true
         let wanted = speed(for: current)
         guard audio.speed != wanted || audio.keepsPitch != keepsPitch else { return }

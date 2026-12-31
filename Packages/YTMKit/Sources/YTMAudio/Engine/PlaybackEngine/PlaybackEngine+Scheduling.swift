@@ -154,6 +154,7 @@ extension PlaybackEngine {
         var entry = entry
         if scheduled.isEmpty, graph.playerFormat != buffer.format {
             resetPlayer()
+            if graph.playerFormat != nil { replaceGraph() }
             guard graph.connectPlayer(buffer.format) else {
                 outputFailed()
                 return

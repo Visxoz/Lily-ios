@@ -82,7 +82,7 @@ struct PlaybackEngineReverbTests {
     @Test(arguments: [1.0, 1.25]) func dropsTheTailOnASeek(speed: Double) async throws {
         let signal = cut(96_000, after: 24_000)
         let (playback, _, item) = try OfflinePlayback.single(signal)
-        playback.engine.send { $0.setSpeed(speed) }
+        playback.engine.send { $0.setSpeed(speed, keepingPitch: true) }
         playback.engine.send { $0.setReverb(.cathedral) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let before = await playback.render(seconds: 0.75)
