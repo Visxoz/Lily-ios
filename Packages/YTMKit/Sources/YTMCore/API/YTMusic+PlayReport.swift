@@ -20,7 +20,7 @@ extension YTMusic {
             },
             fetchPlayer: { id, client in
                 try await self.innerTube.post(
-                    "player", body: ["videoId": id], client: client, fieldMask: PlayReport.fieldMask, locale: .english
+                    "player", body: PlayReport.body(videoId: id), client: client, fieldMask: PlayReport.fieldMask, locale: .english
                 )
             },
             ping: PlayReport.ping
@@ -191,6 +191,12 @@ enum PlayReport {
     }
 
     private static let cpnAlphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+
+    /// YouTube refuses the web player's request without a timestamp, taking any from the last few weeks' players
+    static func body(videoId: String) -> [String: Any] {
+        let day = Int(Date.now.timeIntervalSince1970 / 86_400)
+        return ["videoId": videoId, "playbackContext": ["contentPlaybackContext": ["signatureTimestamp": day - 14]]]
+    }
 
     /// A client playback nonce, from the web player's alphabet.
     static func cpn() -> String {

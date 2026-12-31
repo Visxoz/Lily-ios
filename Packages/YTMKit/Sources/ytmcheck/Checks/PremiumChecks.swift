@@ -39,6 +39,14 @@ enum PremiumChecks {
             }
         }
 
+        await report.check("play report without a known player") { findings in
+            let song = Live.songs[0]
+            let player = try await Live.api.innerTube.post(
+                "player", body: PlayReport.body(videoId: song.id), client: .webRemix, fieldMask: PlayReport.fieldMask, locale: .english
+            )
+            findings.expect(player["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string != nil, "nowhere to report \(song.title)")
+        }
+
         await report.check("premiumStream signed out") { findings in
             let song = Live.songs[0]
             guard case .stream(let stream) = try await Live.api.premiumStream(videoId: song.id, anyFormat: true) else {
