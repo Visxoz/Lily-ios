@@ -173,6 +173,8 @@ struct EntryDrag: ViewModifier {
                         theme.accent.frame(height: 2).frame(maxHeight: .infinity, alignment: edge).accessibilityHidden(true)
                     }
                 }
+                .accessibilityAction(named: "Move up") { if index > 0 { playlist.move(entry, to: index - 1, in: app) } }
+                .accessibilityAction(named: "Move down") { playlist.move(entry, to: index + 1, in: app) }
         } else {
             content
         }
