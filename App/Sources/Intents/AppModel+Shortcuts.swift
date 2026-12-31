@@ -52,16 +52,12 @@ extension AppModel {
             return nil
         case .likedSongs:
             guard isSignedIn, case .playlist(let id) = Route.likedSongs else { return "Sign in to Lily to play your liked songs." }
-            // Awaited so playback starts before the system may suspend a background launch
-            await player.play(Card(kind: .playlist, id: id, title: String(localized: "Liked music")))
-            return nil
+            return await play(playlist: id, title: String(localized: "Liked music"))
         case .playlist(let wanted):
-            guard let local = UUID(uuidString: wanted.id) else {
-                await player.play(Card(kind: .playlist, id: wanted.id, title: wanted.title))
-                return nil
-            }
+            guard let local = UUID(uuidString: wanted.id) else { return await play(playlist: wanted.id, title: wanted.title) }
             await locals.load()
             guard let tracks = locals.library.playlist(local)?.tracks else { return "This playlist isn't on this phone." }
+            guard !tracks.isEmpty else { return "Nothing to play here" }
             guard player.play(tracks) else { return "Every song here is blocked or filtered out" }
             return nil
         case .shuffleDownloads:
@@ -102,38 +98,41 @@ extension AppModel {
         for await restored in Observations({ self.isRestored }) where restored { break }
     }
 
-    /// Those kept on the phone
-    func localPlaylistEntities() async -> [PlaylistEntity] {
+    /// The account's, as last loaded, and those kept on the phone. `fetching` asks YouTube for the account's if none are saved.
+    func playlistEntities(fetching: Bool = false) async -> [PlaylistEntity] {
         await restored()
         await locals.load()
-        return locals.library.playlists.map { PlaylistEntity(id: $0.id.uuidString, title: $0.title) }
+        var cards: [Card] = []
+        if isSignedIn {
+            if keptPage(.libraryPlaylists) == nil { await seedSaved(.libraryPlaylists) }
+            if !hasPlaylists { await seedLibrary() }
+            var page = (keptPage(.libraryPlaylists) ?? keptPage(.library))?.page
+            if page == nil, fetching { page = try? await fetchPage(.libraryPlaylists) }
+            // Liked music has a shortcut of its own
+            cards = (page?.cards ?? []).filter { $0.kind == .playlist && $0.route != .likedSongs && !(hidesPodcasts && $0.isPodcast) }
+        }
+        return cards.map { PlaylistEntity(id: $0.id, title: $0.title) }
+            + locals.library.playlists.map { PlaylistEntity(id: $0.id.uuidString, title: $0.title) }
     }
 
-    /// The account's and those kept on the phone, asking YouTube only when no page loaded lists them all
-    func playlistEntities() async -> [PlaylistEntity] {
-        let local = await localPlaylistEntities()
-        var cards = loadedPlaylists
-        if cards == nil, isSignedIn { cards = try? await fetchPage(.libraryPlaylists).cards }
-        return (cards ?? []).compactMap(PlaylistEntity.init) + local
-    }
-
-    private var loadedPlaylists: [Card]? {
-        [Route.libraryPlaylists, .library].lazy.compactMap { route in
-            self.keptPage(route).flatMap { Self.wholePlaylists($0.page, for: route) }
-        }.first
-    }
+    private var hasPlaylists: Bool { keptPage(.libraryPlaylists) != nil || keptPage(.library) != nil }
 
     /// Tells Siri the names it may hear, once they change. `switching` accounts drops the last one's at once.
     func offerPlaylistsToSiri(switching: Bool = false) {
         Task {
-            let local = await localPlaylistEntities()
+            let listed = await playlistEntities()
             // Not before the account's own are loaded, or Siri would lose them till then
-            guard !isSignedIn || loadedPlaylists != nil || switching else { return }
-            let listed = (loadedPlaylists ?? []).compactMap(PlaylistEntity.init) + local
-            guard listed != siriPlaylists || switching else { return }
+            guard switching || (listed != siriPlaylists && (!isSignedIn || hasPlaylists)) else { return }
             siriPlaylists = listed
             LilyShortcuts.updateAppShortcutParameters()
         }
+    }
+
+    /// Awaited so playback starts before the system may suspend a background launch
+    private func play(playlist id: String, title: String) async -> LocalizedStringResource? {
+        let presented = player.presentations
+        await player.play(Card(kind: .playlist, id: id, title: title))
+        return player.presentations == presented ? "Lily couldn't play this playlist." : nil
     }
 
     /// A song plays, a page opens on the tab in view

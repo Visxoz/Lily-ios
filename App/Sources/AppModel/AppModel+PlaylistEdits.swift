@@ -362,5 +362,6 @@ extension AppModel {
                 return found ? () : nil
             }
         }
+        if kind == .playlist { offerPlaylistsToSiri() }
     }
 }

@@ -150,24 +150,24 @@ enum Spotlight {
 extension AppModel {
     /// Library's playlists, from whichever of its pages lists them whole
     func indexPlaylists(_ page: Page, for route: Route) {
-        guard let cards = Self.wholePlaylists(page, for: route) else { return }
-        Spotlight.showPlaylists(cards.compactMap { card in
-            card.route?.link.map { Spotlight.Item(link: $0, title: card.title, subtitle: card.subtitle) }
-        })
-        offerPlaylistsToSiri()
-    }
-
-    /// Nil from a page that doesn't list them all
-    static func wholePlaylists(_ page: Page, for route: Route) -> [Card]? {
+        let sections: [YTMCore.Section]
         switch route {
         case .library:
             // A shelf linking to more is only a preview
-            guard case .cards(let shelf)? = page.sections.first(where: { LibraryList($0, on: .library) == .playlists }), shelf.more == nil
-            else { return nil }
-            return shelf.cards
-        case .libraryPlaylists: return page.cards
-        default: return nil
+            guard let shelf = page.sections.first(where: { LibraryList($0, on: .library) == .playlists }), shelf.more == nil else { return }
+            sections = [shelf]
+        case .libraryPlaylists:
+            sections = page.sections
+        default:
+            return
         }
+        let items = sections.flatMap { section -> [Spotlight.Item] in
+            guard case .cards(let list) = section else { return [] }
+            return list.cards.compactMap { card in
+                card.route?.link.map { Spotlight.Item(link: $0, title: card.title, subtitle: card.subtitle) }
+            }
+        }
+        Spotlight.showPlaylists(items)
     }
 
     /// Keeps downloaded songs in Spotlight for as long as the app runs

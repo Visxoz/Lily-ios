@@ -100,6 +100,7 @@ extension AppModel {
     func saveIfWhole(_ page: Page, for route: Route) {
         guard page.more == nil else { return }
         indexPlaylists(page, for: route)
+        if AppModel.playlistPages.contains(route) { offerPlaylistsToSiri() }
         if route != .home {
             // When its first batch was fetched, as a page completed by scrolling is no newer
             api.pages.save(page, for: route, fetchedAt: pageCache[route]?.fetchedAt ?? .now)
