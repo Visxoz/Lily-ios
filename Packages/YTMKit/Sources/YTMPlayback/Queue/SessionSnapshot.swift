@@ -159,6 +159,11 @@ extension PlayerController {
         sessionSaving.schedule { [weak self] in self?.writeSession() }
     }
 
+    /// At once off screen, as iOS may suspend the app before a waiting write
+    func persistPause() {
+        if downloads.lyrics.onScreen { persistSoon() } else { writeSession() }
+    }
+
     /// Writes the session, history and settings now, as when the app leaves the foreground.
     public func persistSession() {
         if playback.started, isPlaying {

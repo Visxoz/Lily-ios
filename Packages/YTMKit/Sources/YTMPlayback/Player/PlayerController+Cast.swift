@@ -183,6 +183,7 @@ extension PlayerController {
             castLink?.wanted = !paused
         }
         nowPlaying?.setPlayback(playing: isPlaying, advancing: !paused, elapsed: link.now)
+        if paused { persistPause() }
     }
 
     func castSeek(to seconds: Double) {
@@ -214,6 +215,7 @@ extension PlayerController {
         if isBuffering { isBuffering = false }
         lastSeek = Seek(count: lastSeek.count + 1, to: position)
         publishPlayback(at: position)
+        persistPause()
         if lost { say(String(localized: "Lost the Cast device, so the song is paused here.")) }
     }
 

@@ -124,7 +124,7 @@ extension PlayerController {
     func move(to seconds: Double, blending: Bool = false) {
         guard let current else { return }
         let target = seekTarget(seconds)
-        if playback.itemID == nil || playback.reopening(current.id) { playback.resume = (current.id, target) }
+        if playback.itemID == nil || !playback.started || playback.reopening(current.id) { playback.resume = (current.id, target) }
         recorder.seeked()
         if !playback.started { playback.heldPosition = target }
         if playback.itemID != nil { audio.seek(to: target, blending: blending && settings.value.fadeOnSkip) }
@@ -236,8 +236,7 @@ extension PlayerController {
             }
             recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
             keepEpisodePosition()
-            // Off screen iOS may suspend the app before a waiting write
-            if downloads.lyrics.onScreen { persistSoon() } else { writeSession() }
+            persistPause()
         } else {
             if playback.started { resumeRecordedPlay() }
             if prefetchDeferredOnPause || jamGuest != nil {

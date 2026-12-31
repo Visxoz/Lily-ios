@@ -95,6 +95,32 @@ extension PlayerControllerTests {
         #expect(!second.music.calls.contains("stream b"), "the last launch's stream plays without asking again")
     }
 
+    @Test func aRelaunchKeepsTheOrderShuffleWasTurnedOnOver() async {
+        let first = await started()
+        first.settings.value.shuffle = .on
+        await first.play(songs("a", "b", "c", "d", "e"), startAt: 2)
+        first.player.persistSession()
+
+        let second = Rig(store: first.store)
+        second.settings.value.shuffle = .on
+        _ = await started(second)
+        #expect(second.player.queue.items.map(\.id) == first.player.queue.items.map(\.id))
+        second.player.setShuffle(.off)
+        #expect(second.player.queue.items.map(\.id) == ["a", "b", "c", "d", "e"])
+    }
+
+    @Test func aSeekMadeBeforeTheFirstSoundIsSaved() async {
+        let first = await started()
+        first.player.play(songs("a", "b"), startAt: 0)
+        await first.settle()
+        first.player.setPaused(true)
+        first.player.seek(to: 80)
+        first.player.persistSession()
+
+        let second = await started(Rig(store: first.store))
+        #expect(second.player.currentTime == 80)
+    }
+
     @Test func reusesSavedStreamsUpToThreeHoursAndDefersStaleResolveUntilPlay() async throws {
         var queue = Queue<Track>(seed: 1)
         queue.set(items: songs("a"), start: 0, shuffle: false)
