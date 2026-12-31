@@ -323,6 +323,7 @@ extension PlayerController {
         }
         if castLink != nil {
             keepEpisodePosition()
+            resumeEpisode(track)
             castStart(track, from: resumePosition(), playing: playing)
             return
         }

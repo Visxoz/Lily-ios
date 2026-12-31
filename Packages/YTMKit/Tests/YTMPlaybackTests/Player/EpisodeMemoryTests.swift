@@ -100,6 +100,16 @@ struct EpisodeMemoryTests {
         #expect(try #require(rig.audio.played.last).from == 900)
     }
 
+    @Test func castingAnEpisodeCarriesOnFromItsPlace() async {
+        let rig = await started().play(songs("a"))
+        rig.player.episodes.leave(episode("e"), at: 600, length: 3600)
+        rig.cast(at: 10)
+        rig.player.play([episode("e")])
+        #expect(rig.player.currentTime == 600)
+        rig.player.keepEpisodePosition()
+        #expect(rig.player.episodes.position(of: episode("e")) == 600)
+    }
+
     @Test func aGaplessEndForgetsALongTracksPlace() async throws {
         let mix = song("mix", seconds: 3600)
         let rig = await started().play([mix, song("a")])

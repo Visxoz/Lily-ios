@@ -281,8 +281,8 @@ extension PlayerController {
                 castLink?.seeked = nil
             }
         }
-        // Stopped from the TV, whose position is then just 0
-        if status.state == .idle, status.idleReason == .cancelled { position = link.now }
+        // Stopped short of its end, by the TV or an error, its position is then just 0
+        if status.state == .idle, status.idleReason != .finished { position = link.now }
         castLink?.hold(at: position, status.state)
         if let playing { castLink?.confirmed = playing.entry }
         // The item changes as the receiver moves on by itself
@@ -290,6 +290,7 @@ extension PlayerController {
         if let playing, entryChanged {
             // Idle means it ran out by itself, and an idle status's position is just 0
             followCast(to: playing.entry, at: status.position, leaving: link.state == .idle ? nil : link.now)
+            position = castLink?.now ?? position
         }
         let buffering = status.state == .buffering
         if isBuffering != buffering { isBuffering = buffering }
@@ -348,7 +349,13 @@ extension PlayerController {
         let shown = withPickedVersion(track)
         playback.generation += 1
         playback.duration = shown.seconds
-        present(shown, at: position)
+        // One the TV has only just begun carries on from its place, one well under way is left be
+        playback.resume = nil
+        if position < EpisodeMemory.startSeconds { resumeEpisode(shown) }
+        let place = resumePosition()
+        playback.resume = nil
+        present(shown, at: max(place, position))
+        if place > 0 { castSeek(to: place) }
     }
 
     /// The entries the receiver should hold past `at`, none on repeat one, as each play loads it again

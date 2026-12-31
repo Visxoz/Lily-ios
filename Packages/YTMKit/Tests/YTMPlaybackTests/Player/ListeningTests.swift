@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import Testing
 import YTMAudio
 @testable import YTMCore
@@ -18,10 +17,7 @@ struct ListeningTests {
 
     private func casting() async -> Rig {
         let rig = await playing()
-        let connection = NWConnection(host: .ipv4(.loopback), port: 8009, using: .tcp)
-        var link = CastLink(session: CastSession(connection, rejoining: nil))
-        link.hold(at: 10, .playing)
-        rig.player.castLink = link
+        rig.cast(at: 10)
         return rig
     }
 

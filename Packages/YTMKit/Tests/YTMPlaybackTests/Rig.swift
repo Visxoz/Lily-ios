@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Synchronization
 import Testing
 import YTMAudio
@@ -73,6 +74,14 @@ extension Queue {
         player.markersDelay = .zero
         player.recorder.nowPlayingDelay = .zero
         player.listenDelay = .zero
+    }
+
+    /// Playing on a device that never answers
+    func cast(at position: Double) {
+        let connection = NWConnection(host: .ipv4(.loopback), port: 8009, using: .tcp)
+        var link = CastLink(session: CastSession(connection, rejoining: nil))
+        link.hold(at: position, .playing)
+        player.castLink = link
     }
 
     private var trackedTasks: [Task<Void, Never>?] {
