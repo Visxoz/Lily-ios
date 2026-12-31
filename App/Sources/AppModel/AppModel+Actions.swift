@@ -72,8 +72,8 @@ extension AppModel {
             if let kept = keptPage(route), kept.isFresh(for: route), !publicArtist || !kept.page.headerTracks.isEmpty {
                 return kept.page
             }
-            // Only the songs are needed on a miss, leave the discography alone
-            if publicArtist { return nil }
+            // Only the songs are needed on a miss, leave the discography alone, offline those on the phone play
+            if publicArtist { return player.downloads.page(for: route) }
             return try await fetchPage(route)
         }
     }

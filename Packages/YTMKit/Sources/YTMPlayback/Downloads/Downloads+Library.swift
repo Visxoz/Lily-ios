@@ -190,9 +190,10 @@ extension Downloads {
         return Page(header: PageHeader(title: String(localized: "Downloads"), meta: meta), sections: sections)
     }
 
-    /// A downloaded album or playlist as the phone holds it, for when YouTube can't be reached.
+    /// A downloaded album or playlist, or an artist's downloads, as the phone holds it, for when YouTube can't be reached.
     public func page(for route: Route) -> Page? {
         _ = revision
+        if case .artist(let id) = route { return artistPage(id) }
         guard let collection = collection(of: route) else { return nil }
         let tracks = collection.tracks.filter { index.songs[$0.id] != nil || files.holds($0.id) }
         guard !tracks.isEmpty else { return nil }
@@ -202,6 +203,25 @@ extension Downloads {
             subtitle: collection.subtitle, meta: Formatting.songs(tracks.count), thumbnail: collection.thumbnail
         )
         return Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section, numbered: album))])
+    }
+
+    /// Offline only, as this is just part of their page, so a load that fails online still says so
+    private func artistPage(_ id: String) -> Page? {
+        guard online == false else { return nil }
+        let isTheirs = { (track: Track) in track.artists.contains { $0.id == id } }
+        let songs = latestDownloads.tracks.filter(isTheirs) + heldAsFiles.filter(isTheirs)
+        guard let name = songs.first?.artists.first(where: { $0.id == id })?.name else { return nil }
+        let ids = Set(songs.map(\.id))
+        let albums = index.collections.compactMap { collection -> Card? in
+            guard case .album = collection.route, collection.tracks.contains(where: { ids.contains($0.id) }) else { return nil }
+            return collection.card
+        }
+        let sections = [
+            Section.tracks(Self.songsTitle, songs, mode: .section),
+            Section.cards(String(localized: "Albums"), albums, layout: .carousel),
+        ].compactMap(\.self)
+        let header = PageHeader(label: String(localized: "Artist"), title: name, meta: Formatting.songs(songs.count))
+        return Page(header: header, sections: sections)
     }
 
     /// Albums are immutable so only playlists re-sync

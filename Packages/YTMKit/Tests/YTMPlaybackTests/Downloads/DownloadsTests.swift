@@ -225,6 +225,38 @@ struct DownloadsTests {
         #expect(downloads.failure(of: "b") == nil, "only wanted songs say why they failed")
     }
 
+    @Test func anArtistOpensOnTheirDownloadsOffline() throws {
+        let downloads = Rig().player.downloads
+        // Two artists of one name, told apart by ID, one a guest on the other's album
+        let (mine, coming, other) = (song("a"), song("b"), song("c"))
+        var guest = song("d")
+        guest.artists.append(ArtistRef(id: "UCa", name: "Artist"))
+        downloads.index.singles = [mine]
+        downloads.index.collections = [
+            DownloadedCollection(route: .album("MPRE1"), title: "Guest", subtitle: "", thumbnail: nil, tracks: [other, guest]),
+            DownloadedCollection(route: .album("MPRE2"), title: "On its way", subtitle: "", thumbnail: nil, tracks: [coming]),
+            DownloadedCollection(route: .playlist("PL"), title: "List", subtitle: "", thumbnail: nil, tracks: [mine]),
+        ]
+        downloads.index.songs = ["a": downloaded(mine), "c": downloaded(other), "d": downloaded(guest)]
+        #expect(downloads.page(for: .artist("UCa")) == nil, "not known to be offline")
+        downloads.follow(online: false, metered: false)
+
+        let page = try #require(downloads.page(for: .artist("UCa")))
+        #expect(page.header?.title == "Artist")
+        #expect(Set(page.headerTracks.map(\.id)) == ["a", "d"])
+        #expect(page.sections.map(\.title) == ["Songs", "Albums"])
+        guard case .cards(let albums)? = page.sections.last else {
+            Issue.record("no albums section")
+            return
+        }
+        #expect(albums.cards.map(\.id) == ["MPRE1"], "no playlists")
+        #expect(downloads.page(for: .artist("UCb")) == nil, "nothing on the phone yet")
+
+        downloads.follow(online: true, metered: false)
+        #expect(downloads.page(for: .artist("UCa")) == nil, "online a failed load says so")
+        #expect(downloads.page(for: .album("MPRE1")) != nil, "albums show either way")
+    }
+
     @Test func aSongSavedWhilePlayingCanBeRemovedUnlessItIsPlaying() {
         let rig = Rig()
         let downloads = rig.player.downloads

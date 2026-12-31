@@ -339,6 +339,9 @@ struct YourFilesTests {
         #expect(downloads.progress["a"] == nil && downloads.state(of: "a") == .downloaded && downloads.state(of: .album("MPRE")) == .downloaded)
         #expect(downloads.page(for: .album("MPRE"))?.headerTracks.map(\.id) == ["a"], "it plays offline")
         #expect(downloads.index.songs.isEmpty, "nor is downloaded")
+        downloads.follow(online: false, metered: false)
+        #expect(downloads.page(for: .artist("UCa"))?.headerTracks.map(\.id) == ["a"], "nor missing from its artist's page")
+        downloads.follow(online: true, metered: false)
         rig.player.files.remove("a")
         #expect(downloads.progress["a"] != nil, "fetched once the file goes")
     }
