@@ -62,8 +62,14 @@ extension AppModel {
         // Only when its Undo is one going, a held edit not due keeps its toast
         if let shown = toastEdit, due.contains(shown) { closeToast(undoing: false) }
         due.forEach(startSend)
-        // A while at most, as any left are kept for their own account
-        if route == nil { await Self.waitWithTimeout(.seconds(3)) { [player] in await player.ratingsSettled() } }
+        if route == nil {
+            // A while at most, as any left are kept for their own account, unless its name isn't known yet
+            if player.account == nil {
+                await player.ratingsSettled()
+            } else {
+                await Self.waitWithTimeout(.seconds(3)) { [player] in await player.ratingsSettled() }
+            }
+        }
         // Ones the timer already sent count too, as they're just as unanswered
         let sending = editSends.values.filter { touched($0.routes) }.map(\.task)
         guard !sending.isEmpty else { return }

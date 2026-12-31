@@ -254,7 +254,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var keptRatings: [KeptRating] = []
     @ObservationIgnored let keptRatingsLoader = LockedFileLoader()
     /// Whose ratings are kept, shown and sent, nil signed out or until known
-    @ObservationIgnored var account: String?
+    @ObservationIgnored public internal(set) var account: String?
     /// Unlikes waiting out the app's Undo, by video ID, so rating the song again settles them
     @ObservationIgnored public var heldUnlikes: [String: UUID] = [:]
     /// The song last chosen by hand, which a dislike found later never skips

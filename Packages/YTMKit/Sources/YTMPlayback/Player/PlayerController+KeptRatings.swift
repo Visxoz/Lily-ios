@@ -63,7 +63,7 @@ extension PlayerController {
             for kept in self?.keptRatings ?? [] where kept.account == account {
                 do {
                     try await music.rate(videoId: kept.track.id, kept.rating, as: account)
-                    self?.rated(kept.track, kept.rating)
+                    self?.rated(kept.track, kept.rating, by: account)
                 } catch {
                     // Cancelled once signed in as someone else, so it waits for its own account
                     guard let error = error as? YTMError, !error.mayPass else { return nil }

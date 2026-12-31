@@ -86,7 +86,7 @@ extension PlayerController {
             guard let self else { return nil }
             if let account { dropKeptRating(of: track.id, account: account) }
             // A song not playing may have been liked unseen, so any other rating unloves it, harmless if it wasn't
-            rated(track, rating, loves: rating == .like || before == .like || !playing)
+            rated(track, rating, by: account, loves: rating == .like || before == .like || !playing)
             sendKeptRatings()
             return nil
         }
@@ -95,9 +95,12 @@ extension PlayerController {
     }
 
     /// YouTube has `rating`, `loves` false to leave the scrobblers out
-    func rated(_ track: Track, _ rating: Rating, loves: Bool = true) {
-        libraryRevision += 1
-        downloads.rated(track, rating)
+    func rated(_ track: Track, _ rating: Rating, by rater: String?, loves: Bool = true) {
+        // Answered after an account switch, it's no part of this one's library
+        if rater == nil || rater == account {
+            libraryRevision += 1
+            downloads.rated(track, rating)
+        }
         if loves { recorder.love(track, rating == .like) }
     }
 

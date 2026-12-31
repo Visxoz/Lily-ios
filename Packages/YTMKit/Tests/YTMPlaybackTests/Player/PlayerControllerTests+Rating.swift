@@ -78,6 +78,15 @@ extension PlayerControllerTests {
         #expect(rig.player.keptRatings.isEmpty)
     }
 
+    @Test func aRatingAnsweredAfterASwitchLeavesTheOtherLibraryAlone() async {
+        let rig = await signedIn()
+        let revision = rig.player.libraryRevision
+        rig.player.rated(song("a"), .like, by: "b")
+        #expect(rig.player.libraryRevision == revision)
+        rig.player.rated(song("a"), .like, by: rig.player.account)
+        #expect(rig.player.libraryRevision == revision + 1)
+    }
+
     @Test func likingASongNotPlayingThatItsRowShowsLikedTakesItBack() async {
         let rig = await signedIn()
         rig.player.play(songs("a"))
