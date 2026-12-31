@@ -150,11 +150,17 @@ struct SearchScreen: View {
         phoneSongs = songs
         let sections = songs.map { YTMCore.Section.tracks(TrackSection(title: "", tracks: $0, mode: .radio)) }
         guard let matches = await phoneSearch.matches(typed, in: sections), !Task.isCancelled else { return }
-        var seen = Set<String>()
-        let found = songs.indices.lazy.flatMap { list in
-            matches.rows(list, in: sections).lazy.map { songs[list][$0] }
+        var found: [Track] = [], seen = Set<String>()
+        search: for list in songs.indices {
+            for row in matches.rows(list, in: sections) {
+                let track = songs[list][row]
+                guard !(app.hidesExplicit && track.isExplicit), !(app.hidesPodcasts && track.isEpisode),
+                      seen.insert(track.id).inserted else { continue }
+                found.append(track)
+                if found.count == Self.onPhoneLimit { break search }
+            }
         }
-        onPhone = Array(found.filter { !(app.hidesExplicit && $0.isExplicit) && seen.insert($0.id).inserted }.prefix(Self.onPhoneLimit))
+        onPhone = found
     }
 
     private func search(_ text: String) {
