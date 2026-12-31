@@ -392,11 +392,14 @@ struct PageContent: View {
         return app.radarRead && !app.radarOffline
     }
 
-    /// Albums lead an artist's page when chosen, drawn first so Play still takes the songs leading the page
+    /// Albums lead Downloads, and an artist's page when chosen, drawn first so Play still takes the songs leading the page
     private var shownSections: [Int] {
-        guard case .artist = route, app.albumsByArtist,
-              let albums = page.sections.firstIndex(where: { $0.title == Self.albumsTitle })
-        else { return Array(page.sections.indices.dropFirst(topArtist == nil ? 0 : 1)) }
+        let albums: Int? = switch route {
+        case .artist where app.albumsByArtist: page.sections.firstIndex { $0.title == Self.albumsTitle }
+        case .downloads: page.sections.firstIndex { if case .cards = $0 { true } else { false } }
+        default: nil
+        }
+        guard let albums else { return Array(page.sections.indices.dropFirst(topArtist == nil ? 0 : 1)) }
         return [albums] + page.sections.indices.filter { $0 != albums }
     }
 
