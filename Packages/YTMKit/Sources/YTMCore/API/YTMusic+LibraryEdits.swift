@@ -15,14 +15,18 @@ extension YTMusic {
         }
     }
 
+    /// Throws `CancellationError` unless still on `channel`, nil taking whichever is in use
     @concurrent
-    public func rate(videoId: String, _ rating: Rating) async throws {
+    package func rate(videoId: String, _ rating: Rating, as channel: String?) async throws {
         let endpoint = switch rating {
         case .like: "like/like"
         case .dislike: "like/dislike"
         case .none: "like/removelike"
         }
-        _ = try await edit(endpoint, ["target": ["videoId": try Self.videoId(videoId)]], fieldMask: FieldMasks.signedInOnly)
+        let identity: GoogleAuth.Identity? = if let channel { try await auth.identity(of: channel) } else { nil }
+        _ = try await edit(
+            endpoint, ["target": ["videoId": try Self.videoId(videoId)]], fieldMask: FieldMasks.signedInOnly, identity: identity
+        )
     }
 
     /// Each marked as holding the songs only when it holds them all
@@ -238,10 +242,11 @@ extension YTMusic {
     /// Creating passes `retries` 0, as a timed-out create YouTube carried out would make a second playlist, deletes
     /// retry, as with none a timed-out one fails all the same
     private func edit(
-        _ endpoint: String, _ body: [String: Any], retries: Int = InnerTube.retries, fieldMask: String? = nil
+        _ endpoint: String, _ body: [String: Any], retries: Int = InnerTube.retries, fieldMask: String? = nil,
+        identity: GoogleAuth.Identity? = nil
     ) async throws -> JSON {
         try await accountRequest("Sign in to change your library.") {
-            try await innerTube.post(endpoint, body: body, retries: retries, fieldMask: fieldMask)
+            try await innerTube.post(endpoint, body: body, retries: retries, fieldMask: fieldMask, identity: identity)
         }
     }
 }

@@ -346,7 +346,8 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.ratings[videoId] } ?? .none
     }
 
-    func rate(videoId: String, _ rating: Rating) async throws {
+    func rate(videoId: String, _ rating: Rating, as channel: String?) async throws {
+        if let channel, state.withLock({ $0.account != channel }) { throw CancellationError() }
         if state.withLock(\.unreachable) { throw YTMError(.network, "You're offline.") }
         log("rate \(videoId) \(rating.rawValue)")
     }

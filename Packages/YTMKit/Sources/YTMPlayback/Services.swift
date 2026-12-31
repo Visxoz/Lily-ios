@@ -37,7 +37,7 @@ protocol MusicService: Sendable {
     func loudness(videoId: String) async throws -> Double?
     func skipSegments(videoId: String, categories: Set<SegmentCategory>) async throws -> [SkipSegment]
     func rating(videoId: String) async throws -> Rating
-    func rate(videoId: String, _ rating: Rating) async throws
+    func rate(videoId: String, _ rating: Rating, as channel: String?) async throws
     func createPlaylist(title: String, videoIds: [String]) async throws -> String
     func reportPlay(videoId: String) async throws -> WatchTime?
     func reportWatchTime(_ ping: WatchTime, _ watched: Watched) async throws

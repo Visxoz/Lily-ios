@@ -1,7 +1,7 @@
 import Foundation
 import YTMCore
 
-/// A rating made with no connection, waiting to be sent
+/// A rating made with no connection, or cut off by an account switch, waiting to be sent
 struct KeptRating: Codable, Sendable {
     let account: String
     let track: Track
@@ -48,6 +48,7 @@ extension PlayerController {
         // One rated since is newer
         for kept in keptRatings where kept.account == account && settings.ratings[kept.track.id] == nil {
             settings.setRating(kept.rating, for: kept.track.id)
+            if kept.track.id == current?.id, rating != kept.rating { rating = kept.rating }
         }
         sendKeptRatings()
     }
@@ -60,12 +61,11 @@ extension PlayerController {
             _ = await previous?.value
             await self?.loadKeptRatings()
             for kept in self?.keptRatings ?? [] where kept.account == account {
-                // Signed in as someone else meanwhile, so it waits for its own account
-                guard await music.accountID == account else { return nil }
                 do {
-                    try await music.rate(videoId: kept.track.id, kept.rating)
+                    try await music.rate(videoId: kept.track.id, kept.rating, as: account)
                     self?.rated(kept.track, kept.rating)
                 } catch {
+                    // Cancelled once signed in as someone else, so it waits for its own account
                     guard let error = error as? YTMError, !error.mayPass else { return nil }
                     self?.putBackRating(.none, over: kept.rating, of: kept.track.id)
                     self?.say(String(localized: "Couldn't rate the song: \(sentence(for: error))"))

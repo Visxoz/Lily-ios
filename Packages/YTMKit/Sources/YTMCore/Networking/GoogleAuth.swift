@@ -119,6 +119,12 @@ public actor GoogleAuth {
         return current.page ?? current.account.map { $0.handle ?? current.id.uuidString }
     }
 
+    /// The login in use, only while it is on `channel`
+    func identity(of channel: String) throws -> Identity {
+        guard channelID == channel else { throw CancellationError() }
+        return identity
+    }
+
     public var activeID: UUID? { saved.active }
 
     public var accounts: [SignedInAccount] {

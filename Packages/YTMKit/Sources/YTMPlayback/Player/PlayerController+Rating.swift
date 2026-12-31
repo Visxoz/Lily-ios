@@ -68,15 +68,15 @@ extension PlayerController {
     }
 
     /// Sends `rating` in tap order, so the last one tapped is the one YouTube keeps, answering its refusal. One made
-    /// offline is kept for later. A finished task frees the one it waited on.
+    /// offline or overtaken by an account switch is kept for later. A finished task frees the one it waited on.
     public func sendRating(_ rating: Rating, of track: Track, before: Rating, playing: Bool) -> Task<(any Error)?, Never> {
         let (music, account) = (music, account)
         let previous = lastRating
         let sent = Task { [weak self] () -> (any Error)? in
             _ = await previous?.value
             do {
-                try await music.rate(videoId: track.id, rating)
-            } catch let error as YTMError where error.kind == .network {
+                try await music.rate(videoId: track.id, rating, as: account)
+            } catch where error is CancellationError || (error as? YTMError)?.kind == .network {
                 guard let self, let account else { return error }
                 keep(KeptRating(account: account, track: track, rating: rating))
                 return nil
@@ -101,7 +101,7 @@ extension PlayerController {
         if loves { recorder.love(track, rating == .like) }
     }
 
-    /// Once every rating sent so far is answered, as one still on its way would land on the next account
+    /// Once every rating sent so far is answered
     public func ratingsSettled() async {
         _ = await lastRating?.value
     }

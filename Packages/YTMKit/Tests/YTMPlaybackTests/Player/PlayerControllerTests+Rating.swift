@@ -64,6 +64,20 @@ extension PlayerControllerTests {
         #expect(back.player.keptRatings.isEmpty)
     }
 
+    @Test func aRatingOvertakenByAnAccountSwitchWaitsForItsOwn() async {
+        let rig = await signedIn()
+        rig.player.rate(.like, track: song("a"))
+        rig.music.set { $0.account = "b" }
+        await rig.player.accountDidChange()
+        await rig.player.ratingsSettled()
+        #expect(!rig.music.calls.contains { $0.hasPrefix("rate ") }, "never sent as the other account")
+        rig.music.set { $0.account = "a" }
+        await rig.player.accountDidChange()
+        await rig.player.ratingsSettled()
+        #expect(rig.music.calls.filter { $0.hasPrefix("rate ") } == ["rate a LIKE"])
+        #expect(rig.player.keptRatings.isEmpty)
+    }
+
     @Test func likingASongNotPlayingThatItsRowShowsLikedTakesItBack() async {
         let rig = await signedIn()
         rig.player.play(songs("a"))
