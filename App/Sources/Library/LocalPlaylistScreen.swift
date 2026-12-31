@@ -8,6 +8,12 @@ struct LocalPlaylistScreen: View {
     @Environment(AppModel.self) private var app
     /// Deleted here, so the page leaving shows nothing rather than a missing playlist
     @State private var deleted = false
+    @State private var reorder: LocalReorder
+
+    init(id: UUID) {
+        self.id = id
+        _reorder = State(initialValue: LocalReorder(id))
+    }
 
     var body: some View {
         if let playlist = app.locals.library.playlist(id) {
@@ -61,6 +67,7 @@ struct LocalPlaylistScreen: View {
                 route: route
             )
             .environment(\.localPlaylist, id)
+            .environment(\.reorderLocal, app.listSort(on: route) == nil ? reorder : nil)
         }
     }
 }

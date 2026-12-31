@@ -51,6 +51,13 @@ public struct LocalLibrary: Codable, Equatable, Sendable {
         playlists[at].tracks.removeAll { gone.contains($0.id) }
     }
 
+    /// Moves `song`, by ID, to where the one at `target` is
+    public mutating func move(_ song: String, to target: Int, in id: UUID) {
+        guard let at = playlists.firstIndex(where: { $0.id == id }), playlists[at].tracks.indices.contains(target),
+              let from = playlists[at].tracks.firstIndex(where: { $0.id == song }), from != target else { return }
+        playlists[at].tracks.insert(playlists[at].tracks.remove(at: from), at: target)
+    }
+
     /// Ignores an empty title
     public mutating func rename(_ id: UUID, to title: String) {
         guard let title = Settings.named(title), let at = playlists.firstIndex(where: { $0.id == id }) else { return }

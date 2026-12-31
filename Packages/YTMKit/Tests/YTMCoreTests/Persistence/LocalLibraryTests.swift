@@ -20,6 +20,16 @@ import Testing
         #expect(library.playlist(id)?.tracks.map(\.id) == ["b", "d"])
     }
 
+    @Test func movesASongToWhereItIsDropped() throws {
+        var library = LocalLibrary()
+        let created = library.create("Mix", with: songs)
+        let id = try #require(created)
+        for (song, target, order) in [("a", 1, ["b", "a", "c"]), ("c", 0, ["c", "b", "a"]), ("c", 9, ["c", "b", "a"]), ("x", 0, ["c", "b", "a"])] {
+            library.move(song, to: target, in: id)
+            #expect(library.playlist(id)?.tracks.map(\.id) == order)
+        }
+    }
+
     @Test func savingTwiceTakesItOut() {
         var library = LocalLibrary()
         let album = Card(kind: .album, id: "MPREb_x", title: "X")

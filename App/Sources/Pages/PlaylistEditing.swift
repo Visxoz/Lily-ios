@@ -13,6 +13,51 @@ extension EnvironmentValues {
     @Entry var ownPlaylist: PageModel?
     /// The unsorted own playlist whose rows can be dragged to reorder, nil elsewhere so rows skip sort checks
     @Entry var reorderPlaylist: PageModel?
+    /// The same for a playlist on the phone
+    @Entry var reorderLocal: LocalReorder?
+}
+
+/// A playlist whose rows can be dragged, holding the one dragged so the rows it passes over know where it came from
+@MainActor protocol Reorderable: AnyObject {
+    var dragged: String? { get set }
+    var draggedIndex: Int? { get set }
+    /// What names `track` in the playlist, nil when it can't be moved
+    func entry(of track: Track) -> String?
+    func place(of entry: String, in app: AppModel) -> Int?
+    func move(_ entry: String, to index: Int, in app: AppModel)
+}
+
+extension PageModel: Reorderable {
+    func entry(of track: Track) -> String? { track.setVideoId }
+
+    func place(of entry: String, in app: AppModel) -> Int? {
+        page?.headerTracks.firstIndex { $0.setVideoId == entry }
+    }
+
+    func move(_ entry: String, to index: Int, in app: AppModel) {
+        app.moveInPlaylist(entry, to: index, in: self)
+    }
+}
+
+/// A playlist on the phone holds each song once, so its ID names it
+final class LocalReorder: Reorderable {
+    let id: UUID
+    var dragged: String?
+    var draggedIndex: Int?
+
+    init(_ id: UUID) {
+        self.id = id
+    }
+
+    func entry(of track: Track) -> String? { track.id }
+
+    func place(of entry: String, in app: AppModel) -> Int? {
+        app.locals.library.playlist(id)?.tracks.firstIndex { $0.id == entry }
+    }
+
+    func move(_ entry: String, to index: Int, in app: AppModel) {
+        app.locals.edit { $0.move(entry, to: index, in: id) }
+    }
 }
 
 extension PlaylistPrivacy {
@@ -87,42 +132,44 @@ extension View {
     }
 }
 
-/// A song of the account's own playlist dragged onto another moves there, by system drag and drop, so the long press stays the menu's until the finger moves
+/// A song of the listener's own playlist dragged onto another moves there, by system drag and drop, so the long press stays the menu's until the finger moves
 /// A line marks where it lands, under the song dropped on when dragged down, over it when dragged up
 struct EntryDrag: ViewModifier {
     let track: Track
     let index: Int
 
     @Environment(AppModel.self) private var app
-    @Environment(\.reorderPlaylist) private var model
+    @Environment(\.reorderPlaylist) private var ownPlaylist
+    @Environment(\.reorderLocal) private var localPlaylist
     @Environment(\.theme) private var theme
     @Environment(\.trackSelection) private var selection
     @State private var targeted = false
 
     func body(content: Content) -> some View {
         // Still while picking, so a long press never drags, and only on unsorted own playlists
-        if let model, let entry = track.setVideoId, selection?.isActive != true {
+        let playlist: (any Reorderable)? = ownPlaylist ?? localPlaylist
+        if let playlist, let entry = playlist.entry(of: track), selection?.isActive != true {
             content
                 .onDrag {
-                    model.dragged = entry
-                    model.draggedIndex = index
+                    playlist.dragged = entry
+                    playlist.draggedIndex = index
                     return NSItemProvider(object: entry as NSString)
                 }
                 .dropDestination(for: String.self) { entries, _ in
-                    let dragged = model.dragged
-                    let draggedIndex = model.draggedIndex
-                    model.dragged = nil
-                    model.draggedIndex = nil
+                    let dragged = playlist.dragged
+                    let draggedIndex = playlist.draggedIndex
+                    playlist.dragged = nil
+                    playlist.draggedIndex = nil
                     // Text dragged in from elsewhere is no song of the page.
                     guard let dropped = entries.first,
                           (dropped == dragged && draggedIndex != nil)
-                              || model.page?.headerTracks.contains(where: { $0.setVideoId == dropped }) == true
+                              || playlist.place(of: dropped, in: app) != nil
                     else { return false }
-                    app.moveInPlaylist(dropped, to: index, in: model)
+                    playlist.move(dropped, to: index, in: app)
                     return true
                 } isTargeted: { targeted = $0 }
                 .overlay {
-                    if targeted, let edge = lineEdge(model) {
+                    if targeted, let edge = lineEdge(playlist) {
                         theme.accent.frame(height: 2).frame(maxHeight: .infinity, alignment: edge).accessibilityHidden(true)
                     }
                 }
@@ -132,8 +179,8 @@ struct EntryDrag: ViewModifier {
     }
 
     /// Nil over the song dragged, which stays where it is.
-    private func lineEdge(_ model: PageModel) -> Alignment? {
-        guard let from = model.draggedIndex ?? model.page?.headerTracks.firstIndex(where: { $0.setVideoId == model.dragged }),
+    private func lineEdge(_ playlist: any Reorderable) -> Alignment? {
+        guard let from = playlist.draggedIndex ?? playlist.dragged.flatMap({ playlist.place(of: $0, in: app) }),
               from != index
         else { return nil }
         return from < index ? .bottom : .top
