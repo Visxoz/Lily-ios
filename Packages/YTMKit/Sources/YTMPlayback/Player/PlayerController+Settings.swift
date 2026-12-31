@@ -243,12 +243,12 @@ extension PlayerController {
         if old.blockAI != new.blockAI { blockAIChanged(to: new.blockAI) }
         if old.explicitFilter == .off, new.explicitFilter != .off { leaveOut(Blocked(explicit: true)) }
         if !old.skipDisliked, new.skipDisliked { leaveOut(Blocked(disliked: settings.ratings)) }
-        if !followQuality(), old.transition != new.transition {
+        if !followQuality(), old.transition() != new.transition() {
             // A song queued, or being queued, with the old setting is queued again.
             dropQueuedNext()
             queueWhileStalled()
         }
-        if old.transition != new.transition { prefetchSung() }
+        if old.transition() != new.transition() { prefetchSung() }
         if old.skipSegments != new.skipSegments {
             showSegments()
             if let current { fetchSegments(for: current) }

@@ -115,6 +115,10 @@ struct ScrobblerTests {
         _ = scrobbler.heard(position: 3, length: 200, speed: 1, at: start + .seconds(3))
         let later = scrobbler.takeHeard()
         #expect(later?.seconds == 1)
+        _ = scrobbler.heard(position: 4.25, length: 200, speed: 1.25, at: start + .seconds(4))
+        let faster = scrobbler.takeHeard()
+        #expect(faster?.seconds == 1, "a second of listening, whatever the speed")
+        #expect(scrobbler.heardSeconds == 4.25, "scrobbles still go by the song")
     }
 
     @MainActor

@@ -26,6 +26,14 @@ struct GaplessTests {
         #expect(!GaplessScheduler.inAlbumOrder(track("a", .max), track("a", 0)))
     }
 
+    @Test func aCrossfadeLastsAsSetAtAnySpeed() {
+        var settings = Settings()
+        settings.crossfade = true
+        settings.crossfadeSeconds = 6
+        #expect(settings.transition() == .crossfade(6, .equalPower))
+        #expect(settings.transition(at: 1.25) == .crossfade(7.5, .equalPower), "of the song, 6 seconds heard")
+    }
+
     @Test func queuesEarlierByTheFadeAndTheSilenceItMayCut() {
         #expect(GaplessScheduler.lead(.gapless, speed: 1) == 15)
         #expect(GaplessScheduler.lead(.crossfade(6, .equalPower), speed: 1) == 25)

@@ -11,7 +11,7 @@ struct Scrobbler {
         /// The `scrobblePercent` setting as the play started
         let scrobblePercent: Int
         var heard = 0.0
-        /// Of `heard`, what Replay hasn't taken
+        /// Time spent listening that Replay hasn't taken, unlike `heard` by the clock rather than the song
         var untaken = 0.0
         /// Heard long enough for Speed dial.
         var counted = false
@@ -52,7 +52,7 @@ struct Scrobbler {
         if let last = listening.lastTick {
             let played = Self.playedThrough(moved: position - last.position, elapsed: now - last.at, speed: speed)
             listening.heard += played
-            listening.untaken += played
+            listening.untaken += played / speed
         }
         listening.lastTick = (position, now)
         var heard: Track?

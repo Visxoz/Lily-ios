@@ -117,7 +117,7 @@ extension PlayerController {
     func updateGapless(at position: Double) {
         guard jamGuest == nil, sleepTimer != .endOfSong else { return }
         let next = queue.peekNext(repeat: repeatMode)
-        let setting: Transition = syncingJam ? .gapless : settings.value.transition
+        let setting: Transition = syncingJam ? .gapless : settings.value.transition(at: audio.speed)
         if let next, next.isVideo, downloads.metered, gapless.versionTried != next.id, gapless.tried != next.id,
            playback.started, playback.duration > 0, downloads.online == true, !downloads.constrained, !savingPower {
             // Allow up to three seconds to choose the song without delaying the normal gapless start
@@ -227,8 +227,9 @@ extension PlayerController {
 
 extension Settings {
     /// As set, Automix over a crossfade left on beneath it; `plan` still runs album tracks in order straight on.
-    var transition: Transition {
-        automix ? .automix : crossfade ? .crossfade(crossfadeSeconds, fadeCurve) : .gapless
+    /// Transitions count song time, so a crossfade covers more of a song at a faster `speed` to last as long as set.
+    func transition(at speed: Double = 1) -> Transition {
+        automix ? .automix : crossfade ? .crossfade(crossfadeSeconds * speed, fadeCurve) : .gapless
     }
 
     private var fadeCurve: FadeCurve {
