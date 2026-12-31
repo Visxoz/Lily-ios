@@ -240,6 +240,8 @@ import AppKit
     private func publish(elapsed: Double, rate: Double) {
         metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
         metadata[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        // Else a faster speed reads as fast-forwarding, and headphones may send play where they mean pause
+        metadata[MPNowPlayingInfoPropertyDefaultPlaybackRate] = speed
         published = (elapsed, rate, .now)
         metadataDirty = false
         publishCount += 1
