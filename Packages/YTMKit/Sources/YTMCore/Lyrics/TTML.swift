@@ -8,11 +8,12 @@ enum TTML {
         let parser = XMLParser(data: data)
         parser.delegate = reader
         guard parser.parse(), !reader.lines.isEmpty, reader.lines.count <= Lyrics.maxLines else { return nil }
+        let timed = reader.timed && Lyrics.areTimes(reader.starts)
         return Lyrics(
             lines: reader.lines,
-            starts: reader.timed ? reader.starts : [],
+            starts: timed ? reader.starts : [],
             // Ends only where every line has one, as YouTube's.
-            ends: reader.timed && reader.ends.count == reader.lines.count ? reader.ends : [],
+            ends: timed && reader.ends.count == reader.lines.count ? reader.ends : [],
             words: orEmpty(reader.words),
             translations: orEmpty(reader.extras[Extra.translation.rawValue]),
             romanised: orEmpty(reader.extras[Extra.romanised.rawValue]),

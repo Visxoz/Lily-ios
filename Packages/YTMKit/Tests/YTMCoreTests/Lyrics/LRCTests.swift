@@ -8,6 +8,13 @@ import Testing
         #expect(lyrics == Lyrics(lines: ["One", "Chorus", "[Two]", "Chorus"], starts: [1.5, 3, 4, 5.25], source: "S"))
     }
 
+    @Test func stampsThatNeverMoveOnAreNoTimes() throws {
+        let untimed = try #require(LRC.lyrics("[00:00.00]One\n[00:00.00]Two\n[00:00.10]Three\n[00:09.00]Four", source: "S"))
+        #expect(untimed == Lyrics(lines: ["One", "Two", "Three", "Four"], source: "S"))
+        let doubled = try #require(LRC.lyrics("[00:01.00]One\n[00:01.00]Uno\n[00:04.00]Two\n[00:04.00]Dos", source: "S"))
+        #expect(doubled.isSynced, "each line beside its translation")
+    }
+
     @Test func refusesMoreLinesThanAnySongHas() throws {
         let chorus = { (times: Int) in String(repeating: "[00:01.00]", count: times) + "Chorus" }
         let most = try #require(LRC.lyrics(chorus(Lyrics.maxLines), source: "S"))

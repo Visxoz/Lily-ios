@@ -263,9 +263,11 @@ private struct LyricsLines: View {
         }
     }
 
-    /// Glides the lit line to the middle, unless the user has the list or is picking
+    /// Glides the lit line to the middle, or back to the top before the first, unless the user has the list or is picking
     private func glide() {
-        guard follow.following, picked == nil, let current else { return }
-        withAnimation(.easeOut(duration: 0.5)) { position.scrollTo(id: current, anchor: .center) }
+        guard follow.following, picked == nil, lyrics.isSynced else { return }
+        withAnimation(.easeOut(duration: 0.5)) {
+            if let current { position.scrollTo(id: current, anchor: .center) } else { position.scrollTo(edge: .top) }
+        }
     }
 }

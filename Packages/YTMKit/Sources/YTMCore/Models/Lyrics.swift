@@ -79,6 +79,13 @@ public struct Lyrics: Codable, Hashable, Sendable {
     public var hasBackground: Bool { !background.isEmpty && background.count == lines.count }
     public var isBackgroundWordSynced: Bool { isSynced && backgroundWords.count == lines.count }
 
+    /// False where over half the lines share a moment, as an untimed upload stamped 0:00 throughout does
+    static func areTimes(_ starts: [Double]) -> Bool {
+        guard starts.count > 3 else { return true }
+        let sorted = starts.sorted()
+        return !zip(sorted, sorted.dropFirst(sorted.count / 2)).contains { $1 - $0 < 0.25 }
+    }
+
     /// The line playing at `time`, for synced lyrics.
     public func lineIndex(at time: Double) -> Int? {
         guard isSynced else { return nil }

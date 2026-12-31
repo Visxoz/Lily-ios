@@ -32,6 +32,7 @@ enum LRC {
         guard !timed.isEmpty, timed.count <= Lyrics.maxLines else { return nil }
         // Stable (SE-0372), so lines sharing a start keep the file's order.
         timed.sort { $0.start < $1.start }
+        guard Lyrics.areTimes(timed.map(\.start)) else { return Lyrics(lines: timed.map(\.line), source: source) }
         let shift = { (at: Double) in max(0, at - offset) }
         var lyrics = Lyrics(lines: timed.map { $0.line }, starts: timed.map { shift($0.start) }, source: source)
         guard timed.contains(where: { !$0.words.isEmpty }) else { return lyrics }
