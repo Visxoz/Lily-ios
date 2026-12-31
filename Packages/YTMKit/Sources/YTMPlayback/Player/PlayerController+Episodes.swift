@@ -213,8 +213,9 @@ extension PlayerController {
         saveEpisodesSoon()
     }
 
+    /// A Cast device plays at 1x
     func speed(for track: Track?) -> Double {
-        syncingJam && track?.isEpisode != true ? 1 : episodes.speed(of: track) ?? settings.value.speed
+        castLink != nil || syncingJam && track?.isEpisode != true ? 1 : episodes.speed(of: track) ?? settings.value.speed
     }
 
     func applySpeed() {
@@ -234,7 +235,7 @@ extension PlayerController {
         episodeTicks = 0
         // Stopped, it was kept then
         guard let current, EpisodeMemory.keeps(current, length: playback.duration),
-              playback.started || playback.resume?.id == current.id else { return }
+              playback.started || castLink != nil || playback.resume?.id == current.id else { return }
         leave(current, at: sessionPosition, length: playback.duration)
     }
 

@@ -82,9 +82,7 @@ struct LyricFill<Content: View>: View {
         let remote = player.casting != nil
         let key = Key(
             running: !offPage && !isBackgrounded && player.isPlaying && (remote || !player.isBuffering),
-            // The receiver plays at 1x. Until it's joined the phone goes on at its own speed, and a rejoin only costs
-            // one small correction
-            speed: player.casting?.connected == true ? 1 : player.playbackSpeed, seek: player.lastSeek, presentations: player.presentations,
+            speed: player.playbackSpeed, seek: player.lastSeek, presentations: player.presentations,
             loop: player.loop, remote: remote, end: end + offset
         )
         ZStack {

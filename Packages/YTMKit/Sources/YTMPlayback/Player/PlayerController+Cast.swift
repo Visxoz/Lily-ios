@@ -66,6 +66,7 @@ extension PlayerController {
             stop()
         }
         castLink = link
+        applySpeed()
         // A receiver can't lap, so the loop goes with the phone's sound
         clearLoopState()
         castLink?.listening = Task { [weak self] in
@@ -206,6 +207,7 @@ extension PlayerController {
         guard let link = castLink else { return }
         forgetInterruptionResume()
         castLink = nil
+        applySpeed()
         link.listening?.cancel()
         link.loading?.cancel()
         link.syncing?.cancel()
@@ -279,6 +281,8 @@ extension PlayerController {
                 castLink?.seeked = nil
             }
         }
+        // Stopped from the TV, whose position is then just 0
+        if status.state == .idle, status.idleReason == .cancelled { position = link.now }
         castLink?.hold(at: position, status.state)
         if let playing { castLink?.confirmed = playing.entry }
         // The item changes as the receiver moves on by itself
