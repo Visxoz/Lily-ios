@@ -17,7 +17,7 @@ struct NowPlayingWidget: Widget {
 }
 
 nonisolated struct NowPlayingEntry: TimelineEntry {
-    let date = Date.now
+    var date = Date.now
     var song: NowPlayingSnapshot?
     var artwork: UIImage?
 }
@@ -31,7 +31,17 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
-        completion(Timeline(entries: [entry(context.family)], policy: .never))
+        let entry = entry(context.family)
+        var entries = [entry]
+        // Shown only if iOS ended the app mid-song, as the next song's reload replaces it
+        if entry.song?.isPlaying == true, let timing = entry.song?.timing, timing.paused == nil {
+            var stopped = entry
+            stopped.date = max(timing.end, .now) + 30
+            stopped.song?.isPlaying = false
+            stopped.song?.timing?.paused = timing.end
+            entries.append(stopped)
+        }
+        completion(Timeline(entries: entries, policy: .never))
     }
 
     private func entry(_ family: WidgetFamily) -> NowPlayingEntry {
