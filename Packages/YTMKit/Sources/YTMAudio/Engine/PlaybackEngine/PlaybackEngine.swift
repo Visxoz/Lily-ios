@@ -374,11 +374,11 @@ actor PlaybackEngine {
         }
     }
 
-    /// Between two speeds other than 1x the change is live; to or from 1x the output is reconnected, so the sound
-    /// carries on from where it was, as after a device change. Paused, `resume` does that.
-    func setSpeed(_ speed: Double) {
+    /// Between two speeds other than 1x keeping the pitch the change is live; otherwise the output is reconnected, so the
+    /// sound carries on from where it was, as after a device change. Paused, `resume` does that.
+    func setSpeed(_ speed: Double, keepingPitch: Bool = true) {
         clock.setSpeed(speed)
-        if graph.setSpeed(speed) { carryOnRewired() }
+        if graph.setSpeed(speed, keepingPitch: keepingPitch) { carryOnRewired() }
     }
 
     /// Live between presets, on or off rewires as a speed to or from 1x does
@@ -389,6 +389,10 @@ actor PlaybackEngine {
     private func carryOnRewired() {
         // The rewiring stopped the output, whose flushed schedule mustn't count as played.
         stopOutput()
+        if graph.needsReplacing {
+            replaceGraph()
+            observeOutputChanges()
+        }
         guard heard != nil, !paused else { return }
         seek(to: clock.position(), session: session)
     }

@@ -31,8 +31,26 @@ struct PlaybackSettings: View {
             LosslessSheet(turnOn: mode == .details ? nil : { settings.value.lossless = true })
                 .sheetTheme(app.theme)
         }
-        SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true, keywords: "tempo rate") {
+        SettingRow(
+            label: "Speed",
+            detail: settings.value.keepsPitch
+                ? "Faster or slower, keeping the pitch."
+                : "Slower and lower, or faster and higher, as a record played at another speed.",
+            stacked: true, keywords: "tempo rate"
+        ) {
             ChoicePills(choices: Self.speedChoices, selection: $settings.value.speed)
+        }
+        ToggleRow(
+            label: "Keep the pitch", detail: "Off, the pitch of songs moves with the speed. Podcasts always keep theirs.",
+            isOn: $settings.value.keepsPitch
+        )
+        SettingRow(label: "Slowed and sped up", detail: "Sets the speed, pitch and reverb in one go.", keywords: "nightcore pitch") {
+            ChoiceMenu(
+                label: "Slowed and sped up",
+                // A speed of the listener's own is no preset, yet isn't off
+                choices: [(nil, settings.value.keepsPitch || settings.value.speed == 1 ? "Off" : "Custom")] + Self.speedPresetChoices,
+                selection: $settings.value.speedPreset
+            )
         }
         SettingSection(title: "Transitions") {
             ToggleRow(
@@ -165,6 +183,7 @@ struct PlaybackSettings: View {
     }
 
     private static let speedChoices = SettingChoices(Settings.speeds.map { ($0, LocalizedStringResource("\($0.formatted() + "×")")) })
+    private static let speedPresetChoices: [(value: SpeedPreset?, title: LocalizedStringResource)] = SpeedPreset.allCases.map { ($0, "\($0.name)") }
     private static let crossfadeLengthChoices: [(value: Double, title: LocalizedStringResource)] = Settings.crossfadeLengths.map { ($0, "\($0.formatted()) s") }
     private static let crossfadeCurveChoices: [(value: CrossfadeCurve, title: LocalizedStringResource)] = CrossfadeCurve.allCases.map { ($0, "\($0.name)") }
     private static let radioLengthChoices: [(value: Int, title: LocalizedStringResource)] = Settings.radioLengths.map { ($0, minutes($0)) }

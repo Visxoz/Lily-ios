@@ -235,9 +235,7 @@ final class OfflinePlayback: Sendable {
 
     /// Where the last render began on the player's timeline, 0 before its first
     private static func renderedFrames(_ engine: isolated PlaybackEngine) -> Int64 {
-        guard let nodeTime = engine.graph.player.lastRenderTime, nodeTime.isSampleTimeValid || nodeTime.isHostTimeValid,
-              let time = engine.graph.player.playerTime(forNodeTime: nodeTime) else { return 0 }
-        return time.sampleTime
+        engine.graph.renderedSample()?.sample ?? 0
     }
 
     /// What `ready` goes by, for when it never comes true

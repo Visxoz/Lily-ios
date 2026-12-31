@@ -362,6 +362,21 @@ struct EpisodeMemoryTests {
         #expect(rig.audio.speed == 1.1)
     }
 
+    @Test func anEpisodeAlwaysKeepsItsPitch() async {
+        let rig = await started()
+        rig.settings.value.speedPreset = .slowed
+        rig.player.apply(rig.settings.value)
+        await rig.play(songs("a"))
+        #expect(!rig.audio.keepsPitch && rig.audio.speed == 0.8)
+        await rig.play([episode("e")])
+        #expect(rig.audio.keepsPitch && rig.audio.speed == 0.8)
+        await rig.play(songs("b"))
+        #expect(!rig.audio.keepsPitch)
+        rig.settings.value.keepsPitch = true
+        rig.player.apply(rig.settings.value)
+        #expect(rig.audio.keepsPitch, "heard at once")
+    }
+
     @Test func aShowCanFollowSettingsAgain() async {
         let rig = await started()
         rig.settings.value.speed = 1.1

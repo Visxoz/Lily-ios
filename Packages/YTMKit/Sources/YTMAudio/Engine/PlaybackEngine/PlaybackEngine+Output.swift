@@ -5,6 +5,10 @@ extension PlaybackEngine {
     /// mute, sound settings and speed carry over.
     func rebuildGraph() {
         clear()
+        replaceGraph()
+    }
+
+    func replaceGraph() {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         let old = graph

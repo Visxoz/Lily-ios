@@ -48,8 +48,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var resumeOnOpen = false
     /// Songs played lately kept on the phone, past which the least recently played go.
     public var audioCacheBytes: Int64 = 500_000_000
-    /// One of `speeds`, keeping the pitch
+    /// One of `speeds`
     public var speed = 1.0
+    /// Off, songs' pitch moves with the speed, as on a record
+    public var keepsPitch = true
     public var autoplay = true
     /// Play next and Add to queue skip or move songs already waiting, rather than adding them twice
     public var avoidQueueDuplicates = false
@@ -215,6 +217,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&resumeOnOpen, .resumeOnOpen)
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }
         file.read(&speed, .speed) { Self.speeds.contains($0) }
+        file.read(&keepsPitch, .keepsPitch)
         file.read(&autoplay, .autoplay)
         file.read(&avoidQueueDuplicates, .avoidQueueDuplicates)
         file.read(&tapKeepsQueue, .tapKeepsQueue)

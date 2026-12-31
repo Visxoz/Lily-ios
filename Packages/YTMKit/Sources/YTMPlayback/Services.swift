@@ -64,7 +64,9 @@ extension YTMusic: MusicService {
     var cacheLimitBytes: Int64 { get set }
     var isMuted: Bool { get set }
     var fade: Float { get set }
-    var speed: Double { get set }
+    var speed: Double { get }
+    var keepsPitch: Bool { get }
+    func setSpeed(_ speed: Double, keepingPitch: Bool)
     var reverb: AVAudioUnitReverbPreset? { get set }
     var reverbMix: Float { get set }
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool, echoing: Bool)

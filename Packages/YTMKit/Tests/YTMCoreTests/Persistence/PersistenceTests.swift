@@ -194,6 +194,32 @@ import Testing
         #expect(Settings().speed == 1)
         #expect(try settings(#"{"speed": 1.2}"#).speed == 1.2)
         #expect(try settings(#"{"speed": 1.7}"#).speed == 1, "not offered")
+        #expect(try settings(#"{"speed": 1.2}"#).keepsPitch, "kept in a file from before the choice")
+        #expect(try !settings(#"{"keepsPitch": false}"#).keepsPitch)
+    }
+
+    @Test func speedPresetsSetOnlyWhatTheyNeed() {
+        var settings = Settings()
+        #expect(settings.speedPreset == nil)
+        for preset in SpeedPreset.allCases {
+            settings.speedPreset = preset
+            #expect(settings.speedPreset == preset && !settings.keepsPitch)
+            #expect(Settings.speeds.contains(settings.speed), "else it would be dropped on the next launch")
+        }
+        settings.speedPreset = nil
+        #expect(settings == Settings())
+        settings.speedPreset = .slowedReverb
+        #expect(settings.reverb == .hall)
+        settings.speedPreset = .slowed
+        #expect(settings.speedPreset == .slowed && settings.reverb == .off, "its reverb goes with it")
+        settings.reverb = .cathedral
+        settings.speedPreset = .spedUp
+        settings.speedPreset = nil
+        #expect(settings.reverb == .cathedral, "the listener's own stays")
+        settings.speedPreset = .slowedReverb
+        settings.speed = 0.9
+        settings.speedPreset = .slowed
+        #expect(settings.speedPreset == .slowed && settings.reverb == .off, "never read back as the other after a speed of their own")
     }
 
     @Test func readsLossless() throws {

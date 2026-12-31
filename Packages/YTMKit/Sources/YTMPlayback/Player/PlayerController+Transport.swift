@@ -327,8 +327,8 @@ extension PlayerController {
         // A guest still waiting to be let in plays their own songs, so choosing one undoes their pause too
         if blending, playing, jam != nil, jamGuest == nil { noteJamPause(false, user: true) }
         keepEpisodePosition()
-        // Never between speeds, the outgoing item would take the incoming one's
-        let blends = blending && !syncingJam && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id && speed(for: track) == audio.speed
+        // At 1x alone, as the engine never blends off it and the outgoing item would take the incoming one's speed and pitch
+        let blends = blending && !syncingJam && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id && audio.speed == 1 && speed(for: track) == 1
         // Only a local choice outranks resuming when a call ends
         if playing, jamGuest == nil { forgetInterruptionResume() }
         let recorded = playback.playRecorded == playback.generation

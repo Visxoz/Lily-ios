@@ -219,9 +219,11 @@ extension PlayerController {
 
     func applySpeed() {
         updateShowSpeed()
+        // Speech is only ever sped up to listen faster
+        let keepsPitch = settings.value.keepsPitch || current?.isEpisode == true
         let wanted = speed(for: current)
-        guard audio.speed != wanted else { return }
-        audio.speed = wanted
+        guard audio.speed != wanted || audio.keepsPitch != keepsPitch else { return }
+        audio.setSpeed(wanted, keepingPitch: keepsPitch)
         playbackSpeed = wanted
         nowPlaying?.speed = wanted
         if playback.started { publishPlayback() }

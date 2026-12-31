@@ -47,6 +47,17 @@ struct FadeOnSkipTests {
         #expect(rig.audio.log.filter { $0 == "stop" }.count == stops + 1, "the song before stopped as ever")
     }
 
+    @Test func aSkipOff1xCuts() async {
+        let rig = await started()
+        rig.settings.value.fadeOnSkip = true
+        rig.settings.value.speedPreset = .slowed
+        rig.player.apply(rig.settings.value)
+        await rig.play(songs("a", "b"))
+        rig.player.next()
+        #expect(rig.playing?.id.hasPrefix("b#") == true)
+        #expect(rig.audio.blended.isEmpty)
+    }
+
     @Test func aFailureMovesOnWithoutABlend() async {
         let rig = await started()
         rig.settings.value.fadeOnSkip = true

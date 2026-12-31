@@ -157,6 +157,28 @@ public enum KeepAwake: String, Codable, Sendable {
     case never, player, lyrics, both
 }
 
+/// A speed Settings offers with the pitch moving along
+public enum SpeedPreset: CaseIterable, Sendable {
+    case slowed, slowedReverb, spedUp, nightcore
+
+    var speed: Double {
+        switch self {
+        case .slowed, .slowedReverb: 0.8
+        case .spedUp: 1.2
+        case .nightcore: 1.3
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .slowed: String(localized: "Slowed")
+        case .slowedReverb: String(localized: "Slowed + reverb")
+        case .spedUp: String(localized: "Sped up")
+        case .nightcore: String(localized: "Nightcore")
+        }
+    }
+}
+
 /// Smallest space first
 public enum Reverb: String, Codable, CaseIterable, Sendable {
     case off, room, hall, cathedral

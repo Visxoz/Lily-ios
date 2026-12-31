@@ -381,7 +381,13 @@ final class FakeMusic: MusicService {
     var cacheLimitBytes = Int64.max
     var isMuted = false
     var fade: Float = 1
-    var speed = 1.0
+    private(set) var speed = 1.0
+    private(set) var keepsPitch = true
+
+    func setSpeed(_ speed: Double, keepingPitch: Bool) {
+        (self.speed, keepsPitch) = (speed, keepingPitch)
+    }
+
     var reverb: AVAudioUnitReverbPreset?
     var reverbMix: Float = 0.5
     private(set) var played: [(item: AudioItem, from: Double, paused: Bool)] = []

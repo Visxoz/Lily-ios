@@ -96,13 +96,16 @@ import AVFoundation
         engine.send { $0.graph.setLevel(level) }
     }
 
-    /// Keeps the pitch, and positions, lengths and fades stay in song time
-    public var speed = 1.0 {
-        didSet {
-            guard speed != oldValue else { return }
-            let speed = speed
-            engine.send { $0.setSpeed(speed) }
-        }
+    /// Positions, lengths and fades stay in song time
+    public private(set) var speed = 1.0
+    /// Off, the pitch moves with the speed, as on a record
+    public private(set) var keepsPitch = true
+
+    /// Both at once, so the output restarts only once
+    public func setSpeed(_ speed: Double, keepingPitch: Bool) {
+        guard speed != self.speed || keepingPitch != keepsPitch else { return }
+        (self.speed, keepsPitch) = (speed, keepingPitch)
+        engine.send { $0.setSpeed(speed, keepingPitch: keepingPitch) }
     }
 
     /// Nil for none, seeks and skips cut its tail

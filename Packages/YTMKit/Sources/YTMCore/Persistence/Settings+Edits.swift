@@ -5,6 +5,22 @@ extension Settings {
         metered ? meteredQuality : quality
     }
 
+    /// The preset the speed, pitch and reverb make up, nil for none, setting nil goes back to 1x
+    public var speedPreset: SpeedPreset? {
+        get {
+            guard !keepsPitch else { return nil }
+            return SpeedPreset.allCases.first { $0.speed == speed && ($0 != .slowed || reverb != .hall) }
+        }
+        set {
+            let old = speedPreset
+            guard newValue != old else { return }
+            // Only the reverb a preset brought goes with it, though Slowed with a hall is the other preset
+            if old == .slowedReverb || newValue == .slowed && reverb == .hall { reverb = .off }
+            if newValue == .slowedReverb { reverb = .hall }
+            (speed, keepsPitch) = (newValue?.speed ?? 1, newValue == nil)
+        }
+    }
+
     /// Blocks `artist`, or unblocks it, answering whether it is now blocked.
     public mutating func toggleBlock(_ artist: ArtistRef) -> Bool {
         let blocking = !blockedArtists.contains(where: artist.matches)

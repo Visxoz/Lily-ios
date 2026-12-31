@@ -14,6 +14,9 @@ final class AudioGraph {
     private(set) var playerFormat: AVAudioFormat?
     private var silenced = false
     private(set) var speed = 1.0
+    private var keepsPitch = true
+    /// Set once the player's rate moves, as one that has played then keeps time at its old rate, and can fall silent
+    private(set) var needsReplacing = false
     private var reverbPreset: AVAudioUnitReverbPreset?
     private var equalising = false
     private var flattenedAt: ContinuousClock.Instant?
@@ -36,9 +39,9 @@ final class AudioGraph {
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         let format = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 48_000, channels: 2)
         // A standard format gives the engine no reason to refuse
-        // At 1x the time-pitch stays out, leaving the decoder's sound untouched
+        // Unless it stretches the time-pitch stays out, leaving the decoder's sound untouched
         var chain: [AVAudioNode] = [mixer]
-        if speed != 1 { chain.append(ensuredTimePitch()) }
+        if stretches { chain.append(ensuredTimePitch()) }
         // Ahead of the limiter, which catches the level it adds
         if reverbPreset != nil { chain.append(ensuredReverb()) }
         chain += [sound, engine.outputNode]
@@ -65,7 +68,10 @@ final class AudioGraph {
 
     /// The player must be stopped, so a change of rate leaves a short gap. False if the engine refused.
     func connectPlayer(_ format: AVAudioFormat) -> Bool {
-        guard connect(player, to: mixer, format: format) else { return false }
+        // The player never converts, so naming another rate plays the frames at it through the mixer's own converter
+        let played = playerSpeed == 1
+            ? format : AVAudioFormat(standardFormatWithSampleRate: format.sampleRate * playerSpeed, channels: format.channelCount)
+        guard let played, connect(player, to: mixer, format: played) else { return false }
         playerFormat = format
         return true
     }
@@ -130,15 +136,18 @@ final class AudioGraph {
         unit?.change { ($0.crossfeed, $0.widen, $0.mono, $0.balance) = (crossfeed, widen, mono, balance) }
     }
 
-    /// True if the time-pitch joined or left the path, which stops the engine
-    func setSpeed(_ speed: Double) -> Bool {
-        guard speed != self.speed else { return false }
-        let rewired = (speed == 1) != (self.speed == 1)
-        self.speed = speed
-        if speed != 1 {
-            ensuredTimePitch().rate = Float(speed)
-        }
-        guard rewired else { return false }
+    /// Whether the time-pitch is in the path
+    private var stretches: Bool { keepsPitch && speed != 1 }
+    /// How fast the player itself runs, the pitch moving with it as on a record
+    private var playerSpeed: Double { keepsPitch ? 1 : speed }
+
+    /// True if the time-pitch joined or left the path or the player's rate moved, which stops the engine
+    func setSpeed(_ speed: Double, keepingPitch: Bool = true) -> Bool {
+        let (stretched, played) = (stretches, playerSpeed)
+        (self.speed, keepsPitch) = (speed, keepingPitch)
+        if stretches { ensuredTimePitch().rate = Float(speed) }
+        if playerSpeed != played, playerFormat != nil { needsReplacing = true }
+        guard stretches != stretched || playerSpeed != played else { return false }
         rewire()
         return true
     }
@@ -186,7 +195,7 @@ final class AudioGraph {
 
     private func rewire() {
         engine.stop()
-        if speed == 1, let timePitch = timePitchNode {
+        if !stretches, let timePitch = timePitchNode {
             engine.detach(timePitch)
             timePitchNode = nil
         }
@@ -199,9 +208,9 @@ final class AudioGraph {
 
     /// With the player stopped, held sound and the reverb's tail ring on unless `dropping`
     func resetSound(dropping: Bool) {
-        guard dropping || (speed == 1 && reverbPreset == nil) else { return }
+        guard dropping || (!stretches && reverbPreset == nil) else { return }
         unit?.change { $0.resets &+= 1 }
-        if speed != 1 { timePitchNode?.reset() }
+        if stretches { timePitchNode?.reset() }
         // Leaves about a tenth of the tail, which the new sound covers
         if reverbPreset != nil { reverbNode?.reset() }
     }
@@ -211,7 +220,7 @@ final class AudioGraph {
 
     /// Song seconds of the player's sound not yet heard
     var held: Double {
-        speed == 1 ? 0 : Self.heldSeconds
+        stretches ? Self.heldSeconds : 0
     }
 
     func adoptSettings(of old: AudioGraph) {
@@ -219,14 +228,16 @@ final class AudioGraph {
         if let wanted = old.unit?.wanted { unit?.change { $0 = wanted } }
         equalising = old.equalising
         flattenedAt = old.flattenedAt
-        _ = setSpeed(old.speed)
+        _ = setSpeed(old.speed, keepingPitch: old.keepsPitch)
         reverbMix = old.reverbMix
         _ = setReverb(old.reverbPreset)
     }
 
     /// The host time is nil when the device gives none.
     func renderedSample() -> (sample: Int64, hostTime: UInt64?)? {
-        guard let nodeTime = player.lastRenderTime, let time = player.playerTime(forNodeTime: nodeTime) else { return nil }
+        // Neither is valid before a new engine's first render, and asking then raises
+        guard let nodeTime = player.lastRenderTime, nodeTime.isSampleTimeValid || nodeTime.isHostTimeValid,
+              let time = player.playerTime(forNodeTime: nodeTime) else { return nil }
         return (time.sampleTime, nodeTime.isHostTimeValid ? nodeTime.hostTime : nil)
     }
 
