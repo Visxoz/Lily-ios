@@ -124,7 +124,7 @@ extension PlayerController {
     func move(to seconds: Double, blending: Bool = false) {
         guard let current else { return }
         let target = seekTarget(seconds)
-        if playback.itemID == nil || !playback.started || playback.reopening(current.id) { playback.resume = (current.id, target) }
+        if playback.itemID == nil || playback.resume?.id == current.id || playback.reopening(current.id) { playback.resume = (current.id, target) }
         recorder.seeked()
         if !playback.started { playback.heldPosition = target }
         if playback.itemID != nil { audio.seek(to: target, blending: blending && settings.value.fadeOnSkip) }

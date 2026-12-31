@@ -188,7 +188,7 @@ extension PlayerController {
     var sessionPosition: Double {
         if let castLink { castLink.now }
         else if let resume = playback.resume, resume.id == current?.id { resume.position }
-        else if playback.started { audio.currentTime } else { 0.0 }
+        else if playback.started || playback.itemID != nil { currentTime } else { 0.0 }
     }
 
     private func sessionSignature(
