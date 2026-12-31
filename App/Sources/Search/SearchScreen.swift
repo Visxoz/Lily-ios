@@ -142,12 +142,14 @@ struct SearchScreen: View {
             if !onPhone.isEmpty { onPhone = [] }
             return
         }
+        // Not kept until the downloads are read, which typing soon after a launch can beat
+        let downloaded = phoneSongs == nil ? app.player.downloads.downloadedTracks : nil
         let songs = phoneSongs ?? [
-            app.player.downloads.downloadedTracks ?? [],
+            downloaded ?? [],
             app.player.files.songs,
             app.locals.library.playlists.flatMap(\.tracks),
         ]
-        phoneSongs = songs
+        if downloaded != nil { phoneSongs = songs }
         let sections = songs.map { YTMCore.Section.tracks(TrackSection(title: "", tracks: $0, mode: .radio)) }
         guard let matches = await phoneSearch.matches(typed, in: sections), !Task.isCancelled else { return }
         var found: [Track] = [], seen = Set<String>()
@@ -282,14 +284,15 @@ private struct SearchSuggestions: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(suggestions, id: \.self) { suggestion in
-                    SearchChoice(icon: .search, text: suggestion, pick: pick)
-                        .padding(.horizontal, Metrics.pagePadding + Metrics.rowPadding)
-                }
+                // First, clear of the keyboard and still as the suggestions arrive
                 if !onPhone.isEmpty {
                     let songs = TrackSection(title: String(localized: "On this phone"), tracks: onPhone, mode: .radio)
                     SectionRows(section: .tracks(songs), width: 0)
                         .environment(\.fromSearch, true)
+                }
+                ForEach(suggestions, id: \.self) { suggestion in
+                    SearchChoice(icon: .search, text: suggestion, pick: pick)
+                        .padding(.horizontal, Metrics.pagePadding + Metrics.rowPadding)
                 }
             }
             .padding(.bottom, Metrics.pageBottom)
