@@ -6,6 +6,8 @@ import YTMCore
 
 protocol MusicService: Sendable {
     var isSignedIn: Bool { get async }
+    /// The login and channel in use, nil signed out
+    var accountID: String? { get async }
     func stream(videoId: String, quality: AudioQuality, itag: Int?) async throws -> ResolvedStream
     func cutOffStreams(of client: String) async
     func sabrFetch(for stream: ResolvedStream) -> AudioItem.Fetch?
@@ -44,6 +46,13 @@ protocol MusicService: Sendable {
 extension YTMusic: MusicService {
     var isSignedIn: Bool {
         get async { await auth.isSignedIn }
+    }
+
+    var accountID: String? {
+        get async {
+            let identity = await auth.identity
+            return identity.id.map { "\($0.uuidString) \(identity.page ?? "")" }
+        }
     }
 }
 

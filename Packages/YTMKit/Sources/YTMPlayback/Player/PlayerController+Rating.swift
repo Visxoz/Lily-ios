@@ -67,27 +67,37 @@ extension PlayerController {
         ratingLoad?.cancel()
     }
 
-    /// Sends `rating` in tap order, so the last one tapped is the one YouTube keeps, answering its refusal. A finished
-    /// task frees the one it waited on.
+    /// Sends `rating` in tap order, so the last one tapped is the one YouTube keeps, answering its refusal. One made
+    /// offline is kept for later. A finished task frees the one it waited on.
     public func sendRating(_ rating: Rating, of track: Track, before: Rating, playing: Bool) -> Task<(any Error)?, Never> {
-        let music = music
+        let (music, account) = (music, account)
         let previous = lastRating
         let sent = Task { [weak self] () -> (any Error)? in
             _ = await previous?.value
             do {
                 try await music.rate(videoId: track.id, rating)
+            } catch let error as YTMError where error.kind == .network {
+                guard let self, let account else { return error }
+                keep(KeptRating(account: account, track: track, rating: rating))
+                return nil
             } catch {
                 return error
             }
             guard let self else { return nil }
-            libraryRevision += 1
-            downloads.rated(track, rating)
+            if let account { dropKeptRating(of: track.id, account: account) }
             // A song not playing may have been liked unseen, so any other rating unloves it, harmless if it wasn't
-            if rating == .like || before == .like || !playing { recorder.love(track, rating == .like) }
+            rated(track, rating, loves: rating == .like || before == .like || !playing)
             return nil
         }
         lastRating = sent
         return sent
+    }
+
+    /// YouTube has `rating`, `loves` false to leave the scrobblers out
+    func rated(_ track: Track, _ rating: Rating, loves: Bool = true) {
+        libraryRevision += 1
+        downloads.rated(track, rating)
+        if loves { recorder.love(track, rating == .like) }
     }
 
     /// Once every rating sent so far is answered, as one still on its way would land on the next account
@@ -107,12 +117,14 @@ extension PlayerController {
         let generation = ratingGeneration
         let music = music
         ratingLoad = Task { [weak self] in
+            // Asked before one on its way lands, YouTube would answer without it
+            await self?.ratingsSettled()
             let result = await Result { try await music.rating(videoId: id) }
             guard let self, ratingGeneration == generation else { return }
             switch result {
             case .success(let asked):
                 // YouTube still has the like a held unlike took
-                let found = heldUnlikes[id] == nil ? asked : Rating.none
+                let found = heldUnlikes[id] == nil ? keptRating(of: id) ?? asked : Rating.none
                 if rating != found { rating = found }
                 // Kept only when its list was wrong, so the map stays small
                 if found != listed || settings.ratings[id] != nil { settings.setRating(found, for: id) }

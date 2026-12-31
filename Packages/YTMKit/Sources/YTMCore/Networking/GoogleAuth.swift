@@ -103,12 +103,12 @@ public actor GoogleAuth {
     var sessionCookie: String? { saved.current?.cookie }
 
     /// The login and its channel, safe to use as a key without keeping a copy of the cookie
-    struct Identity: Hashable, Sendable {
-        let id: UUID?
-        let page: String?
+    package struct Identity: Hashable, Sendable {
+        package let id: UUID?
+        package let page: String?
     }
 
-    var identity: Identity {
+    package var identity: Identity {
         let current = saved.current
         return Identity(id: current?.id, page: current?.page)
     }

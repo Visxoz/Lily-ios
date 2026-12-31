@@ -250,6 +250,11 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var ratingGeneration: UInt64 = 0
     /// The latest rating sent, which the next waits on
     @ObservationIgnored var lastRating: Task<(any Error)?, Never>?
+    /// Oldest first, every account's
+    @ObservationIgnored var keptRatings: [KeptRating] = []
+    @ObservationIgnored let keptRatingsLoader = LockedFileLoader()
+    /// Whose ratings are shown and sent, nil signed out
+    @ObservationIgnored var account: String?
     /// Unlikes waiting out the app's Undo, by video ID, so rating the song again settles them
     @ObservationIgnored public var heldUnlikes: [String: UUID] = [:]
     /// The song last chosen by hand, which a dislike found later never skips
@@ -438,6 +443,7 @@ public struct MotionClip: Sendable {
         async let songVersionsRead: Void = loadSongVersions()
         async let recheckAt = StreamChooser.readRecheck(from: chooser.recheckFile)
         async let historyRead: Void = history.load()
+        async let keptRatingsRead: Void = loadKeptRatings()
         // Megabytes nothing at launch waits on
         Task { await replay.load() }
         await settings.load()
@@ -446,6 +452,9 @@ public struct MotionClip: Sendable {
         await downloads.load()
         await historyRead
         signedIn = await music.isSignedIn
+        account = await music.accountID
+        await keptRatingsRead
+        showKeptRatings()
         chooser.seed(known: settings.value.premiumAccount, none: settings.value.noPremium, recheckAt: await recheckAt)
         premiumStatus = chooser.status
         apply(settings.value)

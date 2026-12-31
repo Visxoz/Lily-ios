@@ -29,6 +29,7 @@ func partlyLoaded(
 final class FakeMusic: MusicService {
     struct State {
         var signedIn = false
+        var account = "a"
         var radios: [String: [Track]] = [:]
         var jamTracks: [String: Track] = [:]
         /// A song's radio for its first ask alone, as YouTube's changes between asks
@@ -116,6 +117,10 @@ final class FakeMusic: MusicService {
 
     var isSignedIn: Bool {
         get async { state.withLock(\.signedIn) }
+    }
+
+    var accountID: String? {
+        get async { state.withLock { $0.signedIn ? $0.account : nil } }
     }
 
     static func stream(_ videoId: String, premium: Bool = false) -> ResolvedStream {
@@ -342,6 +347,7 @@ final class FakeMusic: MusicService {
     }
 
     func rate(videoId: String, _ rating: Rating) async throws {
+        if state.withLock(\.unreachable) { throw YTMError(.network, "You're offline.") }
         log("rate \(videoId) \(rating.rawValue)")
     }
 

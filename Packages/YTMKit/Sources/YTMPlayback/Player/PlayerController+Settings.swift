@@ -63,6 +63,8 @@ extension PlayerController {
         settings.value.premiumAccount = false
         settings.value.noPremium = false
         signedIn = await music.isSignedIn
+        account = await music.accountID
+        showKeptRatings()
         // Once the account is known, so an earlier resolve's refusal isn't kept
         chooser.reset()
         discardStreams()
@@ -122,6 +124,7 @@ extension PlayerController {
                 // A load that failed offline is asked again, leaving deferred starts to first sound
                 if showsLyrics, deferredStart?.wantsLyrics != true { loadLyrics() }
                 runDeferredMarkers()
+                sendKeptRatings()
                 runDeferredRating()
                 let lifted = barred && mayPrefetchNext && playback.started
                 barred = !mayFetchAhead

@@ -31,6 +31,33 @@ extension PlayerControllerTests {
         #expect(rig.music.calls.filter { $0.hasPrefix("rate ") } == ["rate a LIKE", "rate a INDIFFERENT", "rate a DISLIKE"], "in tap order")
     }
 
+    @Test func ratingsMadeOfflineAreSentOnceOnlineForTheirAccountAlone() async {
+        let offline = await signedIn { $0.unreachable = true }
+        offline.player.rate(.like, track: song("a"))
+        offline.player.rate(.like, track: song("b"))
+        offline.player.rate(.like, track: song("b"))
+        await offline.player.ratingsSettled()
+        #expect(offline.settings.rating(of: song("a")) == .like, "kept, not put back")
+
+        let other = Rig(store: offline.store)
+        other.music.set { $0.signedIn = true; $0.account = "b" }
+        await other.player.start()
+        other.player.sendKeptRatings()
+        await other.player.ratingsSettled()
+        #expect(!other.music.calls.contains { $0.hasPrefix("rate ") })
+        #expect(other.settings.rating(of: song("a")) == Rating.none)
+
+        let back = Rig(store: offline.store)
+        back.music.set { $0.signedIn = true; $0.unreachable = true }
+        await back.player.start()
+        #expect(back.settings.rating(of: song("a")) == .like, "still shown after a relaunch")
+        back.music.set { $0.unreachable = false }
+        back.player.sendKeptRatings()
+        await back.player.ratingsSettled()
+        #expect(back.music.calls.filter { $0.hasPrefix("rate ") } == ["rate a LIKE", "rate b INDIFFERENT"])
+        #expect(back.player.keptRatings.isEmpty)
+    }
+
     @Test func likingASongNotPlayingThatItsRowShowsLikedTakesItBack() async {
         let rig = await signedIn()
         rig.player.play(songs("a"))

@@ -40,6 +40,8 @@ public enum StoreFile: String, Sendable {
     case recentAutomix = "automix-recent"
     /// Playlists and saved albums kept on the phone for when signed out
     case locals
+    /// Ratings made offline that YouTube has yet to take, tied to the phone's own logins
+    case ratings
     /// WEB_REMIX's client version the daily check last found
     case clientVersion = "client-version"
 
@@ -47,7 +49,7 @@ public enum StoreFile: String, Sendable {
     /// the player's script and the session, so a backup holds neither code the app runs nor stream URLs
     var leftOutOfBackups: Bool {
         switch self {
-        case .files, .automix, .recentAutomix, .player, .playerUnreadable, .libraryArtists, .clientVersion, .session, .sessionState: true
+        case .files, .automix, .recentAutomix, .player, .playerUnreadable, .libraryArtists, .clientVersion, .session, .sessionState, .ratings: true
         default: false
         }
     }
