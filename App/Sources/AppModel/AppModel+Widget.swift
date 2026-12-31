@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import WidgetKit
 import YTMCore
+import YTMPlayback
 
 extension AppModel {
     /// Keeps the widget on the playing song, its play state and place, for the app's life
@@ -13,7 +14,7 @@ extension AppModel {
             // Presentations so a song shown again, as on repeat, starts its bar again
             return (
                 player.current, player.presentations, player.isPlaying, player.isBuffering, player.duration, player.lastSeek,
-                player.playbackSpeed, player.isPlayingStorySoundtrack
+                player.playbackSpeed, player.isPlayingStorySoundtrack, player.playsPastEnd
             )
         }
         var lastPlaying = player.isPlaying
@@ -67,7 +68,8 @@ extension AppModel {
                 timing: .init(
                     elapsed: elapsed, length: length, total: Formatting.duration(Int(length)), speed: player.playbackSpeed,
                     running: playing && !player.isBuffering
-                )
+                ),
+                playsOn: player.playsPastEnd
             )
         }
         // The first always, so a song the last run left is cleared, and again once sound starts so deferred art can fetch
@@ -79,6 +81,11 @@ extension AppModel {
             await WidgetFeed.shared.show(song, artwork: url, fetchArtwork: fetchArtwork, generation: generation)
         }
     }
+}
+
+private extension PlayerController {
+    /// Laps change nothing the widget follows, and the Cast device plays on while iOS suspends Lily
+    var playsPastEnd: Bool { loop != nil || casting != nil }
 }
 
 /// Writes the widget's files off the main actor, dropping a write a newer one has overtaken

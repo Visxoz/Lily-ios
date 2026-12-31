@@ -34,7 +34,7 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
         let entry = entry(context.family)
         var entries = [entry]
         // Shown only if iOS ended the app mid-song, as the next song's reload replaces it
-        if entry.song?.isPlaying == true, let timing = entry.song?.timing, timing.paused == nil {
+        if entry.song?.isPlaying == true, entry.song?.playsOn != true, let timing = entry.song?.timing, timing.paused == nil {
             var stopped = entry
             stopped.date = max(timing.end, .now) + 30
             stopped.song?.isPlaying = false

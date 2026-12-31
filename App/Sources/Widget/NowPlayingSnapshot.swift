@@ -12,6 +12,8 @@ nonisolated struct NowPlayingSnapshot: Codable, Equatable, Sendable {
     /// The artwork file's name in the same folder, set only once it is there
     var artwork: String?
     var timing: Timing?
+    /// Plays on past the song's end with nothing to reload the widget, as in a loop or while casting
+    var playsOn: Bool?
 
     /// The song's place as a span of time, so the widget runs its bar without waking
     nonisolated struct Timing: Codable, Equatable, Sendable {
