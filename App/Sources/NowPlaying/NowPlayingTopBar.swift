@@ -52,7 +52,9 @@ struct NowPlayingTopBar: View {
             SongInfoItems(track: track)
             // Outside the actions, so a Block button on the player row leaves it here
             BlockSongItem(track: track)
-            if track.isEpisode, track.showId != nil {
+            if !track.isEpisode {
+                SongSpeedMenu()
+            } else if track.showId != nil {
                 EpisodeSpeedPicker()
             }
         } label: {
@@ -98,6 +100,32 @@ private struct StopCastItem: View {
             Button("Stop casting to \(casting.device.name)", role: .destructive) { app.player.stopCasting() }
         }
     }
+}
+
+/// Settings' own speed, kept for every song, none in a Jam as its songs all play at 1x
+private struct SongSpeedMenu: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var settings = app.settings
+        if app.player.jam == nil {
+            Menu {
+                Picker("Speed", selection: $settings.value.speed) {
+                    ForEach(Settings.speeds, id: \.self) { Text(verbatim: title($0)).tag($0) }
+                }
+                Picker("Slowed and sped up", selection: $settings.value.speedPreset) {
+                    Text(settings.value.keepsPitch || settings.value.speed == 1 ? "Off" : "Custom").tag(SpeedPreset?.none)
+                    ForEach(SpeedPreset.allCases, id: \.self) { Text($0.name).tag(SpeedPreset?.some($0)) }
+                }
+            } label: {
+                Text("Speed")
+                Text(settings.value.speedPreset?.name ?? title(settings.value.speed))
+            }
+            .pickerStyle(.inline)
+        }
+    }
+
+    private func title(_ speed: Double) -> String { speed.formatted() + "×" }
 }
 
 private struct EpisodeSpeedPicker: View {
