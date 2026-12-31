@@ -253,7 +253,7 @@ public struct MotionClip: Sendable {
     /// Oldest first, every account's
     @ObservationIgnored var keptRatings: [KeptRating] = []
     @ObservationIgnored let keptRatingsLoader = LockedFileLoader()
-    /// Whose ratings are shown and sent, nil signed out
+    /// Whose ratings are kept, shown and sent, nil signed out or until known
     @ObservationIgnored var account: String?
     /// Unlikes waiting out the app's Undo, by video ID, so rating the song again settles them
     @ObservationIgnored public var heldUnlikes: [String: UUID] = [:]
@@ -452,9 +452,8 @@ public struct MotionClip: Sendable {
         await downloads.load()
         await historyRead
         signedIn = await music.isSignedIn
-        account = await music.accountID
         await keptRatingsRead
-        showKeptRatings()
+        await followRatingAccount()
         chooser.seed(known: settings.value.premiumAccount, none: settings.value.noPremium, recheckAt: await recheckAt)
         premiumStatus = chooser.status
         apply(settings.value)

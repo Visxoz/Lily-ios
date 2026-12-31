@@ -63,8 +63,7 @@ extension PlayerController {
         settings.value.premiumAccount = false
         settings.value.noPremium = false
         signedIn = await music.isSignedIn
-        account = await music.accountID
-        showKeptRatings()
+        await followRatingAccount()
         // Once the account is known, so an earlier resolve's refusal isn't kept
         chooser.reset()
         discardStreams()

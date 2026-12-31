@@ -67,6 +67,7 @@ extension AppModel {
             if age >= 0, age < Self.accountRefreshEvery {
                 if account == nil { account = saved }
                 await api.auth.remember(saved, for: session)
+                await player.followRatingAccount()
                 return
             }
         }
@@ -92,6 +93,7 @@ extension AppModel {
             UserDefaults.standard.set(Date.now, forKey: Self.accountCheckedAtKey)
         }
         if account != found { account = found }
+        await player.followRatingAccount()
     }
 
     /// Once YouTube answers a signed-in request as signed out: checks the cookie, as a session can end at any time.

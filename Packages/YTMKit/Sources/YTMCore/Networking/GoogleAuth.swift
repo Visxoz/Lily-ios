@@ -103,14 +103,20 @@ public actor GoogleAuth {
     var sessionCookie: String? { saved.current?.cookie }
 
     /// The login and its channel, safe to use as a key without keeping a copy of the cookie
-    package struct Identity: Hashable, Sendable {
-        package let id: UUID?
-        package let page: String?
+    struct Identity: Hashable, Sendable {
+        let id: UUID?
+        let page: String?
     }
 
-    package var identity: Identity {
+    var identity: Identity {
         let current = saved.current
         return Identity(id: current?.id, page: current?.page)
+    }
+
+    /// The channel in use, the same after signing in to it again, nil signed out or until its name is known
+    package var channelID: String? {
+        guard let current = saved.current else { return nil }
+        return current.page ?? current.account.map { $0.handle ?? current.id.uuidString }
     }
 
     public var activeID: UUID? { saved.active }

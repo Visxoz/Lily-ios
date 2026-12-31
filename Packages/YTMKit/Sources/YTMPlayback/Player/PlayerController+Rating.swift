@@ -87,6 +87,7 @@ extension PlayerController {
             if let account { dropKeptRating(of: track.id, account: account) }
             // A song not playing may have been liked unseen, so any other rating unloves it, harmless if it wasn't
             rated(track, rating, loves: rating == .like || before == .like || !playing)
+            sendKeptRatings()
             return nil
         }
         lastRating = sent
@@ -123,6 +124,8 @@ extension PlayerController {
             guard let self, ratingGeneration == generation else { return }
             switch result {
             case .success(let asked):
+                // A timeout on a network that never dropped leaves no change to wait for
+                sendKeptRatings()
                 // YouTube still has the like a held unlike took
                 let found = heldUnlikes[id] == nil ? keptRating(of: id) ?? asked : Rating.none
                 if rating != found { rating = found }

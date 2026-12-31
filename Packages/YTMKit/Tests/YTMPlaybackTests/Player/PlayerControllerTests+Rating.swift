@@ -42,7 +42,6 @@ extension PlayerControllerTests {
         let other = Rig(store: offline.store)
         other.music.set { $0.signedIn = true; $0.account = "b" }
         await other.player.start()
-        other.player.sendKeptRatings()
         await other.player.ratingsSettled()
         #expect(!other.music.calls.contains { $0.hasPrefix("rate ") })
         #expect(other.settings.rating(of: song("a")) == Rating.none)
@@ -51,10 +50,17 @@ extension PlayerControllerTests {
         back.music.set { $0.signedIn = true; $0.unreachable = true }
         await back.player.start()
         #expect(back.settings.rating(of: song("a")) == .like, "still shown after a relaunch")
-        back.music.set { $0.unreachable = false }
-        back.player.sendKeptRatings()
+        back.player.rate(.dislike, track: song("b"))
+        await back.settle()
         await back.player.ratingsSettled()
-        #expect(back.music.calls.filter { $0.hasPrefix("rate ") } == ["rate a LIKE", "rate b INDIFFERENT"])
+        back.music.set { $0.unreachable = false }
+        back.player.rate(.like, track: song("c"))
+        await back.player.ratingsSettled()
+        await back.player.ratingsSettled()
+        #expect(
+            back.music.calls.filter { $0.hasPrefix("rate ") } == ["rate c LIKE", "rate a LIKE", "rate b DISLIKE"],
+            "the next one that gets through sends those kept, each song's newest alone"
+        )
         #expect(back.player.keptRatings.isEmpty)
     }
 

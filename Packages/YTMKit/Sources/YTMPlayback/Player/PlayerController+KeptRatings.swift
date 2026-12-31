@@ -42,9 +42,14 @@ extension PlayerController {
         keptRatings.first { $0.track.id == id && $0.account == account }?.rating
     }
 
-    /// After a launch or a switch, which forget the session's ratings
-    func showKeptRatings() {
-        for kept in keptRatings where kept.account == account { settings.setRating(kept.rating, for: kept.track.id) }
+    /// After a launch, a switch, or once the login's name is known
+    public func followRatingAccount() async {
+        account = await music.accountID
+        // One rated since is newer
+        for kept in keptRatings where kept.account == account && settings.ratings[kept.track.id] == nil {
+            settings.setRating(kept.rating, for: kept.track.id)
+        }
+        sendKeptRatings()
     }
 
     /// Sent once online, in tap order and ahead of any rating made meanwhile, stopping where the connection does
@@ -60,9 +65,9 @@ extension PlayerController {
                 do {
                     try await music.rate(videoId: kept.track.id, kept.rating)
                     self?.rated(kept.track, kept.rating)
-                } catch let error as YTMError where error.mayPass {
-                    return nil
                 } catch {
+                    guard let error = error as? YTMError, !error.mayPass else { return nil }
+                    self?.putBackRating(.none, over: kept.rating, of: kept.track.id)
                     self?.say(String(localized: "Couldn't rate the song: \(sentence(for: error))"))
                 }
                 self?.dropKeptRating(of: kept.track.id, account: account)

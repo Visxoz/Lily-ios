@@ -192,6 +192,7 @@ import Testing
         #expect(await auth.sessionCookie == "SAPISID=one")
         #expect(await auth.identity.page == nil, "each login keeps its own channel")
         await auth.remember(Account(name: "One", handle: "@one"), for: first)
+        #expect(await auth.channelID == "@one")
         #expect(await auth.accounts.first { $0.id == first }?.account?.name == "One", "remembered for the active login")
         await auth.signOut()
         #expect(await auth.sessionCookie == "SAPISID=two", "the other takes over")
