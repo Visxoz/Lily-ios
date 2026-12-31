@@ -37,6 +37,26 @@ struct PodcastLink: View {
     }
 }
 
+/// A button for a song's one artist, a menu to pick from where several share it
+struct ArtistMenu<Label: View>: View {
+    let artists: [ArtistRef]
+    let pick: (ArtistRef) -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if artists.count > 1 {
+            Menu(content: {
+                ForEach(artists, id: \.self) { artist in
+                    Button(artist.name) { pick(artist) }
+                }
+            }, label: label)
+        } else {
+            Button { artists.first.map(pick) } label: { label() }
+                .disabled(artists.isEmpty)
+        }
+    }
+}
+
 /// The pages a song came from, shared by rows, song cards and the queue
 struct SourceLinks: View {
     let track: Track
@@ -47,8 +67,7 @@ struct SourceLinks: View {
         if track.isEpisode {
             PodcastLink(episode: track)
         } else {
-            Button("Go to artist") { app.openArtist(of: track) }
-                .disabled(track.firstArtistId == nil)
+            ArtistMenu(artists: track.linkedArtists, pick: app.open) { Text("Go to artist") }
             Button("Go to album") { app.openAlbum(of: track) }
                 .disabled(!track.mayHaveAlbum)
         }
@@ -62,7 +81,7 @@ struct TrackLinks: View {
         SourceLinks(track: track)
         SongInfoItems(track: track)
         LinkItems(link: track.link, title: track.title)
-        if let artist = track.artists.first { BlockItem(artist: artist) }
+        BlockItem(artists: track.artists)
         SpareItem(track: track)
         BlockSongItem(track: track)
     }
@@ -153,7 +172,7 @@ struct CardMenu: View {
             SongInfoItems(track: track)
         }
         if let link = card.link { LinkItems(link: link, title: card.title) }
-        if let artist = card.artist ?? card.track?.artists.first { BlockItem(artist: artist) }
+        BlockItem(artists: card.artist.map { [$0] } ?? card.track?.artists ?? [])
         if let track = card.track { BlockSongItem(track: track) }
     }
 }
@@ -173,11 +192,19 @@ struct LinkItems: View {
 
 /// Needs no sign-in, as blocks are kept on the phone.
 struct BlockItem: View {
-    let artist: ArtistRef
+    let artists: [ArtistRef]
 
     @Environment(AppModel.self) private var app
 
     var body: some View {
+        if artists.count > 1 {
+            Menu("Block artist") { ForEach(artists, id: \.self, content: button) }
+        } else if let artist = artists.first {
+            button(artist)
+        }
+    }
+
+    private func button(_ artist: ArtistRef) -> some View {
         Button(app.blockTitle(artist)) { app.toggleBlock(artist) }
     }
 }

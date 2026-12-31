@@ -78,13 +78,13 @@ struct NowPlayingTopBar: View {
             if track.isEpisode {
                 PodcastLink(episode: track)
             } else {
-                Button(action.name) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
+                ArtistMenu(artists: track.linkedArtists, pick: app.open) { Text(action.name) }
             }
         case .goToAlbum:
             if !track.isEpisode { Button(action.name) { app.openAlbum(of: track) }.disabled(!track.mayHaveAlbum) }
         case .copyLink: Button(action.name) { app.copyLink(track.link) }
         case .share: Button(action.name) { app.share(track.link, title: track.title) }
-        case .block: if let artist = track.artists.first { BlockItem(artist: artist) }
+        case .block: BlockItem(artists: track.artists)
         }
     }
 }

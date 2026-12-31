@@ -232,7 +232,7 @@ struct PageHeaderView: View {
                     if let card = topResult ?? model.flatMap({ Card(pinning: $0.route, header) }) {
                         PinItem(card: card)
                         FolderItem(card: card)
-                        if let artist = card.artist { BlockItem(artist: artist) }
+                        if let artist = card.artist { BlockItem(artists: [artist]) }
                     }
                     LinkItems(link: link, title: header.title)
                     if case .playlist(let id)? = model?.route {

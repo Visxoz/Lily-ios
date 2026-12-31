@@ -141,8 +141,8 @@ extension AppModel {
         if sheet == .nowPlaying || sheet == .recogniseSong { nowPlayingSheet = wanted } else { sheet = wanted }
     }
 
-    func openArtist(of track: Track) {
-        if let id = track.firstArtistId { open(.artist(id)) }
+    func open(_ artist: ArtistRef) {
+        if let id = artist.id { open(.artist(id)) }
     }
 
     /// Cards and some rows don't name the album, so it's looked up on the tap

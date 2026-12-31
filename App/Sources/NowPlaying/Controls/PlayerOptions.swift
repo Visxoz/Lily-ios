@@ -61,7 +61,10 @@ struct PlayerOptions: View {
         case .saveToPlaylist: plain(.saveToPlaylist, action) { app.addToPlaylist(track) }
         case .pin: PinActionButton(track: track)
         case .bestPart: BestPartButton()
-        case .goToArtist: plain(.account, action) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
+        case .goToArtist:
+            ArtistMenu(artists: track.linkedArtists, pick: app.open) { IconLabel(icon: .account, size: 44, iconSize: 22) }
+                .buttonStyle(.icon)
+                .accessibilityLabel(action.name)
         case .goToAlbum: plain(.album, action) { app.openAlbum(of: track) }.disabled(!track.mayHaveAlbum)
         case .copyLink: plain(.link, action) { app.copyLink(track.link) }
         case .share: plain(.share, action) { app.share(track.link, title: track.title) }
@@ -119,12 +122,25 @@ private struct BlockActionButton: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let artist = track.artists.first
-        IconButton(icon: .block, size: 44, iconSize: 22, active: artist.map(app.isBlocked) ?? false) {
-            if let artist { app.toggleBlock(artist) }
+        let blocked = track.artists.contains(where: app.isBlocked)
+        if track.artists.count > 1 {
+            Menu {
+                ForEach(track.artists, id: \.self) { artist in
+                    Button(app.blockTitle(artist)) { app.toggleBlock(artist) }
+                }
+            } label: {
+                IconLabel(icon: .block, size: 44, iconSize: 22, active: blocked)
+            }
+            .accessibilityLabel(PlayerAction.block.name)
+            .accessibilityAddTraits(blocked ? .isSelected : [])
+        } else {
+            let artist = track.artists.first
+            IconButton(icon: .block, size: 44, iconSize: 22, active: blocked) {
+                if let artist { app.toggleBlock(artist) }
+            }
+            .disabled(artist == nil)
+            .accessibilityLabel(artist.map(app.blockTitle) ?? PlayerAction.block.name)
         }
-        .disabled(artist == nil)
-        .accessibilityLabel(artist.map(app.blockTitle) ?? PlayerAction.block.name)
     }
 }
 

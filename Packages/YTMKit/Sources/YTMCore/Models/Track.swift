@@ -108,6 +108,11 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var firstArtistId: String? { artists.lazy.compactMap(\.id).first }
+    /// Each credited artist with a page, once
+    public var linkedArtists: [ArtistRef] {
+        var seen = Set<String>()
+        return artists.filter { $0.id.map { seen.insert($0).inserted } ?? false }
+    }
     /// A song may be on one its row didn't name, videos, uploads and episodes only on one they name
     public var mayHaveAlbum: Bool { album != nil || !(isVideo || isUpload || isEpisode) }
     public var seconds: Double { Double(duration ?? 0) }

@@ -20,13 +20,12 @@ struct TrackTitle: View {
                         .lineLimit(1)
                 }
                 .disabled(!track.mayHaveAlbum)
-                Button { app.openArtist(of: track) } label: {
+                ArtistMenu(artists: track.linkedArtists, pick: app.open) {
                     Text(track.artistNames)
                         .scaledFont(compact ? 13 : 16)
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                 }
-                .disabled(track.firstArtistId == nil)
                 if !compact {
                     UpNextLine()
                 }
