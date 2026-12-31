@@ -102,13 +102,13 @@ private struct StopCastItem: View {
     }
 }
 
-/// Settings' own speed, kept for every song, none in a Jam as its songs all play at 1x
+/// Settings' own speed, kept for every song, none in a Jam or while casting, as those play at 1x
 private struct SongSpeedMenu: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
         @Bindable var settings = app.settings
-        if app.player.jam == nil {
+        if app.player.jam == nil, app.player.casting == nil {
             Menu {
                 Picker("Speed", selection: $settings.value.speed) {
                     ForEach(Settings.speeds, id: \.self) { Text(verbatim: title($0)).tag($0) }
