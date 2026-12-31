@@ -58,11 +58,13 @@ struct PlaybackEngineSpeedTests {
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.1)
         // Mid song, as a listener changes it
-        await playback.state { engine in
+        let start = await playback.state { engine in
             engine.pinClock()
+            // Before the change, as the clock then runs in real time until the first render
+            let start = engine.clock.position(at: 0)
             engine.setSpeed(speed, keepingPitch: false)
+            return start
         }
-        let start = await playback.pinnedPosition()
         let output = await playback.render(seconds: 1.5)
         let cleanliness = Self.decibelsClean(output[24_000..<72_000], hz: hz * speed)
         #expect(cleanliness > 90, "\(cleanliness) dB")
