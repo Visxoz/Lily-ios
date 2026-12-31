@@ -6,6 +6,17 @@ import os
 
 private let log = Logger(subsystem: "Lily", category: "sign-in")
 
+/// A passkey needs an entitlement no sideloaded app gets, so without this a site offers one that can only fail
+/// rather than asking for the password.
+private let hidesPasskeys = """
+delete window.PublicKeyCredential;
+for (const name of navigator.credentials ? ['get', 'create'] : []) {
+    const real = navigator.credentials[name].bind(navigator.credentials);
+    navigator.credentials[name] = options => options?.publicKey
+        ? Promise.reject(new DOMException('', 'NotAllowedError')) : real(options);
+}
+"""
+
 /// A site's sign-in page: private, kept to the sign-in chain, with no new
 /// windows or downloads.
 struct SignInWebView<Session>: UIViewRepresentable {
@@ -27,6 +38,9 @@ struct SignInWebView<Session>: UIViewRepresentable {
         let store = WKWebsiteDataStore.nonPersistent()
         store.proxyConfigurations = proxies
         configuration.websiteDataStore = store
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: hidesPasskeys, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.customUserAgent = Browser.userAgent
         webView.navigationDelegate = context.coordinator
