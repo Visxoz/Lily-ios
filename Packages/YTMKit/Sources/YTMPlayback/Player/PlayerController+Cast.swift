@@ -197,6 +197,7 @@ extension PlayerController {
             Task { await link.session.seek(to: target) }
         }
         nowPlaying?.setPlayback(playing: isPlaying, advancing: link.state == .playing, elapsed: target)
+        if !isPlaying { persistPause() }
     }
 
     /// `lost` when the device went rather than the user stopping it
@@ -311,6 +312,7 @@ extension PlayerController {
                 break
             }
         }
+        if previousPlaying, !isPlaying { persistPause() }
         let advancing = status.state == .playing
         if wasExpecting || nowPlaying?.published == nil || entryChanged || hadSeek || isPlaying != previousPlaying || advancing != previousAdvancing {
             nowPlaying?.setPlayback(playing: isPlaying, advancing: advancing, elapsed: position)
