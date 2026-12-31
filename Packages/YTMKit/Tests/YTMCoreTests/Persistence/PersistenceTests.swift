@@ -220,6 +220,10 @@ import Testing
         settings.speed = 0.9
         settings.speedPreset = .slowed
         #expect(settings.speedPreset == .slowed && settings.reverb == .off, "never read back as the other after a speed of their own")
+        settings.reverb = .hall
+        settings.speedPreset = .slowedReverb
+        settings.speedPreset = nil
+        #expect(settings.reverb == .off, "the hall goes with the preset, whoever chose it")
     }
 
     @Test func readsLossless() throws {

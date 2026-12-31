@@ -5,7 +5,7 @@ extension Settings {
         metered ? meteredQuality : quality
     }
 
-    /// The preset the speed, pitch and reverb make up, nil for none, setting nil goes back to 1x
+    /// The preset the speed, pitch and reverb make up, nil for none. Setting nil turns a preset off, back to 1x
     public var speedPreset: SpeedPreset? {
         get {
             guard !keepsPitch else { return nil }
@@ -14,7 +14,7 @@ extension Settings {
         set {
             let old = speedPreset
             guard newValue != old else { return }
-            // Only the reverb a preset brought goes with it, though Slowed with a hall is the other preset
+            // Slowed + reverb takes the hall with it, even one chosen before, and Slowed with a hall is that preset
             if old == .slowedReverb || newValue == .slowed && reverb == .hall { reverb = .off }
             if newValue == .slowedReverb { reverb = .hall }
             (speed, keepsPitch) = (newValue?.speed ?? 1, newValue == nil)

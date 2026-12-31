@@ -68486,7 +68486,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сразу настраивает скорость, высоту тона и реверберацию."
+            "value" : "Настраивает сразу скорость, высоту тона и реверберацию."
           }
         },
         "tr" : {
@@ -73144,7 +73144,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "느리게 및 빠르게 재생"
+            "value" : "느리게/빠르게 재생"
           }
         },
         "pt" : {
@@ -73196,7 +73196,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Più lento e più grave, o più veloce e più acuto, come un disco suonato a un’altra velocità."
+            "value" : "Più lenta e più grave, o più veloce e più acuta, come un disco suonato a un’altra velocità."
           }
         },
         "ja" : {
